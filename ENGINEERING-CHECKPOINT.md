@@ -18,6 +18,8 @@ The gateway and dashboard are live. The engine is finished and tested against st
 | Google Cloud monitoring | Not proven | tests with a stand-in only |
 | YouTube Analytics and Gmail, reading | **Proven live** | [Real requests](https://github.com/pawansatoshi/AXIOM/actions/runs/51322385250) returned country, age and gender rows, and reached the mailbox |
 | Gmail drafts, approval view, refusal of a changed draft | **Proven live** | [Test draft](https://github.com/pawansatoshi/AXIOM/actions/runs/51325571085) created in the owner's mailbox, checked and deleted |
+| Google token renewal | **Proven live** | Production's own six-hourly check renewed both tokens on 2026-12-23 at 17:40 IST, and the [live checks](https://github.com/pawansatoshi/AXIOM/actions/runs/51329898610) did it again |
+| Google access without an end date | **Not yet** | The owner must publish the app and reconnect. Until then access ends on 2026-12-30, see [docs/GOOGLE.md](docs/GOOGLE.md) |
 | Sending after approval | Not proven live | needs the owner's tap on a real email |
 | Drive backup and restore | Not proven | tests with a stand-in only |
 | Real AI clients (Claude, ChatGPT) | ChatGPT and Claude Code proven, claude.ai not | The owner's ChatGPT signed in and called `youtube_overview` on 2026-12-23, seen in the security log. Claude Code 2.1.357 [connected on staging](https://github.com/pawansatoshi/AXIOM/actions/runs/51325571085) |
