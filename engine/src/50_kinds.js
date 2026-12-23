@@ -82,7 +82,7 @@ const KINDS = {
   ai_prompt(input, ctx) {
     if (!input.prompt) throw new AppError('invalid_arguments', 'ai_prompt needs input.prompt');
     const privacy = promptPrivacy(input.privacy, ctx.task.project);
-    const r = askAI([{ role: 'user', content: input.prompt }], { tier: input.tier, cache: true, privacy });
+    const r = askAI([{ role: 'user', content: input.prompt }], { tier: input.tier, cache: true, privacy, maxTokens: Math.min(4000, Math.max(16, Number(input.max_tokens) || 1500)) });
     ctx.save('Answered by ' + r.provider + ' (' + r.model + ') as a ' + privacy + ' prompt');
     if (input.save_as) Drive_.create('reports', clip(input.save_as, 150), r.text, 'text/plain');
     return r.text;

@@ -150,6 +150,21 @@ test('confidential prompts reach only approved providers, whatever fails', () =>
   assert.ok(!sent.join().includes('secret'), 'nothing confidential left for an unapproved provider');
 });
 
+test('an empty answer uses up an attempt and does not block the provider', () => {
+  const g = ready();
+  ai(g, ['', '', 'fine']);
+  const t = g.engine.call('task_create', { kind: 'ai_prompt', title: 'e', input: { prompt: 'p', max_tokens: 9000 }, max_attempts: 2 }, AGENT);
+  const get = () => g.engine.call('task_get', { id: t.id }, AGENT);
+  g.engine.tick('trigger', 300000);
+  assert.deepEqual([get().status, get().attempts], ['queued', 1]);
+  g.pass(10 * 60000);
+  g.engine.tick('trigger', 300000);
+  assert.equal(get().status, 'failed');
+  assert.match(get().error, /max_tokens/);
+  assert.equal(g.asked[0].max_tokens, 4000);
+  assert.equal(g.engine.call('ai_ask', { prompt: 'q' }, AGENT).text, 'fine');
+});
+
 test('no code path can call a paid API or change a Google Cloud resource', () => {
   const g = ready();
   for (const [m, u] of [['POST', 'https://api.openai.com/v1/responses'], ['POST', 'https://api.anthropic.com/v1/messages'], ['GET', 'https://compute.googleapis.com/x'], ['POST', 'https://serviceusage.googleapis.com/v1/x:enable'],

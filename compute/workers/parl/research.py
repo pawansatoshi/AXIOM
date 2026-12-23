@@ -79,7 +79,8 @@ def parse(answer):
 
 def ask(prompt, what, idea):
     return gateway.tool("task_create", repeat=True, kind="ai_prompt", title=f"PARL-LAB {what} {idea}",
-                        idempotency_key=f"parl-lab-{what}-{idea}", input={"prompt": prompt, "tier": "large", "privacy": "confidential"},
+                        idempotency_key=f"parl-lab-{what}-{idea}", input={"prompt": prompt, "tier": "large", "privacy": "confidential",
+                               "max_tokens": 4000},
                         max_attempts=3)["id"]
 
 
@@ -117,6 +118,8 @@ def step(state, tasks, problem, count=3):
         print(w["what"], w["idea"], t["status"], *[c["summary"] for c in t.get("checkpoints") or []][-1:], t.get("error") or "")
         got = parse(t["result"] or "") if t["status"] == "done" else None
         idea = next((x for x in state["ideas"] if x["id"] == w["idea"]), None)
+        if w["what"] == "idea" and t["status"] != "done":
+            continue  # a failed service says nothing about the author
         if w["what"] == "idea":
             base = {"id": w["idea"], "role": w["role"], "kind": w["kind"]}
             state["ideas"].append({**base, "note": got[0], "code": got[1], "status": "proposed"} if got else
