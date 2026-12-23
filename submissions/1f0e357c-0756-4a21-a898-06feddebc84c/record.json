@@ -1,0 +1,18 @@
+{
+ "id": "1f0e357c-0756-4a21-a898-06feddebc84c",
+ "at": "2026-12-23T15:14:34+00:00",
+ "note": "crew scheduling: dive and re-solve parts",
+ "result": {
+  "id": "1f0e357c-0756-4a21-a898-06feddebc84c",
+  "status": "pending",
+  "score": null,
+  "error": null,
+  "progress": {
+   "ahead": 140,
+   "instances_done": null,
+   "instances_total": null,
+   "results_in_minutes": 823
+  },
+  "problems": []
+ }
+}
