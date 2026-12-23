@@ -4,7 +4,7 @@ import { audit, day, getSetting, json, parse, rateLimit, readJson, setSetting } 
 import { OWNER, authState, bearer, claim, createPrincipal, issueCode, login, logout, requireSession, session } from "./auth";
 import { authorize, register, resourceMetadata, revoke, serverMetadata, token } from "./oauth";
 import { cleanup, engineAI, pair, watchdog } from "./engine";
-import { cleanupApprovals, dispatch, openApprovals } from "./providers/index";
+import { cleanupApprovals, dispatch, drill, openApprovals } from "./providers/index";
 import { about, approvalsPage, mediaKitFile, privacy, providerPages } from "./providers/pages";
 import { engineCode, engineFiles, githubCallback, githubStart, telegramConnect, telegramWebhook } from "./connect";
 import { mcp, originAllowed, toolList, VERSION } from "./mcp";
@@ -117,6 +117,11 @@ async function apiRoutes(req: Request, env: Env, p: string, url: URL): Promise<R
     if (p === "/api/v1/tools") return json({ ok: true, result: tools.map((t) => ({ name: t.name, description: t.description, input_schema: inputSchema(t), needs_approval: !!t.approval && who!.role !== "owner" })) });
     const a = p.startsWith("/api/v1/adapters/") && adapter(p.slice(17), tools);
     if (a) return json(a);
+  }
+  if (req.method === "POST" && p === "/api/v1/drill") {
+    if (who.role !== "ci" && who.role !== "owner") throw new AppError(403, "forbidden", "Only for live tests");
+    await rateLimit(env, "drill", 20, 3600000);
+    return json({ ok: true, result: await drill(env, who) });
   }
   const name = p.startsWith("/api/v1/tools/") ? p.slice(14) : "";
   const t = req.method === "POST" && TOOLS.find((x) => x.name === name);

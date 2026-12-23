@@ -58,6 +58,7 @@ async function fakeGoogle(req) {
     if (path === '/drafts/send') { const { id } = JSON.parse(body), d = G.drafts.get(id); G.drafts.delete(id); G.sent.push(fields(d.raw)); return R.json({ id: 'sent1', threadId: d.threadId }); }
     if (path === '/drafts' && req.method === 'POST') { const { message } = JSON.parse(body), id = 'r' + ++G.n; G.drafts.set(id, { ...message, mid: 'x' + G.n }); return R.json({ id, message: { id: 'x' + G.n, threadId: message.threadId ?? 'tnew' } }); }
     if (path === '/drafts') return R.json({ resultSizeEstimate: G.drafts.size });
+    if (req.method === 'DELETE') { G.drafts.delete(path.split('/')[2]); return new R(null, { status: 204 }); }
     const d = G.drafts.get(path.split('/')[2]);
     if (!d) return googleError(404, 'notFound');
     const { headers, text } = fields(d.raw);
@@ -208,6 +209,14 @@ test('sending waits for the owner, happens once, and only for the exact draft th
   await send('/connect/approvals', { id: (await tool('gmail_send', { draft_id: n }, t)).result.approval_id, decision: 'deny' });
   assert.equal((await tool('gmail_send', { draft_id: n }, t)).result.approved, false);
   assert.equal(G.sent.length, 1);
+});
+
+test('the live drill proves drafting without sending or leaving anything, and apps cannot start it', async () => {
+  const before = G.drafts.size, sent = G.sent.length;
+  assert.equal((await postJson('/api/v1/drill', {}, { authorization: 'Bearer ' + (await key('app', ['gmail:draft'])) })).status, 403);
+  const r = (await (await postJson('/api/v1/drill', {}, { cookie, 'x-csrf': csrf })).json()).result;
+  assert.deepEqual(r.gmail, { draft_created: true, shown_exactly: true, subject_kept: true, changed_draft_refused: true });
+  assert.deepEqual([G.drafts.size, G.sent.length], [before, sent]);
 });
 
 test('emergency stop blocks writing but not reading, also without the engine', async () => {

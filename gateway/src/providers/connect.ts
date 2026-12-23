@@ -112,9 +112,10 @@ export function api(env: Env, s: Service): Api {
       const token = await accessToken(env, p, s, fresh);
       let r: Response;
       try { r = await outbound(url, { method, redirect: "manual", headers: { authorization: `Bearer ${token}`, accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }); }
-      catch (e) { if (e instanceof AppError) throw e; throw new AppError(504, "provider_timeout", `${p.label} did not answer in time.${method === "POST" ? " The action may still have happened: check before repeating it." : ""}`); }
+      catch (e) { if (e instanceof AppError) throw e; throw new AppError(504, "provider_timeout", `${p.label} did not answer in time.${method !== "GET" ? " The action may still have happened: check before repeating it." : ""}`); }
       const answer = parse<any>(await readBody(r, 8_000_000), null);
       if (r.status === 200 && answer) return answer;
+      if (method === "DELETE" && r.status === 204) return {};
       if (r.status === 401 && !fresh) continue;
       const x = p.explain(r.status, answer);
       throw x ? new AppError(x.status, x.code, x.message) : new AppError(502, "provider_error", `${p.label} answered with HTTP ${r.status}`);

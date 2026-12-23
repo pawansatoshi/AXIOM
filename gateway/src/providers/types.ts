@@ -1,7 +1,7 @@
 import type { Env, Json } from "../types";
 
 /** One authorized call to a provider. Answers with parsed JSON, or throws an AppError that says what to do. */
-export type Api = (method: "GET" | "POST", url: string, body?: unknown) => Promise<any>;
+export type Api = (method: "GET" | "POST" | "DELETE", url: string, body?: unknown) => Promise<any>;
 export interface Preview { summary: string; details: [string, string][]; digest: string }
 export interface ToolRun {
   /** `digest` is set when the owner approved this call. The handler must refuse if the content has changed since. */
@@ -16,6 +16,8 @@ export interface Service {
   account(api: Api): Promise<string>;
   /** A real request that proves the connection. Returns facts without private content. */
   check(api: Api): Promise<Json>;
+  /** Exercises writing with harmless content that it removes again. Only for live tests. Never sends anything. */
+  drill?(api: Api): Promise<Json>;
   tools: Record<string, ToolRun>;
 }
 export interface Provider {

@@ -3,6 +3,11 @@
 // production: read-only checks, plus the engine once it is connected.
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
 import * as v1 from '@modelcontextprotocol/sdk/client/index.js';
 import * as v1http from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import * as v2 from '@modelcontextprotocol/client';
@@ -13,6 +18,15 @@ let failed = 0;
 const step = async (name, fn) => { const t = Date.now(); try { const d = await fn(); console.log(`PASS ${name} (${Date.now() - t} ms)${d ? ' ' + JSON.stringify(d) : ''}`); return d; } catch (e) { failed++; console.log(`FAIL ${name}: ${e.message}`); } };
 const oidc = async (aud) => (await (await fetch(`${process.env.ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${encodeURIComponent(aud)}`, { headers: { authorization: `bearer ${process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN}` } })).json()).value;
 const post = (url, body, headers = {}) => fetch(url, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+
+/** Runs Anthropic's own client with an empty home folder. It needs no Claude account to connect to a server. */
+async function claudeCode(url, token) {
+  const home = mkdtempSync(join(tmpdir(), 'claude-')), env = { PATH: process.env.PATH, HOME: home, DISABLE_AUTOUPDATER: '1' };
+  const run = async (...a) => (await promisify(execFile)('npx', ['-y', '@anthropic-ai/claude-code@latest', ...a], { env, cwd: home, timeout: 120000 })).stdout;
+  const version = await run('--version');
+  await run('mcp', 'add', '--scope', 'user', '--transport', 'http', 'axiom', url, '--header', `Authorization: Bearer ${token}`);
+  return version + await run('mcp', 'list');
+}
 
 async function staging() {
   const ci = { authorization: 'Bearer ' + (await oidc(STAGING)) };
@@ -60,6 +74,12 @@ async function staging() {
     out.usage = (await (await fetch(STAGING + '/api/owner/overview', { headers: { cookie } })).json()).workers_ai;
     return out;
   });
+  await step('staging: the real Claude Code client connects', async () => {
+    const { token } = await (await post(STAGING + '/api/owner/identities', { name: 'Claude Code', role: 'reader', days: 1 }, owner)).json();
+    const out = await claudeCode(STAGING + '/mcp', token);
+    assert.match(out, /axiom.*Connected/);
+    return { version: out.split('\n')[0] };
+  });
   await step('staging: Google setup page, wrong client refused by the real Google', async () => {
     const page = await (await fetch(STAGING + '/connect/google', { headers: { cookie } })).text();
     assert.match(page, /uaiw-staging[^<]*\/connect\/google\/callback/);
@@ -91,6 +111,12 @@ async function production() {
     const { services } = await tool('connection_status', { check: true });
     for (const s of services.filter((x) => x.connected)) assert.equal(s.live_check.ok, true, `${s.service}: ${s.live_check.message}`);
     return services.map((s) => (s.connected ? { [s.service]: s.live_check } : `SKIP ${s.service}: not connected`));
+  });
+  await step('production: Gmail draft, approval view and cleanup, nothing sent', async () => {
+    const r = await post(PROD + '/api/v1/drill', {}, ci), j = await r.json();
+    assert.equal(r.status, 200, j.message);
+    if (typeof j.result.gmail === 'object') assert.ok(Object.values(j.result.gmail).every((x) => x === true), JSON.stringify(j.result));
+    return j.result;
   });
   let status;
   try { status = await tool('status'); } catch (e) { console.log(`SKIP production engine checks: ${e.code}`); return; }

@@ -53,6 +53,18 @@ async function connections(env: Env, who: Principal, check: boolean) {
   return { services, engine_connected: await engineOn(env) };
 }
 
+/** Write tests against the owner's real accounts, for this repository's live checks. They leave nothing behind. */
+export async function drill(env: Env, who: Principal): Promise<Json> {
+  if (await getSetting(env, "stopped")) throw new AppError(423, "stopped", "Emergency stop is active");
+  const out: Json = {};
+  for (const s of SERVICES) if (s.drill) {
+    if (!(await getSecret(env, `oauth:${s.id}`))) { out[s.id] = "not connected"; continue; }
+    try { out[s.id] = await s.drill(api(env, s)); await audit(env, who.name, "drill", s.id); }
+    catch (e) { await audit(env, who.name, "drill", s.id, "error", e instanceof AppError ? e.code : "internal"); throw e; }
+  }
+  return out;
+}
+
 // ---- approvals: bound to the exact content, single use, open for three days ----
 interface Row { id: string; principal_id: string; by_name: string; tool: string; args: string; digest: string; status: string; created_at: number; expires_at: number; result: string | null }
 const link = (env: Env) => `${env.PUBLIC_ORIGIN}/connect/approvals`;
