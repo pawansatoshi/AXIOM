@@ -241,6 +241,7 @@ function askAI(messages, opt) {
   const hit = cacheKey && cache.get(cacheKey);
   if (hit) return Object.assign(JSON.parse(hit), { cached: true });
   const errors = [];
+  let empty = false;
   const ids = Object.keys(PROVIDERS).filter((id) => opt.privacy === 'public' || PROVIDERS[id].confidential);
   const states = (() => { const s = readState(); return ids.sort((a, b) => PROVIDERS[a].rank - PROVIDERS[b].rank).map((id) => providerState(s, id)); })();
   for (const p of states.filter((x) => x.available)) {
@@ -262,6 +263,12 @@ function askAI(messages, opt) {
       if (cacheKey && JSON.stringify(out).length < 90000) cache.put(cacheKey, JSON.stringify(out), 21600);
       return out;
     } catch (e) {
+      if (e.code === 'empty_answer') { // the provider works, so it is not blocked, and the task counts an attempt
+        empty = true;
+        errors.push(p.label + ': ' + e.message);
+        log('engine', 'provider_error', p.id, 'empty', e.message);
+        continue;
+      }
       const quota = /(^|_)429$/.test(e.code || '') || e.code === 'quota_exhausted';
       const until = quota ? Math.max(now() + 60000, Number(new Date((e.data && e.data.resume_at) || 0)) || now() + 15 * 60000) : now() + 2 * 60000;
       tx((s) => { s.providers[p.id] = Object.assign({}, s.providers[p.id], { blocked: until, error: redact(clip(e.message, 200)) }); });
@@ -269,6 +276,7 @@ function askAI(messages, opt) {
       log('engine', 'provider_error', p.id, quota ? 'quota' : 'error', e.message);
     }
   }
+  if (empty) throw new AppError('empty_answer', 'No provider returned text. The answer may need more max_tokens. ' + errors.join('; '));
   const s = readState();
   const resume = ids.map((id) => providerState(s, id)).filter((p) => p.enabled && p.resume_at).map((p) => p.resume_at);
   if (!resume.length) throw new AppError('not_connected', opt.privacy === 'public' ? 'No free AI provider is enabled' : 'No free AI provider approved for confidential prompts is enabled');
