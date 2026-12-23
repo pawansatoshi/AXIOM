@@ -1,0 +1,30 @@
+{
+ "round": 1,
+ "ideas": [],
+ "waiting": [
+  {
+   "kind": "propose",
+   "idea": "1-1",
+   "role": "number theorist",
+   "task": "task_b5d415f2ae20417387e5"
+  },
+  {
+   "kind": "propose",
+   "idea": "1-2",
+   "role": "statistician",
+   "task": "task_b489cfe287f54c16be68"
+  },
+  {
+   "kind": "propose",
+   "idea": "1-3",
+   "role": "algorithm engineer",
+   "task": "task_dc09f628959d4bb18bf7"
+  },
+  {
+   "kind": "propose",
+   "idea": "1-4",
+   "role": "structure analyst",
+   "task": "task_3443e1fd6c674052b66a"
+  }
+ ]
+}
