@@ -34,6 +34,7 @@ test('a team plans, uses only the roles it needs, and an independent role checks
   assert.deepEqual(st.work.map((w) => w.role), ['coordinator', 'deep-research', 'verification']);
   assert.deepEqual(st.work[1].tools, { memory_save: 1 });
   assert.equal(st.work[2].tokens, 45);
+  assert.deepEqual(t.team.map((x) => x.role + ':' + x.state), ['coordinator:done', 'deep-research:done', 'verification:done']);
   assert.match(g.asked[4].messages.at(-1).content, /have not looked at the work yet/, 'a verdict without evidence does not count');
   assert.ok(!g.asked[3].messages[0].content.includes('github_commit') && !g.asked[3].messages[0].content.includes('memory_save('), 'the verifier cannot change anything');
 });
@@ -61,6 +62,7 @@ test('a team continues after its quota ran out, without repeating finished parts
   const id = goal(g);
   g.engine.tick('trigger', 300000);
   assert.equal(get(g, id).status, 'paused');
+  assert.deepEqual(get(g, id).team.map((x) => x.role + ':' + x.state), ['coordinator:done', 'deep-research:working', 'verification:next']);
   g.clock = reset + 1000;
   g.engine.tick('trigger', 300000);
   assert.equal(get(g, id).status, 'done', get(g, id).error);
