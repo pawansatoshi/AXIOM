@@ -1,2 +1,2 @@
 4 build 89582799
-Google connection build bfae9c1, staging
+Google connection build bfae9c1, both
