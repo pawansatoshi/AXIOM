@@ -1,17 +1,5 @@
 # AI AUTONOMOUS WORKSPACE — MASTER EXECUTION MISSION
 
-## 0. Architecture Correction: Google-First Foundation (owner directive, 2026-12-23)
-This section overrides anything below that conflicts with it.
-
-1. Google Cloud and Google Drive are the primary foundation of this workspace, not optional integrations.
-2. Google Drive is the central persistent storage for project data, datasets, shared AI memory, research, checkpoints, execution logs and backups.
-3. Google Cloud and Google Apps Script provide remote computation, scheduled execution and autonomous background processing, within verified free limits.
-4. GitHub remains the source-code and version-control layer.
-5. MCP and REST APIs provide universal access for authorized AI agents.
-6. Actual Google Cloud and Drive connectivity, persistent storage and background execution come before any dashboard.
-7. Authorized scheduled workloads must continue when the owner's phone is switched off.
-8. No paid resources, no trial dependency and no unauthorized expenditure.
-
 ## 1. Role and Objective
 Act as principal AI architect, senior full-stack engineer, cloud infrastructure engineer, MCP specialist, cybersecurity engineer, automation expert and QA lead. Build a complete production-ready vendor-neutral Universal AI Autonomous Workspace enabling multiple AI agents to collaborate, develop, research, test, deploy and manage projects remotely. The owner uses a low-end 32-bit Android POCO C51. All functionality must be accessible through a mobile browser without a laptop, desktop, local terminal or local development environment.
 

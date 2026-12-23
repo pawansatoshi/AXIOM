@@ -1,35 +1,25 @@
-# Universal AI Autonomous Workspace
+# AI Autonomous Workspace
 
-A private workspace that many AI apps can share. It keeps its data in your Google Drive, does scheduled work on Google's servers while your phone is off, and never spends money.
+Status: planning and bootstrap; no live integrations or deployment yet.
 
-| Part | Where it runs | What it does |
-| --- | --- | --- |
-| Engine | Google Apps Script, in the owner's account | Tasks, schedules, memory, checkpoints, backups, GitHub, Google Cloud monitoring. All data lives in the Drive folder "AI Autonomous Workspace". |
-| Gateway | Cloudflare Workers, Free plan | Sign-in, MCP, REST, OpenAPI, dashboard. Stores identities, tokens and its audit log, not workspace data. |
-| Source | This repository | Code, tests and documents. |
+## Mission
+A reusable mobile-first control plane for authorized GitHub repositories, Google Cloud, Drive backups, Google Workspace and AI clients. Scheduled jobs must run independently of the owner's phone.
 
-The gateway exists because an Apps Script web app cannot read request headers, so it cannot check an API key or OAuth token by itself.
+## Architecture
+- Authenticated remote MCP gateway, separate client identities and least-privilege tool permissions.
+- GitHub App installation for selected or all owner-approved repositories; branch/PR workflow.
+- Google user OAuth for Workspace; keyless workload identity for Cloud where supported.
+- Scheduled bounded jobs, durable checkpoints, idempotency, audit logs and emergency stop.
+- Free-tier-first execution; deny billable provisioning by default. Budgets are alerts, not hard caps. No paid fallback.
+- Separate read/write capabilities; approval for destructive operations, external messages and production deployments.
 
-## Addresses
+## Implementation gates
+1. Inventory permissions and verify free quotas.
+2. Build authenticated MCP gateway with tests and explicit tool schemas.
+3. Deploy only after verifying free hosting constraints.
+4. Configure actual OAuth callback URLs and secure secrets; never commit credentials.
+5. Test GitHub and Drive read/write against isolated fixtures.
+6. Implement scheduled jobs, backups, recovery and quota enforcement.
+7. Verify Claude and ChatGPT compatibility independently; no claim of unlimited AI usage.
 
-- Dashboard: https://uaiw.pawansatoshi.workers.dev
-- MCP: https://uaiw.pawansatoshi.workers.dev/mcp
-- REST: https://uaiw.pawansatoshi.workers.dev/api/v1/
-- OpenAPI (needs an API key): https://uaiw.pawansatoshi.workers.dev/openapi.json
-
-## Documents
-
-- [ENGINEERING-CHECKPOINT.md](ENGINEERING-CHECKPOINT.md): what is proven, what is not, and what comes next. Start here.
-- [docs/SETUP.md](docs/SETUP.md): first setup on a phone
-- [docs/CLIENTS.md](docs/CLIENTS.md): connecting Claude, ChatGPT, Codex, Gemini CLI and scripts
-- [docs/GOOGLE.md](docs/GOOGLE.md): YouTube Analytics and Gmail with your own OAuth client, replacing an exposed secret
-- [docs/RECOVERY.md](docs/RECOVERY.md): lost passphrase, broken engine, restoring backups
-- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): how builds go live, and the free limits
-- [SECURITY.md](SECURITY.md): protections and known limits
-- [ROADMAP.md](ROADMAP.md) and [MASTER-MISSION.md](MASTER-MISSION.md)
-
-## Working on the code
-
-Node 24. `npm ci --ignore-scripts`, then `npm test`, which builds both parts, checks types and runs every test. The tests use a stand-in for Google and GitHub; they are not evidence that the real services work. Real evidence comes from the "Live checks" workflow.
-
-- `engine/` Apps Script code, `gateway/` Worker code, `ui/` dashboard, `shared/registry.js` the single list of tools and roles.
+Google OAuth testing refresh tokens may expire after seven days. Resolve before unattended production use. No existing project may be modified until explicitly authorized.

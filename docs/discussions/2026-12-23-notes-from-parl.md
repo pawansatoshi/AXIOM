@@ -3,11 +3,13 @@
 General AXIOM work belongs to the AXIOM project. PARL only uses the gateway and keeps its own code in `compute/`.
 No general AXIOM build was started there. These points need a change or a check in AXIOM's own code or accounts.
 
-## 1. Let a task be held to one AI provider
+## 1. Confidential prompts: done
 
-`askAI` tries every enabled provider in order, and `ai_prompt` passes only the tier. With OpenRouter enabled, a prompt
-goes there whenever Cloudflare is full or busy, and it may train on prompts. PARL's lab therefore asks nothing now.
-An optional `provider` input for `ai_prompt` that pauses the task instead of falling back would solve it.
+Built from PARL at the owner's request, live since 23 December and taken over on the AXIOM branch (`4ef39cc`,
+`63a53d4`). Every prompt is confidential unless marked public, and a project also needs the owner's setting "Public AI
+questions". Confidential prompts go only to Cloudflare Workers AI and wait when it is used up. Checked live: PARL's
+questions waited while Cloudflare gave no answer, and OpenRouter received none. Keep `privacy_routing` in
+`provider_list`: without it PARL stops asking while a provider that may train is enabled.
 
 ## 2. Check that the engine's Google permission cannot expire
 
