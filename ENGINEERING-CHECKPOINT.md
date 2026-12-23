@@ -16,9 +16,10 @@ The gateway and dashboard are live. The engine is finished and tested against st
 | REST API | Proven for identity; engine tools not | same run |
 | GitHub operations | Not proven | tests with a stand-in only |
 | Google Cloud monitoring | Not proven | tests with a stand-in only |
-| YouTube Analytics and Gmail | Not proven | tests against a stand-in Google only; waits for the owner's OAuth client |
+| YouTube Analytics and Gmail, reading | **Proven live** | [Real requests](https://github.com/pawansatoshi/AXIOM/actions/runs/51322385250) returned country, age and gender rows, and reached the mailbox |
+| Gmail drafts, and sending after approval | Not proven live | tests against a stand-in Google |
 | Drive backup and restore | Not proven | tests with a stand-in only |
-| Real AI clients (Claude, ChatGPT) | Not proven | only the official SDKs have connected |
+| Real AI clients (Claude, ChatGPT) | ChatGPT proven, Claude not | The owner's ChatGPT signed in and called `youtube_overview` on 2026-12-23, seen in the security log |
 | Scheduled background runs | Not proven | tests with a stand-in only |
 | Recovery after interruption | Not proven live | automated tests |
 | Handover between agents | Not proven live | automated tests |
