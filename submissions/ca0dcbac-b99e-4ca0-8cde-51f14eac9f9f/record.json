@@ -4,15 +4,209 @@
  "note": "first versions of all eight solvers",
  "result": {
   "id": "ca0dcbac-b99e-4ca0-8cde-51f14eac9f9f",
-  "status": "running",
-  "score": null,
+  "status": "completed",
+  "score": 0.8964645624928543,
   "error": null,
-  "progress": {
-   "ahead": 43,
-   "instances_done": 0,
-   "instances_total": 25,
-   "results_in_minutes": 193
-  },
-  "problems": []
+  "progress": null,
+  "problems": [
+   {
+    "slug": "cordeau2006",
+    "score": 1.0303146389209594,
+    "instances": [
+     {
+      "name": "large_instance_1",
+      "set": "private",
+      "score": 1.0459263888823367,
+      "error": null
+     },
+     {
+      "name": "large_instance_2",
+      "set": "private",
+      "score": 1.0147028889595822,
+      "error": null
+     },
+     {
+      "name": "large_instance_3",
+      "set": "public",
+      "score": 1,
+      "error": null
+     }
+    ]
+   },
+   {
+    "slug": "stocksim2026",
+    "score": 0.8180685443959402,
+    "instances": [
+     {
+      "name": "large_instance_1",
+      "set": "private",
+      "score": 0.9789418630257652,
+      "error": null
+     },
+     {
+      "name": "large_instance_2",
+      "set": "private",
+      "score": 0.4860422836213286,
+      "error": null
+     },
+     {
+      "name": "large_instance_4",
+      "set": "private",
+      "score": 0.989221486540727,
+      "error": null
+     },
+     {
+      "name": "tiny_instance",
+      "set": "public",
+      "score": 1,
+      "error": null
+     }
+    ]
+   },
+   {
+    "slug": "wang2019_lmts",
+    "score": 1.0860985869853186,
+    "instances": [
+     {
+      "name": "large_instance_1",
+      "set": "private",
+      "score": 1.125,
+      "error": null
+     },
+     {
+      "name": "large_instance_2",
+      "set": "private",
+      "score": 1.1161356628982528,
+      "error": null
+     },
+     {
+      "name": "large_instance_4",
+      "set": "private",
+      "score": 1.0171600980577031,
+      "error": null
+     },
+     {
+      "name": "tiny_instance",
+      "set": "public",
+      "score": 1,
+      "error": null
+     }
+    ]
+   },
+   {
+    "slug": "fischetti1998",
+    "score": 1,
+    "instances": [
+     {
+      "name": "large_instance_1",
+      "set": "public",
+      "score": 1,
+      "error": null
+     },
+     {
+      "name": "large_instance_2",
+      "set": "private",
+      "score": 1,
+      "error": null
+     },
+     {
+      "name": "large_instance_3",
+      "set": "private",
+      "score": 1,
+      "error": null
+     }
+    ]
+   },
+   {
+    "slug": "barnhart2000",
+    "score": 1,
+    "instances": [
+     {
+      "name": "large_instance_1",
+      "set": "private",
+      "score": 1,
+      "error": null
+     },
+     {
+      "name": "tiny_instance",
+      "set": "public",
+      "score": 1,
+      "error": null
+     }
+    ]
+   },
+   {
+    "slug": "hoffman1993",
+    "score": 0.11791098348887294,
+    "instances": [
+     {
+      "name": "large_instance_1",
+      "set": "private",
+      "score": 0.23582196697774588,
+      "error": null
+     },
+     {
+      "name": "large_instance_5",
+      "set": "private",
+      "score": 0,
+      "error": "Exited with code 1"
+     },
+     {
+      "name": "tiny_instance",
+      "set": "public",
+      "score": 1,
+      "error": null
+     }
+    ]
+   },
+   {
+    "slug": "bodur2017",
+    "score": 1.001782300766755,
+    "instances": [
+     {
+      "name": "large_instance_1",
+      "set": "public",
+      "score": 1.0000144456559426,
+      "error": null
+     },
+     {
+      "name": "large_instance_2",
+      "set": "private",
+      "score": 1.0035646015335142,
+      "error": null
+     },
+     {
+      "name": "large_instance_5",
+      "set": "private",
+      "score": 0.999999999999996,
+      "error": null
+     }
+    ]
+   },
+   {
+    "slug": "nagy2015",
+    "score": 1.1175414453849886,
+    "instances": [
+     {
+      "name": "large_instance_1",
+      "set": "public",
+      "score": 1.0624430264357339,
+      "error": null
+     },
+     {
+      "name": "large_instance_2",
+      "set": "private",
+      "score": 1.1895765472312703,
+      "error": null
+     },
+     {
+      "name": "large_instance_5",
+      "set": "private",
+      "score": 1.045506343538707,
+      "error": null
+     }
+    ]
+   }
+  ]
  }
 }

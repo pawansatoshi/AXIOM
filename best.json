@@ -1,1 +1,34 @@
-{}
+{
+ "barnhart2000": {
+  "score": 1,
+  "submission": "ca0dcbac-b99e-4ca0-8cde-51f14eac9f9f"
+ },
+ "bodur2017": {
+  "score": 1.001782300766755,
+  "submission": "ca0dcbac-b99e-4ca0-8cde-51f14eac9f9f"
+ },
+ "cordeau2006": {
+  "score": 1.0303146389209594,
+  "submission": "ca0dcbac-b99e-4ca0-8cde-51f14eac9f9f"
+ },
+ "fischetti1998": {
+  "score": 1,
+  "submission": "ca0dcbac-b99e-4ca0-8cde-51f14eac9f9f"
+ },
+ "hoffman1993": {
+  "score": 0.11791098348887294,
+  "submission": "ca0dcbac-b99e-4ca0-8cde-51f14eac9f9f"
+ },
+ "nagy2015": {
+  "score": 1.1175414453849886,
+  "submission": "ca0dcbac-b99e-4ca0-8cde-51f14eac9f9f"
+ },
+ "stocksim2026": {
+  "score": 0.8438099600804994,
+  "submission": "1f0e357c-0756-4a21-a898-06feddebc84c"
+ },
+ "wang2019_lmts": {
+  "score": 1.0860985869853186,
+  "submission": "ca0dcbac-b99e-4ca0-8cde-51f14eac9f9f"
+ }
+}
