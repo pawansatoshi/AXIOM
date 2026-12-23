@@ -44,6 +44,7 @@ function compact(messages) {
 }
 
 const KINDS = {
+  // Always confidential, because the agent can read private repositories, files and memory.
   ai_agent(input, ctx) {
     if (!input.prompt) throw new AppError('invalid_arguments', 'ai_agent needs input.prompt');
     const last = ctx.last();
@@ -78,9 +79,11 @@ const KINDS = {
       ctx.save('Step ' + st.step + ': ' + act.tool + (act.why ? ', ' + clip(act.why, 200) : ''), st);
     }
   },
-  ai_prompt(input) {
+  ai_prompt(input, ctx) {
     if (!input.prompt) throw new AppError('invalid_arguments', 'ai_prompt needs input.prompt');
-    const r = askAI([{ role: 'user', content: input.prompt }], { tier: input.tier, cache: true });
+    const privacy = promptPrivacy(input.privacy, ctx.task.project);
+    const r = askAI([{ role: 'user', content: input.prompt }], { tier: input.tier, cache: true, privacy });
+    ctx.save('Answered by ' + r.provider + ' (' + r.model + ') as a ' + privacy + ' prompt');
     if (input.save_as) Drive_.create('reports', clip(input.save_as, 150), r.text, 'text/plain');
     return r.text;
   },

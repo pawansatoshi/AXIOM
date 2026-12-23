@@ -163,15 +163,21 @@ function syncRepos() {
 }
 
 // ---- AI providers: free allowances only ----
+// Confidential prompts go only to providers with `confidential: true`. Set it only when the provider's own terms rule
+// out training on prompts. Terms read on 2026-12-23.
 const PROVIDERS = {
-  cloudflare: { label: 'Cloudflare Workers AI', needsKey: false, rank: 1, requests: 300, reset: 'midnight UTC',
+  cloudflare: { label: 'Cloudflare Workers AI', needsKey: false, rank: 1, confidential: true,
+    privacy: 'Does not train on prompts and does not keep them after use.', terms: 'https://developers.cloudflare.com/workers-ai/platform/data-usage/', requests: 300, reset: 'midnight UTC',
     free: '10,000 neurons a day. On the Workers Free plan further calls fail instead of being billed.', source: 'https://developers.cloudflare.com/workers-ai/platform/pricing/' },
-  gemini: { label: 'Google Gemini API', needsKey: true, rank: 0, requests: 100, reset: 'midnight Pacific time',
+  gemini: { label: 'Google Gemini API', needsKey: true, rank: 0, confidential: false,
+    privacy: 'The free tier uses prompts to improve Google products, and people may read them.', terms: 'https://ai.google.dev/gemini-api/terms', requests: 100, reset: 'midnight Pacific time',
     free: 'Free tier of a project without a billing account. Limits per model are shown in Google AI Studio.', source: 'https://ai.google.dev/gemini-api/docs/billing',
     models: { small: 'gemini-flash-lite-latest', large: 'gemini-flash-latest' } },
-  groq: { label: 'Groq', needsKey: true, rank: 2, requests: 200, reset: 'rolling, given by the API', free: 'Free plan without a payment method.', source: 'https://console.groq.com/docs/rate-limits',
+  groq: { label: 'Groq', needsKey: true, rank: 2, confidential: false,
+    privacy: 'May log prompts for up to 30 days. The page read does not rule out training.', terms: 'https://console.groq.com/docs/your-data', requests: 200, reset: 'rolling, given by the API', free: 'Free plan without a payment method.', source: 'https://console.groq.com/docs/rate-limits',
     url: 'https://api.groq.com/openai/v1/chat/completions', models: { small: 'openai/gpt-oss-20b', large: 'openai/gpt-oss-120b' } },
-  openrouter: { label: 'OpenRouter free models', needsKey: true, rank: 3, requests: 45, reset: 'midnight UTC', free: 'Only the free router. Other models are refused in code.', source: 'https://openrouter.ai/docs/api-reference/limits',
+  openrouter: { label: 'OpenRouter free models', needsKey: true, rank: 3, confidential: false,
+    privacy: 'Passes prompts to changing providers, which may keep or train on them.', terms: 'https://openrouter.ai/docs/guides/privacy/logging', requests: 45, reset: 'midnight UTC', free: 'Only the free router. Other models are refused in code.', source: 'https://openrouter.ai/docs/api-reference/limits',
     url: 'https://openrouter.ai/api/v1/chat/completions', models: { small: 'openrouter/free', large: 'openrouter/free' } },
 };
 const PAID_ONLY = {
@@ -187,7 +193,7 @@ function providerState(s, id) {
   const used = usageToday(s, id);
   const blocked = c.blocked && c.blocked > now() ? c.blocked : null;
   return { id, label: d.label, enabled, connected: !d.needsKey || connected(id), no_billing_confirmed: !d.needsKey || !!c.confirmed, daily_requests: cap, used_today: used,
-    free_terms: d.free, source: d.source, resets: d.reset, blocked_until: blocked && iso(blocked), last_error: c.error || null,
+    confidential: d.confidential, privacy: d.privacy, privacy_terms: d.terms, free_terms: d.free, source: d.source, resets: d.reset, blocked_until: blocked && iso(blocked), last_error: c.error || null,
     available: enabled && !blocked && used.requests < cap, resume_at: blocked || (used.requests >= cap ? nextMidnight() : null) };
 }
 
@@ -215,7 +221,17 @@ function callProvider(id, messages, tier, maxTokens) {
   throw new AppError('provider_' + r.status, clip((r.json && r.json.error && (r.json.error.message || r.json.error)) || 'unexpected answer', 250), { status: r.status, resume_at: retry ? now() + retry * 1000 : null });
 }
 
-/** Tries each free provider in order. When none is left, pauses until the first quota returns. */
+/** A prompt is confidential unless the caller says it is public and, inside a project, the owner allowed that. */
+function promptPrivacy(asked, project) {
+  if (asked !== undefined && asked !== 'public' && asked !== 'confidential') throw new AppError('invalid_arguments', 'privacy must be "public" or "confidential"');
+  if (asked !== 'public') return 'confidential';
+  if (!project) return 'public';
+  const p = readState().projects[project];
+  if (!p) throw new AppError('not_found', 'No project "' + project + '"');
+  return p.public_ai ? 'public' : 'confidential';
+}
+
+/** Tries each free provider in order. When none is left, pauses until the first quota returns. Only opt.privacy 'public' may reach a provider that is not approved for confidential prompts. */
 function askAI(messages, opt) {
   opt = opt || {};
   const tier = opt.tier || 'small';
@@ -225,7 +241,8 @@ function askAI(messages, opt) {
   const hit = cacheKey && cache.get(cacheKey);
   if (hit) return Object.assign(JSON.parse(hit), { cached: true });
   const errors = [];
-  const states = (() => { const s = readState(); return Object.keys(PROVIDERS).sort((a, b) => PROVIDERS[a].rank - PROVIDERS[b].rank).map((id) => providerState(s, id)); })();
+  const ids = Object.keys(PROVIDERS).filter((id) => opt.privacy === 'public' || PROVIDERS[id].confidential);
+  const states = (() => { const s = readState(); return ids.sort((a, b) => PROVIDERS[a].rank - PROVIDERS[b].rank).map((id) => providerState(s, id)); })();
   for (const p of states.filter((x) => x.available)) {
     // Count the request before sending it, so parallel runs cannot overshoot the cap.
     const reserved = tx((s) => {
@@ -253,8 +270,8 @@ function askAI(messages, opt) {
     }
   }
   const s = readState();
-  const resume = Object.keys(PROVIDERS).map((id) => providerState(s, id)).filter((p) => p.enabled && p.resume_at).map((p) => p.resume_at);
-  if (!resume.length) throw new AppError('not_connected', 'No free AI provider is enabled');
+  const resume = ids.map((id) => providerState(s, id)).filter((p) => p.enabled && p.resume_at).map((p) => p.resume_at);
+  if (!resume.length) throw new AppError('not_connected', opt.privacy === 'public' ? 'No free AI provider is enabled' : 'No free AI provider approved for confidential prompts is enabled');
   throw new QuotaPause('No free AI provider is available right now. ' + errors.join('; '), Math.min.apply(null, resume));
 }
 
