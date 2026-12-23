@@ -1,5 +1,5 @@
 {
- "round": 2,
+ "round": 3,
  "ideas": [
   {
    "id": "1-1",
@@ -71,8 +71,15 @@
    "kind": "solver",
    "note": "Idea: start with a na\u00efve construction (binary\u2011expansion for each target) and then repeatedly try to replace any step by a shorter one found by a depth\u2011limited BFS on the current value\u2011set; accept the ",
    "code": "def solve(start, targets, limit):\n    vals = {start}\n    steps = []\n\n    def add(op, a, b):\n        if op == '+':\n            v = a + b\n        elif op == '-':\n            v = a - b\n        elif op == '*':\n            v = a * b\n        else:               # exact division\n            if b == 0 or a % b:\n                return None\n            v = a // b\n        if 1 <= v <= limit:\n            vals.add(v)\n        steps.append((op, a, b))\n        return v\n\n    # make the constant 2 if we don't have it\n    if 2 not in vals:\n        add('+', start, start)          # 2 = start+start\n\n    # generate powers of two up to the largest needed value\n    max_t = max(targets)\n    p = 2\n    while p * 2 <= max_t and p * 2 <= limit:\n        p = add('*', p, 2)               # p becomes next power of two\n\n    # helper: ensure a number is present (build it from powers of two)\n    def ensure(x):\n        if x in vals:\n            return x\n        # binary decomposition using existing powers of two\n        bits = [1 << i for i in range(x.bit_length()) if (x >> i) & 1]\n        cur = bits[0]\n        for b in bits[1:]:\n            cur = add('+', cur, b)\n        return cur\n\n    for t in targets:\n        if t in vals:\n            continue\n        if t >= start:\n            diff = t - start\n            cur = ensure(diff)\n            add('+', start, cur)\n        else:                               # t < start, use subtraction\n            diff = start - t\n            cur = ensure(diff)\n            add('-', start, cur)\n    return steps",
-   "status": "ready",
-   "review": "The original code mis\u2011uses constants that are not yet built, relies on disallowed imports and recomputes the whole value set far too often; the fixed version only uses allowed operations, constructs t"
+   "status": "tested",
+   "review": "The original code mis\u2011uses constants that are not yet built, relies on disallowed imports and recomputes the whole value set far too often; the fixed version only uses allowed operations, constructs t",
+   "result": {
+    "gain_percent": 0.0,
+    "held_percent": 0.0,
+    "detail": "valid on 0 of 24 puzzles",
+    "error": "24 times: TypeError(\"unhashable type: 'list'\")"
+   },
+   "promoted": false
   },
   {
    "id": "2-3",
@@ -80,8 +87,15 @@
    "kind": "helpers",
    "note": "One short sentence: Use a Poisson\u2011based significance test on \u201cdirect\u2011divisor + near\u2011multiple\u2019\u2019 matches to keep only helpers whose hit count is unlikely by chance.",
    "code": "import math, itertools, collections\n\ndef helpers(start, targets, limit):\n    start = set(start)\n    cand = set(start)\n\n    # one\u2011step results from start values\n    for a, b in itertools.combinations_with_replacement(start, 2):\n        for v in (a + b, a - b, b - a, a * b):\n            if 1 <= v <= limit:\n                cand.add(v)\n        if b and a % b == 0:\n            v = a // b\n            if 1 <= v <= limit:\n                cand.add(v)\n        if a and b % a == 0:\n            v = b // a\n            if 1 <= v <= limit:\n                cand.add(v)\n\n    # common gcds of target pairs\n    for x, y in itertools.combinations(targets, 2):\n        g = math.gcd(x, y)\n        if 1 <= g <= limit:\n            cand.add(g)\n\n    # small factors / quotients (tiny multipliers already covered)\n    for t in targets:\n        r = int(t ** 0.5) + 1\n        for d in range(2, min(r, 2000)):\n            if t % d == 0:\n                if d <= limit:\n                    cand.add(d)\n                q = t // d\n                if q <= limit:\n                    cand.add(q)\n\n    mults = range(1, 9)          # multipliers to test\n    off = 2000                    # allowed offset\n    # hit probability for a random target (capped at 1)\n    p_hit = min(1.0, (2 * off + 1) / limit * len(mults) + 1 / limit)\n\n    hits = collections.Counter()\n    for h in cand:\n        if not (1 <= h <= limit):\n            continue\n        for t in targets:\n            if t % h == 0:\n                hits[h] += 1\n                continue\n            for m in mults:\n                if abs(t - h * m) <= off:\n                    hits[h] += 1\n                    break\n\n    if not hits:\n        return []\n\n    max_hits = max(hits.values())\n    fact = [1.0]\n    for i in range(1, max_hits + 1):\n        fact.append(fact[-1] * i)\n\n    def poisson_tail(k, lam):\n        s = sum(lam ** i / fact[i] for i in range(k))\n        return 1.0 - math.exp(-lam) * s\n\n    lam = len(targets) * p_hit\n    sig = [(poisson_tail(c, lam), h) for h, c in hits.items() if c >= 2]\n    sig.sort()\n    return [h for _, h in sig[:24]]",
-   "status": "ready",
-   "review": "One\u2011sentence review: the original code works but mis\u2011computes the expected hit probability (can exceed 1), need a safe lam and a tiny speed\u2011up by pre\u2011computing the near\u2011multiple set."
+   "status": "tested",
+   "review": "One\u2011sentence review: the original code works but mis\u2011computes the expected hit probability (can exceed 1), need a safe lam and a tiny speed\u2011up by pre\u2011computing the near\u2011multiple set.",
+   "result": {
+    "gain_percent": 0.868,
+    "held_percent": 0.0,
+    "detail": "valid on 24 of 24 puzzles, alone 107% of our length, steps saved by kind {'products': 8}",
+    "error": null
+   },
+   "promoted": false
   },
   {
    "id": "2-4",
@@ -89,9 +103,45 @@
    "kind": "solver",
    "note": "A simple binary\u2011construction solver that first creates 1 (by dividing a start value by itself) and then builds any needed power of two by repeated doubling, finally adding the required powers to obtai",
    "code": "def solve(start, targets, limit):\n    steps = []\n    have = set(start)\n\n    # 1 = a/a\n    if 1 not in have:\n        a = next(iter(start))\n        steps.append(('/', a, a))\n        have.add(1)\n\n    # 0 = 1-1\n    if 0 not in have:\n        steps.append(('-', 1, 1))\n        have.add(0)\n\n    # powers of two by repeated doubling (addition)\n    pow2 = [1]\n    while pow2[-1] * 2 <= limit:\n        nxt = pow2[-1] * 2\n        if nxt not in have:\n            steps.append(('+', pow2[-1], pow2[-1]))\n            have.add(nxt)\n        pow2.append(nxt)\n\n    for t in targets:\n        if t in have:\n            continue\n\n        # try exact factorisation with known numbers\n        found = False\n        for a in list(have):\n            if a == 0 or t % a:\n                continue\n            b = t // a\n            if b in have:\n                steps.append(('*', a, b))\n                have.add(t)\n                found = True\n                break\n        if found:\n            continue\n\n        # try subtraction from a known larger number\n        for a in have:\n            b = a - t\n            if b in have:\n                steps.append(('-', a, b))\n                have.add(t)\n                found = True\n                break\n        if found:\n            continue\n\n        # binary addition chain (most\u2011significant\u2011bit first)\n        bits = t.bit_length()\n        acc = pow2[bits - 1]          # highest power of two \u2264 t\n        for i in range(bits - 2, -1, -1):\n            steps.append(('+', acc, acc))   # double (\u00d72)\n            acc <<= 1\n            have.add(acc)\n            if (t >> i) & 1:\n                steps.append(('+', acc, pow2[i]))\n                acc += pow2[i]\n                have.add(acc)\n        have.add(t)\n\n    return steps",
-   "status": "ready",
-   "review": "Here is a compact solver that first creates 1 (and 0), builds all powers of two up to limit, then tries to obtain each target by exact division, multiplication or subtraction with any already\u2011known va"
+   "status": "tested",
+   "review": "Here is a compact solver that first creates 1 (and 0), builds all powers of two up to limit, then tries to obtain each target by exact division, multiplication or subtraction with any already\u2011known va",
+   "result": {
+    "gain_percent": 0.0,
+    "held_percent": 0.0,
+    "detail": "valid on 0 of 24 puzzles",
+    "error": null
+   },
+   "promoted": false
   }
  ],
- "waiting": []
+ "waiting": [
+  {
+   "what": "idea",
+   "idea": "3-1",
+   "role": "innovator",
+   "kind": "helpers",
+   "task": "task_9f883a14444c45ceb8b0"
+  },
+  {
+   "what": "idea",
+   "idea": "3-2",
+   "role": "scholar",
+   "kind": "solver",
+   "task": "task_a6642f28521a42afb5c2"
+  },
+  {
+   "what": "idea",
+   "idea": "3-3",
+   "role": "architect",
+   "kind": "solver",
+   "task": "task_907e17b84f5046d89a26"
+  },
+  {
+   "what": "idea",
+   "idea": "3-4",
+   "role": "generalist",
+   "kind": "helpers",
+   "task": "task_fe5d1a3bdf3f4db58f07"
+  }
+ ]
 }
