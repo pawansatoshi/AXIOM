@@ -7,7 +7,7 @@ class QuotaPause extends AppError {
   constructor(message, resumeAt) { super('quota_exhausted', message, { resume_at: new Date(resumeAt).toISOString() }); this.resumeAt = resumeAt; }
 }
 /** The task made progress and wants another turn, on this run or the next. */
-class Yield extends Error {}
+class Yield extends Error { constructor(minutes) { super('later'); this.after = minutes ? Date.now() + minutes * 60000 : 0; } }
 
 const now = () => Date.now();
 const iso = (t) => new Date(t === undefined ? now() : t).toISOString();

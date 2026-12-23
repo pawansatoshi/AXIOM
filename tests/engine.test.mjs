@@ -238,6 +238,24 @@ test('a background task has no more rights than the identity that created it', (
   assert.match(g.asked[1].messages.at(-1).content, /may not use github_commit/);
 });
 
+test('the background agent can wait, for example for tests, without keeping a run busy', () => {
+  const g = ready();
+  ai(g, [{ why: 'tests are running', tool: 'wait', args: { minutes: 7 } }, { done: true, summary: 'tests passed' }]);
+  const { id } = g.engine.call('task_create', { kind: 'ai_agent', title: 'Fix', input: { prompt: 'fix it' } }, OWNER);
+  const began = g.clock;
+  g.engine.tick('trigger', 300000);
+  let t = g.engine.readState().tasks[id];
+  assert.equal(t.status, 'queued');
+  assert.ok(t.after >= began + 7 * 60000 && t.after < began + 9 * 60000);
+  assert.equal(g.asked.length, 1);
+  g.pass(4 * 60000); g.engine.tick('trigger', 300000);
+  assert.equal(g.asked.length, 1, 'not before the time');
+  g.pass(5 * 60000); g.engine.tick('trigger', 300000);
+  t = g.engine.readState().tasks[id];
+  assert.equal(t.status, 'done');
+  assert.match(g.asked[1].messages.at(-1).content, /waited 7 minutes/);
+});
+
 test('emergency stop halts work, blocks writes, and only the owner can resume', () => {
   const g = ready();
   ai(g, ['never']);

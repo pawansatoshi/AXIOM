@@ -139,7 +139,7 @@ function runTask(task, deadline) {
     if (task.kind === 'ai_agent' || task.kind === 'ai_prompt') tell('✅ ' + task.title + '\n' + clip(done.result, 700));
   } catch (e) {
     if (e.code === 'lease_lost') return log(actor, 'task_lease_lost', task.id, 'skipped');
-    if (e instanceof Yield) settle(task.id, lease, { status: 'queued', attempts: task.attempts - 1, after: Math.max(now(), deadline - 50000) }); // in the next run
+    if (e instanceof Yield) settle(task.id, lease, { status: 'queued', attempts: task.attempts - 1, after: Math.max(now(), e.after || deadline - 50000) }); // in the next run
     else if (e.waitFor) settle(task.id, lease, { status: 'waiting_approval', attempts: task.attempts - 1, error: null });
     else if (e.code === 'stopped') settle(task.id, lease, { status: 'queued', attempts: task.attempts - 1, after: now() });
     else if (e instanceof QuotaPause) {
