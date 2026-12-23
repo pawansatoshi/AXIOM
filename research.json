@@ -1,34 +1,59 @@
 {
  "round": 1,
- "ideas": [],
- "waiting": [
+ "ideas": [
   {
-   "what": "idea",
-   "idea": "1-1",
+   "id": "1-1",
    "role": "scientist",
    "kind": "helpers",
-   "task": "task_d2e1db5369ad4e96b854"
+   "note": "Hypothesis: All targets are generated as k\u00b7(B\u2081\u00b7B\u2082 + e\u2081) + e\u2082 with the same hidden bases B\u2081 and B\u2082 (17\u201321 bits) for every target.",
+   "code": "import math, itertools, functools\n\ndef _gcd_list(nums):\n    return functools.reduce(math.gcd, nums) if nums else 0\n\ndef _divisors_in_range(n, lo, hi):\n    res = set()\n    limit = int(math.isqrt(n)) + 1\n    for d in range(1, limit):\n        if n % d == 0:\n            if lo <= d <= hi:\n                res.add(d)\n            q = n // d\n            if lo <= q <= hi:\n                res.add(q)\n    return sorted(res)\n\ndef helpers(start, targets, limit):\n    # 1. look for a common product B1*B2 via GCD of pairwise differences\n    diffs = [abs(a - b) for a, b in itertools.combinations(targets, 2)]\n    g = _gcd_list(diffs)\n    if g == 0:\n        return []\n\n    # 2. candidate hidden bases are divisors of g in the 17\u201121\u2011bit window\n    lo, hi = 1 << 16, (1 << 22) - 1          # 2^16 \u2026 2^22\u20111 \u2248 17\u201121 bits\n    cand = _divisors_in_range(g, lo, hi)\n\n    # 3. keep at most 24 helpers, preferring the smallest (easier to build)\n    helpers = cand[:24]\n\n    # 4. optionally add small multiples that often appear as k or e values\n    #    (k is assumed small, \u2264 1000; e values are \u2264 2^12)\n    small_vals = set()\n    for t in targets:\n        for s in start:\n            if s != 0 and t % s == 0:\n                small_vals.add(t // s)\n    for v in sorted(small_vals):\n        if v < 1000 and v not in helpers:\n            helpers.append(v)\n            if len(helpers) >= 24:\n                break\n\n    return helpers",
+   "status": "review"
   },
   {
-   "what": "idea",
-   "idea": "1-2",
+   "id": "1-2",
    "role": "mathematician",
    "kind": "helpers",
-   "task": "task_3eb6ff7541c048a28883"
+   "note": "We extract common divisors from target differences and frequent small prime factors, then propose their low multiples as helpers.",
+   "code": "import math, itertools, collections, random\n\ndef _small_factors(n, bound=1000):\n    \"\"\"return prime factors of n up to bound\"\"\"\n    f = []\n    d = 2\n    while d * d <= n and d <= bound:\n        if n % d == 0:\n            f.append(d)\n            while n % d == 0:\n                n //= d\n        d += 1 if d == 2 else 2\n    if n > 1 and n <= bound:\n        f.append(n)\n    return f\n\ndef helpers(start, targets, limit):\n    # 1. common divisor of all pairwise differences\n    diffs = [abs(a - b) for a, b in itertools.combinations(targets, 2)]\n    g = 0\n    for d in diffs:\n        g = math.gcd(g, d)\n    # 2. common divisor of the targets themselves\n    gt = 0\n    for t in targets:\n        gt = math.gcd(gt, t)\n    base = max(g, gt, 1)\n\n    # 3. collect frequent small prime factors among targets\n    factor_cnt = collections.Counter()\n    for t in targets:\n        for p in _small_factors(t):\n            factor_cnt[p] += 1\n    # keep factors appearing in at least half the targets\n    common_factors = [p for p, c in factor_cnt.items() if c * 2 >= len(targets)]\n\n    # 4. build candidate helpers: low multiples of base and of common factors\n    cand = set()\n    for b in [base] + common_factors:\n        if b <= 1:\n            continue\n        mul = 1\n        while (v := b * mul) <= limit and len(cand) < 24:\n            cand.add(v)\n            mul += 1\n\n    # 5. add a few random small numbers that are not already present\n    while len(cand) < 24:\n        r = random.randint(2, min(limit, 1000))\n        if r not in start:\n            cand.add(r)\n\n    # remove any start values and keep at most 24\n    res = [x for x in cand if x not in start][:24]\n    return res",
+   "status": "review"
   },
   {
-   "what": "idea",
-   "idea": "1-3",
+   "id": "1-3",
    "role": "strategist",
    "kind": "solver",
-   "task": "task_870cf3949ec4484a9a0b"
+   "note": "Pick the target that shares the largest total GCD with the other targets \u2013 it is most likely to provide reusable factors for the rest.",
+   "code": "import math\nfrom typing import List, Tuple\n\ndef order_targets(start: int, targets: List[int]) -> List[int]:\n    \"\"\"\n    Return a target ordering that favours numbers sharing large common\n    divisors with many others.  The score of a target t is the sum of\n    gcd(t, x) for all other x in targets (excluding t itself).  Targets\n    are sorted by decreasing score; ties are broken by smaller value.\n    \"\"\"\n    # Pre\u2011compute pairwise gcds (symmetric matrix)\n    n = len(targets)\n    gcd_matrix = [[0] * n for _ in range(n)]\n    for i in range(n):\n        for j in range(i + 1, n):\n            g = math.gcd(targets[i], targets[j])\n            gcd_matrix[i][j] = gcd_matrix[j][i] = g\n\n    # Compute scores\n    scores = []\n    for i, t in enumerate(targets):\n        score = sum(gcd_matrix[i][j] for j in range(n) if j != i)\n        scores.append(( -score, t, i))   # negative for descending sort\n\n    # Sort by score, then by value to keep deterministic order\n    scores.sort()\n    # Return the targets in the chosen order\n    return [targets[i] for _, _, i in scores]\n\n# Example usage (the solver will call this to decide order):\n# ordered = order_targets(3, [36, 84, 126, 210])",
+   "status": "review"
   },
   {
-   "what": "idea",
-   "idea": "1-4",
+   "id": "1-4",
    "role": "generalist",
    "kind": "helpers",
-   "task": "task_6a6d30444aee4eada301"
+   "note": "One quick heuristic is to pick numbers that appear as common divisors or close approximations of many targets, then keep the highest\u2011scoring ones as helpers.",
+   "code": "import math, itertools, collections\n\ndef helpers(start, targets, limit):\n    # ---- candidate generation ---------------------------------\n    cand = set(start)\n\n    # common gcds of target pairs\n    for a, b in itertools.combinations(targets, 2):\n        g = math.gcd(a, b)\n        if 1 <= g <= limit:\n            cand.add(g)\n\n    # small factors of each target (up to sqrt)\n    for t in targets:\n        r = int(t**0.5) + 1\n        for d in range(2, r):\n            if t % d == 0:\n                if d <= limit:\n                    cand.add(d)\n                q = t // d\n                if q <= limit:\n                    cand.add(q)\n\n    # quotients of targets by tiny multipliers (k = 2..9)\n    for t in targets:\n        for k in range(2, 10):\n            if t % k == 0:\n                q = t // k\n                if q <= limit:\n                    cand.add(q)\n\n    # ---- scoring ------------------------------------------------\n    score = collections.Counter()\n    for h in cand:\n        for t in targets:\n            if t % h == 0:                     # exact multiple\n                score[h] += 1\n            elif abs(t - h) <= 1_000:          # close enough to be a useful offset\n                score[h] += 1\n\n    # ---- selection ----------------------------------------------\n    # keep at most 24 helpers that help at least two targets,\n    # otherwise return empty list\n    best = [h for h, _ in score.most_common(24) if score[h] > 1]\n    return best[:24] if best else []",
+   "status": "review"
+  }
+ ],
+ "waiting": [
+  {
+   "what": "review",
+   "idea": "1-1",
+   "task": "task_9dc741fbb7344a86acf0"
+  },
+  {
+   "what": "review",
+   "idea": "1-2",
+   "task": "task_2b5c6e77c1c448f787db"
+  },
+  {
+   "what": "review",
+   "idea": "1-3",
+   "task": "task_81966b9fdaad45028a24"
+  },
+  {
+   "what": "review",
+   "idea": "1-4",
+   "task": "task_5ee4480b23bb424a9425"
   }
  ]
 }
