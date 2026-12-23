@@ -99,9 +99,10 @@ async function production() {
     assert.equal((await post(PROD + '/api/auth/staging-claim', {}, { authorization: 'Bearer ' + (await oidc(PROD)) })).status, 404);
     return { version: h.version };
   });
-  const ci = { authorization: 'Bearer ' + (await oidc(PROD)) };
-  const tool = async (name, args = {}) => { const r = await post(`${PROD}/api/v1/tools/${name}`, args, ci); const j = await r.json(); if (!r.ok) { const e = new Error(j.message); e.code = j.error; throw e; } return j.result; };
-  await step('production: keyless REST identity', async () => (await (await fetch(PROD + '/api/v1/whoami', { headers: ci })).json()).result.role);
+  // GitHub's identity tokens end after about five minutes, and these checks take longer.
+  const ci = async () => ({ authorization: 'Bearer ' + (await oidc(PROD)) });
+  const tool = async (name, args = {}) => { const r = await post(`${PROD}/api/v1/tools/${name}`, args, await ci()); const j = await r.json(); if (!r.ok) { const e = new Error(j.message); e.code = j.error; throw e; } return j.result; };
+  await step('production: keyless REST identity', async () => (await (await fetch(PROD + '/api/v1/whoami', { headers: await ci() })).json()).result.role);
   let status;
   try { status = await tool('status'); } catch (e) { console.log(`SKIP production engine checks: ${e.code}`); return; }
   await step('production: Google engine status', async () => status);
