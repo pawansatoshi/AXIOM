@@ -11,6 +11,19 @@
 
 Every app has its own identity, which can be limited to chosen repositories and removed at any time. A background task keeps the role and repository limits of whoever created it, and never acts as the owner.
 
+Every repository the owner grants to the GitHub App is imported read-only. The owner then decides for each one:
+
+| Permission | Allows |
+| --- | --- |
+| Branches and commits | Commits on branches, never on the default branch |
+| Pull requests | Opening and reviewing. A merge also needs the owner's approval each time. |
+| Deployments | Starting workflows, with the owner's approval each time |
+| Autonomous coding | The background AI may use the permissions above by itself. Without it, only connected apps can. |
+
+Permissions follow a repository when it is renamed, and are not inherited by another repository that takes over an old name. A repository removed from the workspace cannot be read by any agent. Reading includes private repositories: an app that was allowed on all repositories can read every imported one.
+
+The weekly system test does not touch GitHub. When this repository's own CI starts it, it makes a branch, a pull request and a restored copy in this repository only, and removes them again.
+
 YouTube and Gmail are never part of a role. The owner ticks them for each app, and an app that was connected before has neither.
 
 These wait for the owner's approval when an agent asks: sending mail, calendar entries, changing schedules, deleting memory, moving files to the bin, GitHub reviews, merges and workflow starts. Restoring a backup, connecting services and resuming after an emergency stop are for the owner only.

@@ -298,7 +298,7 @@ function cloudOverview(only) {
   return { checked: iso(), projects: list.map((p) => {
     const headers = { 'x-goog-user-project': p.projectId };
     const out = { id: p.projectId, name: p.name, state: p.lifecycleState, billing_enabled: null, services: [], billable_services: [], notes: [] };
-    try { out.billing_enabled = !!google('GET', 'https://cloudbilling.googleapis.com/v1/projects/' + p.projectId + '/billingInfo', { headers }).json.billingEnabled; } catch (e) { out.notes.push('Billing status unknown: ' + e.message); }
+    try { out.billing_enabled = !!google('GET', 'https://cloudbilling.googleapis.com/v1/projects/' + p.projectId + '/billingInfo', { headers }).json.billingEnabled; } catch (e) { out.notes.push('Billing status unknown: ' + (/insufficient.*scope/i.test(e.message) ? 'Google needs one more read-only permission. Follow the steps under More, Reconnect Google.' : e.message)); }
     try {
       let page = '';
       do {

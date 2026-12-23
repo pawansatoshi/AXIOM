@@ -299,6 +299,7 @@ function engineSetup() {
       step('Copy the code. In Code.gs, select everything, paste, and save.', copy('Code', 'Copy the code')),
       step('Open Project Settings (the gear) and tick “Show "appsscript.json" manifest file in editor”.'),
       step('Copy the manifest. In appsscript.json, select everything, paste, and save.', copy('appsscript', 'Copy the manifest')),
+      again && step('Above the code, choose the function onSchedule and tap Run. Allow access if Google asks.'),
       again ? step('Tap Deploy, then Manage deployments. Tap the pencil, choose “New version”, then Deploy.')
         : step('Tap Deploy, then New deployment. Choose the type Web app. Keep “Execute as: Me” and “Anyone”. Tap Deploy and allow access.'),
       step('If Google says it has not verified the app: this is your own script. Tap Advanced, then continue to it.'),
@@ -327,6 +328,7 @@ const HI = {
   "YouTube: see channel and audience numbers": "YouTube: चैनल और दर्शकों के आँकड़े देखना",
   "Gmail: search and read your mail": "Gmail: आपके ईमेल खोजना और पढ़ना",
   "Gmail: write drafts, and ask you before sending": "Gmail: ड्राफ़्ट लिखना, और भेजने से पहले आपसे पूछना",
+  "Above the code, choose the function onSchedule and tap Run. Allow access if Google asks.": "कोड के ऊपर onSchedule फ़ंक्शन चुनें और Run दबाएँ। Google पूछे तो अनुमति दें।",
   "Search repositories": "रिपॉज़िटरी खोजें",
   "Private": "निजी",
   "Public": "सार्वजनिक",
