@@ -9,7 +9,7 @@
 | 3. MCP, REST, OpenAPI, function adapters | yes | MCP and REST identity yes, tools that need the engine no |
 | 4. GitHub, several repositories | yes | no, the GitHub App is not connected |
 | 5. Google: Drive, Cloud monitoring | yes | no, waits for pairing |
-| 5b. YouTube, YouTube Analytics, Gmail, in the gateway | yes | reading yes, drafts and sending no ([docs/GOOGLE.md](docs/GOOGLE.md)) |
+| 5b. YouTube, YouTube Analytics, Gmail, in the gateway | yes | reading and drafts yes, sending no ([docs/GOOGLE.md](docs/GOOGLE.md)) |
 | 5c. Calendar, Tasks, Contacts, in the engine | code only | no, extra Google permissions are needed |
 | 5d. Slides, managing other Apps Script projects | no | no |
 | 6. AI routing, quotas, memory, handover | yes | Workers AI yes, the rest no |

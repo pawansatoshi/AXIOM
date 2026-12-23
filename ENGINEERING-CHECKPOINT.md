@@ -17,9 +17,10 @@ The gateway and dashboard are live. The engine is finished and tested against st
 | GitHub operations | Not proven | tests with a stand-in only |
 | Google Cloud monitoring | Not proven | tests with a stand-in only |
 | YouTube Analytics and Gmail, reading | **Proven live** | [Real requests](https://github.com/pawansatoshi/AXIOM/actions/runs/51322385250) returned country, age and gender rows, and reached the mailbox |
-| Gmail drafts, and sending after approval | Not proven live | tests against a stand-in Google |
+| Gmail drafts, approval view, refusal of a changed draft | **Proven live** | [Test draft](https://github.com/pawansatoshi/AXIOM/actions/runs/51325571085) created in the owner's mailbox, checked and deleted |
+| Sending after approval | Not proven live | needs the owner's tap on a real email |
 | Drive backup and restore | Not proven | tests with a stand-in only |
-| Real AI clients (Claude, ChatGPT) | ChatGPT proven, Claude not | The owner's ChatGPT signed in and called `youtube_overview` on 2026-12-23, seen in the security log |
+| Real AI clients (Claude, ChatGPT) | ChatGPT and Claude Code proven, claude.ai not | The owner's ChatGPT signed in and called `youtube_overview` on 2026-12-23, seen in the security log. Claude Code 2.1.357 [connected on staging](https://github.com/pawansatoshi/AXIOM/actions/runs/51325571085) |
 | Scheduled background runs | Not proven | tests with a stand-in only |
 | Recovery after interruption | Not proven live | automated tests |
 | Handover between agents | Not proven live | automated tests |

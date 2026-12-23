@@ -10,7 +10,8 @@ Sign in with the workspace passphrase when asked, and choose whether the app may
 | GitHub Actions of this repository | **Proven live**, no stored key |
 | Claude, Claude Desktop, Cowork | Expected to work, not tried yet |
 | ChatGPT | **Proven live** with OAuth and a YouTube call, 2026-12-23 |
-| Codex, Claude Code, Gemini CLI | Expected to work, not tried yet |
+| Claude Code | **Proven live** on staging with an API key |
+| Codex, Gemini CLI | Expected to work, not tried yet |
 | OpenAI, Anthropic and Gemini function calling | Tool lists are generated and tested for shape only |
 
 Steps below come from each vendor's documentation, read on 2026-12-23.
