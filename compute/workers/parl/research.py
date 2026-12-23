@@ -7,7 +7,8 @@ with the same number of calls, as the control group. lab/lab.py measures all ide
 gain decides which specialists are asked next. The state is a plain dict, saved as JSON on the lab-state branch.
 
 Questions run as tasks on the AXIOM engine, which uses Cloudflare Workers AI inside its free daily allowance.
-Cloudflare does not train on inputs. Prompts hold no competition data, no programs, no solver code and no scores.
+Cloudflare does not train on inputs. Every prompt is marked confidential, so the engine never sends it to a provider
+that may train on it. Prompts hold no competition data, no programs, no solver code and no scores.
 """
 import json
 import math
@@ -21,7 +22,6 @@ from engine import gateway  # noqa: E402
 import ideas  # noqa: E402
 
 ROLES = json.loads((HERE / "team.json").read_text())
-PRIVATE_PROVIDERS = {"cloudflare"}  # terms checked 23 December 2026
 KEEP = 80
 FORMAT = "Think briefly. Answer with one short sentence and one Python code block of at most 45 lines."
 
@@ -79,7 +79,8 @@ def parse(answer):
 
 def ask(prompt, what, idea):
     return gateway.tool("task_create", repeat=True, kind="ai_prompt", title=f"PARL-LAB {what} {idea}",
-                        idempotency_key=f"parl-lab-{what}-{idea}", input={"prompt": prompt, "tier": "large"},
+                        idempotency_key=f"parl-lab-{what}-{idea}", input={"prompt": prompt, "tier": "large", "privacy": "confidential",
+                               "max_tokens": 4000},
                         max_attempts=3)["id"]
 
 
@@ -92,19 +93,33 @@ def review_prompt(idea, tasks, problem):
             + f" Give the corrected complete function. {FORMAT}")
 
 
+def open_providers():
+    """Providers that could get our prompts although their terms allow training. An engine without privacy routing falls
+    back to any enabled provider, so then every one but Cloudflare counts."""
+    got = gateway.tool("provider_list", repeat=True)
+    if got.get("privacy_routing"):
+        return []
+    return [p["id"] for p in got["providers"] if p["enabled"] and p["id"] != "cloudflare"]
+
+
 def step(state, tasks, problem, count=3):
     """Advance the round by whatever is finished. Returns a line for the log.
 
     tasks holds the instructions per kind of idea; problem(kind, code) says why code may not run, or None.
     """
-    left = []
+    left, open_ = [], []
     for w in state["waiting"]:
         t = gateway.tool("task_get", repeat=True, id=w["task"])
         if t["status"] not in ("done", "failed", "cancelled"):
             left.append(w)
+            open_.append(f"{w['idea']} {t['status']} until {t.get('next_run')} {t.get('error') or ''}".strip())
             continue
+        # The engine names the provider in its checkpoint, so the log proves where a prompt went.
+        print(w["what"], w["idea"], t["status"], *[c["summary"] for c in t.get("checkpoints") or []][-1:], t.get("error") or "")
         got = parse(t["result"] or "") if t["status"] == "done" else None
         idea = next((x for x in state["ideas"] if x["id"] == w["idea"]), None)
+        if w["what"] == "idea" and t["status"] != "done":
+            continue  # a failed service says nothing about the author
         if w["what"] == "idea":
             base = {"id": w["idea"], "role": w["role"], "kind": w["kind"]}
             state["ideas"].append({**base, "note": got[0], "code": got[1], "status": "proposed"} if got else
@@ -115,9 +130,16 @@ def step(state, tasks, problem, count=3):
             why = problem(idea["kind"], idea["code"])
             idea.update(status="rejected", note=why) if why else idea.update(status="ready")
     state["waiting"] = left
+    if any(" paused" in x for x in open_):
+        for p in gateway.tool("provider_list", repeat=True)["providers"]:
+            if p["enabled"]:
+                print("provider", {k: p.get(k) for k in ("id", "confidential", "available", "used_today", "daily_requests",
+                                                         "resume_at", "last_error")})
     if left:
-        return f"{len(left)} answers still open"
+        return f"{len(left)} answers still open: " + "; ".join(open_)
     proposed = [x for x in state["ideas"] if x["status"] == "proposed"]
+    if proposed and (others := open_providers()):
+        return f"not asking: {', '.join(others)} may keep or train on prompts"
     for x in proposed:
         x["status"] = "review"
         state["waiting"].append({"what": "review", "idea": x["id"],
@@ -126,9 +148,7 @@ def step(state, tasks, problem, count=3):
         return f"asked for {len(proposed)} reviews"
     if any(x["status"] == "ready" for x in state["ideas"]):
         return "ideas are waiting to be measured"
-    others = [p["id"] for p in gateway.tool("provider_list", repeat=True)["providers"]
-              if p["enabled"] and p["id"] not in PRIVATE_PROVIDERS]
-    if others:
+    if others := open_providers():
         return f"not asking: {', '.join(others)} may keep or train on prompts"
     group = specialists(state, count) + [r for r in ROLES if r["id"] == "generalist"]
     state["round"] += 1

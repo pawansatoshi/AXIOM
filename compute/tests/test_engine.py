@@ -221,6 +221,8 @@ class Engine(unittest.TestCase):
                     self.IDEA.replace("start[0]", "start.__class__"), "def helpers(:", "x = 1"):
             self.assertIsNotNone(ideas.problem("helpers", bad))
             self.assertEqual(ideas.run("helpers", bad, puzzles)[0], {})
+        self.assertIsNone(ideas.problem("helpers", "from typing import List\n_K = 2\n" + self.IDEA))
+        self.assertIsNotNone(ideas.problem("helpers", "import random\n" + self.IDEA.replace("start[0]", "random._os")))
         slow = "def helpers(start, targets, limit):\n    while True: pass"
         self.assertIn("too slow", ideas.run("helpers", slow, puzzles)[1])
 
@@ -233,12 +235,13 @@ class Engine(unittest.TestCase):
             self.assertIsNone(ideas.to_program(puzzle, bad))
 
     def test_research_round_compares_specialists_with_a_control(self):
-        tasks, providers = {}, [{"id": "cloudflare", "enabled": True}]
+        tasks, providers, engine = {}, [{"id": "cloudflare", "enabled": True}], {}
 
         def tool(name, repeat=False, **a):
             if name == "provider_list":
-                return {"providers": providers}
+                return {"providers": providers, **engine}
             if name == "task_create":
+                self.assertEqual(a["input"]["privacy"], "confidential")
                 tasks[a["idempotency_key"]] = a["input"]["prompt"]
                 return {"id": a["idempotency_key"]}
             broken = "idea-1-1" in a["id"]
@@ -260,7 +263,7 @@ class Engine(unittest.TestCase):
             winner = state["ideas"][1]["role"]
             providers.append({"id": "gemini", "enabled": True})
             self.assertIn("not asking", step())
-            providers.pop()
+            engine["privacy_routing"] = True
             self.assertIn("round 2", step())
         self.assertNotIn(state["ideas"][0]["role"], [w["role"] for w in state["waiting"]])  # untried ones go first
         for x in state["ideas"][:]:
