@@ -38,7 +38,9 @@ While the app's publishing status is **Testing**, Google ends each consent after
 
 If Google asks for proof that you own the site, choose HTML tag in [Search Console](https://search.google.com/search-console/welcome) for `https://uaiw.pawansatoshi.workers.dev/`, and paste the tag on the setup page.
 
-Verification by Google is not needed for fewer than 100 users, but the "not verified" warning stays. ([source](https://support.google.com/cloud/answer/13464323)) In late 2026 several people reported that the Publish button stayed off until Branding was complete.
+Connections made before publishing keep their old end date. This was checked here with a real renewal, so step 3 is needed. If the page still names an end date after a reconnect, wait a few hours and reconnect again: one person on Google's forum reported such a delay.
+
+Verification by Google is not needed for an app used only by you or a few people you know, but the "not verified" warning and a limit of 100 new users stay. ([source](https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification)) Applying would mean a demonstration video and, because Gmail data passes through a server, a yearly assessment whose price is set by the assessor. ([source](https://support.google.com/cloud/answer/13463817)) Do not apply unless other people will use the app. In late 2026 several people reported that the Publish button stayed off until Branding was complete.
 
 ## Renewal, checks and recovery
 
