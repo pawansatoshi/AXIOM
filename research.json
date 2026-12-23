@@ -1,5 +1,5 @@
 {
- "round": 3,
+ "round": 4,
  "ideas": [
   {
    "id": "1-1",
@@ -119,8 +119,15 @@
    "kind": "helpers",
    "note": "One short sentence: Use frequent modular residues of the targets across several small primes, combine them with CRT to synthesize \u201calmost\u2011common\u201d numbers, then rank those candidates by divisor/near\u2011mu",
    "code": "import math, itertools, collections\n\ndef _crt(pairs):\n    \"\"\"Chinese remainder for pairwise\u2011coprime moduli, smallest non\u2011negative x.\"\"\"\n    x, m = 0, 1\n    for mod, rem in pairs:\n        inv = pow(m, -1, mod)          # m\u207b\u00b9 mod mod\n        k = (rem - x) * inv % mod\n        x += m * k\n        m *= mod\n    return x % m\n\ndef helpers(start, targets, limit):\n    start_set = set(start)\n    cand = set(start_set)\n\n    # one\u2011step results from the start values\n    for a, b in itertools.combinations_with_replacement(start_set, 2):\n        for v in (a + b, a - b, b - a, a * b):\n            if 1 <= v <= limit:\n                cand.add(v)\n        if b and a % b == 0:\n            cand.add(a // b)\n        if a and b % a == 0:\n            cand.add(b // a)\n\n    # ---- modular\u2011residue synthesis (only smallest CRT solution) ----\n    primes = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29]\n    top_res = {}\n    for p in primes:\n        cnt = collections.Counter(t % p for t in targets)\n        most = cnt.most_common(2)\n        top_res[p] = [r for r, c in most if c > 1] or [most[0][0]]\n\n    M = math.prod(primes)\n    for residues in itertools.product(*top_res.values()):\n        v = _crt(list(zip(primes, residues)))\n        if v == 0:\n            v = M                     # smallest positive in the class\n        if 1 <= v <= limit:\n            cand.add(v)\n\n    # ---- scoring ----------------------------------------------------\n    score = collections.Counter()\n    mult_range = range(1, 9)            # small multipliers are most useful\n    off = 2000                          # absolute tolerance\n\n    for h in cand:\n        if not (1 <= h <= limit):\n            continue\n        for t in targets:\n            if t % h == 0:\n                score[h] += 1\n                continue\n            for m in mult_range:\n                if abs(t - h * m) <= off:\n                    score[h] += 1\n                    break\n\n    best = [h for h, _ in score.most_common(24) if score[h] > 1]\n    return best[:24] if best else []",
-   "status": "ready",
-   "review": "One\u2011sentence: The original version can explode by adding millions of CRT\u2011generated numbers and uses a fixed\u2011size tolerance, so we limit CRT candidates to the smallest positive solution, tighten the sc"
+   "status": "tested",
+   "review": "One\u2011sentence: The original version can explode by adding millions of CRT\u2011generated numbers and uses a fixed\u2011size tolerance, so we limit CRT candidates to the smallest positive solution, tighten the sc",
+   "result": {
+    "gain_percent": 0.0,
+    "held_percent": 0.105,
+    "detail": "valid on 2 of 24 puzzles, alone 102% of our length, steps saved by kind {'products': 1}",
+    "error": null
+   },
+   "promoted": false
   },
   {
    "id": "3-2",
@@ -128,8 +135,15 @@
    "kind": "solver",
    "note": "Use a shared pool that first builds 1 (by a self\u2011division) and all needed powers of two, then each target is obtained by a binary addition chain over those powers \u2013 a classic Brauer addition\u2011chain con",
    "code": "from typing import List, Tuple\n\ndef solve(start: List[int], targets: List[int], limit: int) -> List[Tuple[str, int, int]]:\n    pool = set(start)\n    steps: List[Tuple[str, int, int]] = []\n\n    def add_step(op: str, a: int, b: int, val: int) -> None:\n        if 1 <= val <= limit and val not in pool:\n            pool.add(val)\n            steps.append((op, a, b))\n\n    # 1. make 1 if missing (a/a)\n    if 1 not in pool:\n        a = start[0]\n        add_step('/', a, a, 1)\n\n    # 2. make 2 if missing (1+1)\n    if 2 not in pool:\n        add_step('+', 1, 1, 2)\n\n    # 3. generate powers of two up to the largest target\n    max_t = max(targets)\n    pw = 2\n    while pw * 2 <= max_t:\n        if pw * 2 <= limit:\n            add_step('*', pw, 2, pw * 2)\n        pw <<= 1\n\n    # 4. build each target from its binary representation\n    for t in targets:\n        if t in pool:\n            continue\n        bits = [1 << i for i in range(t.bit_length()) if (t >> i) & 1]\n        cur = bits[0]                      # smallest needed power (always present)\n        for nxt in bits[1:]:\n            add_step('+', cur, nxt, cur + nxt)\n            cur += nxt\n        # cur now equals t (already added by the last add_step)\n    return steps",
-   "status": "ready",
-   "review": "The original code missed creating the constant 2, didn\u2019t respect the limit, and could try to use operands that weren\u2019t yet in the pool; the fixed version builds 1 and 2 first, generates all needed pow"
+   "status": "tested",
+   "review": "The original code missed creating the constant 2, didn\u2019t respect the limit, and could try to use operands that weren\u2019t yet in the pool; the fixed version builds 1 and 2 first, generates all needed pow",
+   "result": {
+    "gain_percent": 0.108,
+    "held_percent": 0.21,
+    "detail": "valid on 24 of 24 puzzles, alone 299% of our length, steps saved by kind {'bases': 1, 'independent': 2}",
+    "error": null
+   },
+   "promoted": false
   },
   {
    "id": "3-3",
@@ -137,8 +151,15 @@
    "kind": "solver",
    "note": "Build a shared pool of 1 and all needed powers of two, then each target is obtained by adding the appropriate powers sequentially.",
    "code": "from typing import List, Tuple\n\ndef solve(start: List[int], targets: List[int], limit: int) -> List[Tuple[str, int, int]]:\n    steps: List[Tuple[str, int, int]] = []\n    known = set(start)\n\n    # ensure we have 1\n    if 1 not in known:\n        a = start[0]\n        steps.append(('/', a, a))          # a / a = 1\n        known.add(1)\n\n    # generate all powers of two up to min(limit, max(targets))\n    max_needed = min(limit, max(targets))\n    p = 1\n    while p * 2 <= max_needed:\n        steps.append(('+', p, p))          # p + p = 2p\n        p <<= 1\n        known.add(p)\n\n    # helper to add a sum if not already known\n    def add_sum(x: int, y: int) -> int:\n        s = x + y\n        if s <= limit and s not in known:\n            steps.append(('+', x, y))\n            known.add(s)\n        return s\n\n    # build each target from its binary representation\n    for t in targets:\n        if t in known:\n            continue\n        bits = [1 << i for i in range(t.bit_length()) if (t >> i) & 1]\n        cur = bits[0]                       # smallest set bit (always 1 exists)\n        for b in bits[1:]:\n            cur = add_sum(cur, b)\n        # cur now equals t and is recorded in known\n    return steps",
-   "status": "ready",
-   "review": "The original code fails when a target needs a power\u2011of\u2011two that wasn\u2019t generated (it uses p.bit_length() instead of the target\u2019s bits) and it assumes the smallest set bit already exists; the fix gener"
+   "status": "tested",
+   "review": "The original code fails when a target needs a power\u2011of\u2011two that wasn\u2019t generated (it uses p.bit_length() instead of the target\u2019s bits) and it assumes the smallest set bit already exists; the fix gener",
+   "result": {
+    "gain_percent": 0.108,
+    "held_percent": 0.21,
+    "detail": "valid on 24 of 24 puzzles, alone 299% of our length, steps saved by kind {'bases': 1, 'independent': 2}",
+    "error": null
+   },
+   "promoted": false
   },
   {
    "id": "3-4",
@@ -146,9 +167,45 @@
    "kind": "helpers",
    "note": "Use divisors of target differences as extra candidates and score helpers by small remainders and near\u2011multiples, then keep the top\u2011scoring ones.",
    "code": "import math, itertools, collections\n\ndef helpers(start, targets, limit):\n    start = set(start)\n    cand = set(start)\n\n    # one\u2011step results from start values\n    for a, b in itertools.combinations_with_replacement(start, 2):\n        for v in (a + b, a - b, b - a, a * b):\n            if 1 <= v <= limit: cand.add(v)\n        if b and a % b == 0:\n            v = a // b\n            if 1 <= v <= limit: cand.add(v)\n        if a and b % a == 0:\n            v = b // a\n            if 1 <= v <= limit: cand.add(v)\n\n    # gcds, small factors, quotients by tiny multipliers\n    for x, y in itertools.combinations(targets, 2):\n        g = math.gcd(x, y)\n        if 1 <= g <= limit: cand.add(g)\n    for t in targets:\n        r = int(t**0.5) + 1\n        for d in range(2, min(r, 2000)):\n            if t % d == 0:\n                if d <= limit: cand.add(d)\n                q = t // d\n                if q <= limit: cand.add(q)\n        for k in range(2, 9):\n            q = t // k\n            if q and q <= limit: cand.add(q)\n\n    # divisors of a limited set of target differences\n    diffs = {abs(x - y) for x, y in itertools.combinations(targets, 2) if 0 < abs(x - y) <= 5_000_000}\n    for d in diffs:\n        for f in range(2, min(int(d**0.5) + 1, 2000)):\n            if d % f == 0:\n                if f <= limit: cand.add(f)\n                q = d // f\n                if q <= limit: cand.add(q)\n\n    # scoring\n    off, weight_exact = 2000, 3\n    score = collections.Counter()\n    for h in cand:\n        if not (1 <= h <= limit): continue\n        for t in targets:\n            if t % h == 0:\n                score[h] += weight_exact\n            else:\n                r = t % h\n                if r <= off or h - r <= off:\n                    score[h] += 1\n                else:\n                    # check near\u2011multiple with small multipliers\n                    for m in range(2, 9):\n                        if abs(t - h * m) <= off:\n                            score[h] += 1\n                            break\n    # pick top helpers\n    best = [h for h, _ in score.most_common(24) if score[h] > 1]\n    return best[:24] if best else []",
-   "status": "ready",
-   "review": "The function now adds quotients of targets by small multipliers, uses a tighter scoring that rewards exact divisors, near\u2011multiples and frequent remainders, and returns the 24 best helpers within the "
+   "status": "tested",
+   "review": "The function now adds quotients of targets by small multipliers, uses a tighter scoring that rewards exact divisors, near\u2011multiples and frequent remainders, and returns the 24 best helpers within the ",
+   "result": {
+    "gain_percent": 0.217,
+    "held_percent": 0.0,
+    "detail": "valid on 24 of 24 puzzles, alone 112% of our length, steps saved by kind {'bases': 1, 'clusters': 1}",
+    "error": null
+   },
+   "promoted": false
   }
  ],
- "waiting": []
+ "waiting": [
+  {
+   "what": "idea",
+   "idea": "4-1",
+   "role": "simulator",
+   "kind": "helpers",
+   "task": "task_b21c7a27c9cb446cbe66"
+  },
+  {
+   "what": "idea",
+   "idea": "4-2",
+   "role": "scholar",
+   "kind": "solver",
+   "task": "task_a24e2fd2063e4300a41c"
+  },
+  {
+   "what": "idea",
+   "idea": "4-3",
+   "role": "architect",
+   "kind": "solver",
+   "task": "task_27af6bf128a84d19a5de"
+  },
+  {
+   "what": "idea",
+   "idea": "4-4",
+   "role": "generalist",
+   "kind": "solver",
+   "task": "task_35ee18a97dfd48b68a29"
+  }
+ ]
 }
