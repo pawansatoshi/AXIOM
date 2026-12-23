@@ -15,10 +15,11 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "workers/parl")]
-from engine import kaggle, registry, store  # noqa: E402
+from engine import gateway, kaggle, registry, store  # noqa: E402
 from engine.jobs import Queue  # noqa: E402
 import campaign  # noqa: E402
 import cloud_cycle  # noqa: E402
+import drive  # noqa: E402
 import worker  # noqa: E402
 
 
@@ -185,6 +186,39 @@ class Engine(unittest.TestCase):
         req = urllib.request.Request("https://api.kaggle.com/x", b"{}", {"Authorization": "Bearer k"})
         new = kaggle.KeepKeyHome().redirect_request(req, None, 302, "", {}, "https://storage.googleapis.com/y")
         self.assertFalse(new.has_header("Authorization"))
+
+    def test_drive_backup_restores_and_detects_damage(self):
+        state, memory, tasks = self.root / "state", {}, {}
+        state.mkdir()
+        campaign.write_submission(state / "best.csv", {"x": self.SHORT, "y": self.LONG})
+        (state / "history.jsonl").write_text('{"run": 1}\n')
+
+        def tool(name, repeat=False, **a):
+            if name == "memory_save":
+                memory[a["key"]] = a["value"]
+            elif name == "memory_read":
+                if a["key"] not in memory:
+                    raise gateway.GatewayError("not_found", "")
+                return {"value": memory[a["key"]]}
+            elif name == "task_create":
+                tasks["t"] = []
+                return {"id": "t"}
+            elif name == "task_claim":
+                return {"lease": "l"}
+            elif name == "task_checkpoint":
+                tasks[a["id"]].append({"state": a["state"]})
+            elif name == "task_get":
+                return {"checkpoints": tasks[a["id"]]}
+        with mock.patch.object(gateway, "tool", tool), \
+                mock.patch.object(kaggle, "competition_file", lambda c, n: self.PUZZLES.encode()):
+            self.assertIn("read them back", drive.backup(state))
+            self.assertIn("unchanged", drive.backup(state))
+            self.assertIn("total 5", drive.restore(self.root / "new"))
+            for n in drive.STATE_FILES:
+                self.assertEqual((self.root / "new" / n).read_bytes(), (state / n).read_bytes())
+            tasks["t"][-1]["state"]["archive"] = base64.b64encode(b"other").decode()
+            with self.assertRaises(SystemExit):
+                drive.restore(self.root / "new2")
 
     def test_worker_resumes_after_kill(self):
         d = self.root / "w"
