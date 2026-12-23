@@ -43,6 +43,14 @@ KINDS.ai_team = function (input, ctx) {
   if (!input.prompt) throw new AppError('invalid_arguments', 'ai_team needs input.prompt');
   const last = ctx.last();
   const st = last && last.state && last.state.team ? last.state : { team: true, plan: null, acceptance: [], work: [], corrections: 0, total: 0, run: null };
+  /** Saves the whole state in Drive, and a short view of who did what with the task for the dashboard. */
+  const keep = (summary) => {
+    const verdicts = st.work.filter((w) => w.role === VERIFIER).length;
+    ctx.task.team = st.work.map((w) => ({ role: w.role, state: 'done', steps: w.steps, tokens: w.tokens, ended: w.ended }))
+      .concat(st.run ? [{ role: st.run.role, state: 'working', steps: st.run.step, tokens: st.run.tokens || 0 }] : [], (st.plan || []).slice((st.at || 0) + (st.run && st.run.role !== VERIFIER ? 1 : 0)).map((x) => ({ role: x.role, state: 'next' })),
+        st.verified || (st.run && st.run.role === VERIFIER) || (verdicts > TEAM.corrections) ? [] : [{ role: VERIFIER, state: 'next' }]);
+    ctx.save(summary, st);
+  };
   const goal = 'Goal: ' + input.prompt;
   const results = () => (st.work.length ? '\n\nResults of the earlier steps:\n' + untrusted('the team', st.work.slice(-5).map((w) => TEAM_ROLES[w.role].name + ': ' + clip(w.result, 1700)).join('\n\n')) : '');
   /** One role's part, with a conversation of its own. Returns its final answer. */
@@ -50,13 +58,14 @@ KINDS.ai_team = function (input, ctx) {
     if (!st.run) st.run = { step: 0, looked: 0, tools: {}, began: iso(), role, task, messages: [{ role: 'user', content }] };
     const act = runAgent(st.run, Object.assign({
       system, tier: input.tier, tools: roleTools(role).filter((n) => !input.tools || input.tools.includes(n)), limit: TEAM.steps,
-      save: (summary) => { ctx.save(TEAM_ROLES[role].name + ', ' + summary[0].toLowerCase() + summary.slice(1), st); },
+      save: (summary) => { keep(TEAM_ROLES[role].name + ', ' + summary[0].toLowerCase() + summary.slice(1)); },
       step: () => { if (++st.total > TEAM.total) throw new AppError('forbidden', 'Stopped after ' + TEAM.total + ' steps of the team without finishing'); },
     }, opt), ctx);
     const r = st.run;
     const text = role === VERIFIER ? act.verdict + ': ' + (act.verdict === 'fail' ? act.problems || act.summary : act.summary) : act.summary || 'Done';
     st.work.push({ role, task: clip(task, 1500), result: redact(clip(typeof text === 'string' ? text : JSON.stringify(text), 6000)), steps: r.step, tools: r.tools, model: r.model, tokens: r.tokens || 0, began: r.began, ended: iso() });
     st.run = null;
+    if (role !== 'coordinator' && role !== VERIFIER) st.at++;
     return act;
   };
   if (!st.plan) {
@@ -65,20 +74,19 @@ KINDS.ai_team = function (input, ctx) {
     st.acceptance = p.acceptance.slice(0, 8).map((x) => clip(x, 400));
     st.work[0].result = st.plan.map((x) => TEAM_ROLES[x.role].name + ': ' + x.task).join('\n');
     st.at = 0;
-    ctx.save('Plan: ' + st.plan.map((x) => TEAM_ROLES[x.role].name).join(', ') + ', then the independent verifier', st);
+    keep('Plan: ' + st.plan.map((x) => TEAM_ROLES[x.role].name).join(', ') + ', then the independent verifier');
   }
   for (;;) {
     while (st.at < st.plan.length) {
       const x = st.plan[st.at];
       part(x.role, x.task, agentPrompt(ctx.task, x.role), goal + '\n\nYour part: ' + x.task + '\n\nThe whole work is accepted when:\n- ' + st.acceptance.join('\n- ') + results());
-      st.at++;
-      ctx.save('Finished: ' + TEAM_ROLES[x.role].name, st);
+      keep('Finished: ' + TEAM_ROLES[x.role].name);
     }
     const v = part(VERIFIER, 'Check the finished work', agentPrompt(ctx.task, VERIFIER), goal + '\n\nAccepted when:\n- ' + st.acceptance.join('\n- ') + results() +
       '\n\nLook at the work itself with your tools, not at what the team says about it. When you are sure, answer {"done":true,"verdict":"pass" or "fail","summary":"the evidence you saw","problems":"what is wrong, if anything"}.', { check: (a) => verdictProblem(a, st.run.looked) });
     if (v.verdict === 'pass') {
       st.verified = iso();
-      ctx.save('Verified: ' + clip(v.summary, 1000), st);
+      keep('Verified: ' + clip(v.summary, 1000));
       const used = st.work.filter((w) => !['coordinator', VERIFIER].includes(w.role));
       return redact([used[used.length - 1].result, 'Checked independently: ' + v.summary, 'Team: ' + st.work.map((w) => TEAM_ROLES[w.role].name).join(', ')].join('\n\n'));
     }
@@ -88,6 +96,6 @@ KINDS.ai_team = function (input, ctx) {
     st.corrections++;
     // Whoever did the last part knows it best. The verifier never corrects what it checks.
     st.plan.push({ role: st.plan[st.plan.length - 1].role, task: 'Correct what the independent check found:\n' + untrusted('the independent check', problems) });
-    ctx.save('Check failed, correction ' + st.corrections + ' of ' + TEAM.corrections, st);
+    keep('Check failed, correction ' + st.corrections + ' of ' + TEAM.corrections);
   }
 };

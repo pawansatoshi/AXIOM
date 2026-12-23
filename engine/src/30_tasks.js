@@ -100,14 +100,14 @@ function archiveOld() {
 const readCheckpoints = (id) => Docs_.read('checkpoints/' + id, []);
 /** The checkpoint reaches Drive before the task moves on, so a crash can only repeat a step, never lose one.
  * Attempts count failures in a row, so saved progress starts the count again. */
-function saveCheckpoint(id, lease, actor, summary, state, tokens) {
+function saveCheckpoint(id, lease, actor, summary, state, extra) {
   return tx((s) => {
     const t = mustLease(s, id, lease);
     const all = readCheckpoints(id);
     const seq = (all.length ? all[all.length - 1].seq : 0) + 1;
     all.push({ seq, ts: iso(), actor, summary: redact(summary), state: state || {} });
     Docs_.write('checkpoints/' + id, all.length > 40 ? all.slice(0, 1).concat(all.slice(-39)) : all);
-    if (tokens) t.tokens = tokens;
+    Object.assign(t, extra);
     t.seq = seq; t.attempts = 1; t.updated = now(); t.lease.until = now() + t.lease.seconds * 1000;
     return { seq, lease_until: iso(t.lease.until) };
   });
@@ -130,7 +130,7 @@ function runTask(task, deadline) {
     last: () => lastCheckpoint(task.id),
     save: (summary, state) => {
       if (props().getProperty('estop')) throw new AppError('stopped', 'Emergency stop');
-      const saved = saveCheckpoint(task.id, lease, actor, summary, state, task.tokens);
+      const saved = saveCheckpoint(task.id, lease, actor, summary, state, { tokens: task.tokens, team: task.team });
       task.attempts = 1;
       return saved;
     },
