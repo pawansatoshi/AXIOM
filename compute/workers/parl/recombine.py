@@ -96,6 +96,61 @@ def choose(puzzle, programs, seconds, workers=1, seed=1, new=0):
     return {v: next(step for y, step in makers[v] if s.value(y)) for v, x in use.items() if s.value(x)}
 
 
+def in_order(puzzle, chosen, order):
+    """Registers for the chosen steps when they follow the given order of values, each after what it needs. Or None."""
+    line, done = [], set(puzzle["start"])
+
+    def emit(v):
+        todo = [v]
+        while todo:
+            u = todo[-1]
+            missing = [w for w in chosen[u][1:3] if w not in done] if u not in done else []
+            if missing:
+                todo += missing
+            else:
+                todo.pop()
+                if u not in done:
+                    done.add(u)
+                    line.append(u)
+    for v in order:
+        if v in chosen:
+            emit(v)
+    for v in chosen:
+        emit(v)
+    last = {}
+    for t, v in enumerate(line):
+        for u in chosen[v][1:3]:
+            last[u] = t
+    where = {}
+    for i, v in enumerate(puzzle["start"]):
+        where.setdefault(v, i)
+    held = {where[v] for v in where if v in last}
+    free = [r for r in range(puzzle["registers"]) if r not in held]
+    prog = []
+    for t, v in enumerate(line):
+        op, a, b, _ = chosen[v]
+        i, j = where[a], where[b]
+        free += [where[u] for u in {a, b} if last[u] == t]
+        if not free:
+            return None
+        where[v] = free.pop()
+        prog.append([op, i, j, where[v]])
+        if v not in last:
+            free.append(where[v])
+    return prog
+
+
+def fit(puzzle, chosen, programs, seed=1):
+    """A program from the chosen steps. An order close to a program that fitted usually fits as well."""
+    for old in sorted(programs, key=len)[:3]:
+        order = [s[3] for s in trace(puzzle, old)]
+        goals = set(puzzle["targets"])
+        for line in (order, [v for v in order if v in goals]):  # as before, or each value as late as possible
+            if prog := in_order(puzzle, chosen, line):
+                return prog
+    return schedule(puzzle, chosen, seed=seed)
+
+
 def schedule(puzzle, chosen, tries=60, seed=1):
     """Order the chosen steps so that they fit into the registers, or None."""
     rng, start = random.Random(seed), puzzle["start"]
@@ -142,4 +197,4 @@ def schedule(puzzle, chosen, tries=60, seed=1):
 
 def recombine(puzzle, programs, seconds, workers=1, seed=1, new=0):
     chosen = choose(puzzle, programs, seconds, workers, seed, new)
-    return schedule(puzzle, chosen, seed=seed) if chosen else None
+    return fit(puzzle, chosen, programs, seed) if chosen else None
