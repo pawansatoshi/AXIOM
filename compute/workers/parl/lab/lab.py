@@ -31,7 +31,7 @@ possible. A step takes two values that already exist, the same one twice if you 
 and limit. Every value may be reused in any later step. There are 9 to 13 targets of 28 to 50 bits.
 Kinds of puzzles: targets k*(B1*B2+e1)+e2 with a few hidden bases B of 17 to 21 bits and small k, e; unrelated random \
 targets; products of a few hidden factors; targets close to a few hidden centres."""
-RULES = "You may import only math, itertools, functools, collections, heapq, bisect, random, fractions, typing. No printing, no sys, no names starting with two underscores."
+RULES = "start and targets are lists of ints, limit is an int. You may import only math, itertools, functools, collections, heapq, bisect, random, fractions, typing. No printing, no sys, no names starting with two underscores."
 
 
 TASKS = {
@@ -46,7 +46,8 @@ is well supported. Time limit 1 second. {RULES}""",
 Our solver works target by target and uses about 6 to 9 steps for each. Your program is combined with ours, value by \
 value, so a different structure with useful shared values is worth more than a small improvement of the same method.
 Write Python: solve(start, targets, limit) returns the list of steps, each a tuple (op, a, b) with op one of '+', '-', \
-'*', '/' and a, b the VALUES used, not indexes. Example: start 3, target 36: [('+', 3, 3), ('*', 6, 6)]. Every target \
+'*', '/' and a, b the VALUES used, not indexes. Example: solve([3], [36], 1000) returns \
+[('+', 3, 3), ('*', 6, 6)]. Every value must be from 1 to limit, so never make 0 or a negative number. Every target \
 must be reached. A safe fallback is to build a number from its digits in a base that you already have. Time limit 5 \
 seconds. {RULES}""",
 }

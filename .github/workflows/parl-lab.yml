@@ -51,6 +51,8 @@ jobs:
             python3 compute/workers/parl/lab/lab.py test state --solver ./solve
           fi
       - name: Ask the researchers
+        # A gateway that does not answer must not cost the measured results.
+        continue-on-error: true
         if: steps.quota.outputs.ok == 'true'
         run: python3 compute/workers/parl/lab/lab.py think state
       - name: Save
