@@ -130,20 +130,20 @@ test('no code path can call a paid API or change a Google Cloud resource', () =>
 test('risky actions wait for the owner, run once, and only with the approved arguments', () => {
   const g = ready();
   let sent = 0;
-  g.route('POST', /gmail/, () => { sent++; return { id: 'm1' }; });
-  const args = { to: 'a@b.co', subject: 'Hi', body: 'x' };
-  const r = g.engine.call('gmail_send', args, AGENT);
+  g.route('POST', /calendar/, () => { sent++; return { id: 'm1' }; });
+  const args = { title: 'Call', start: '2026-12-24T10:00:00Z', end: '2026-12-24T11:00:00Z' };
+  const r = g.engine.call('calendar_create', args, AGENT);
   assert.equal(r.approval_required, true);
   assert.equal(sent, 0);
-  assert.equal(g.engine.call('gmail_send', args, AGENT).approval_id, r.approval_id, 'asking again does not pile up requests');
+  assert.equal(g.engine.call('calendar_create', args, AGENT).approval_id, r.approval_id, 'asking again does not pile up requests');
   assert.throws(() => g.engine.call('approval_decide', { id: r.approval_id, approve: true }, AGENT), code('forbidden'));
   g.engine.call('approval_decide', { id: r.approval_id, approve: true }, OWNER);
   g.engine.tick('trigger', 300000);
   g.engine.tick('trigger', 300000);
   assert.equal(sent, 1);
   assert.throws(() => g.engine.runApproved(r.approval_id), code('forbidden'));
-  const r2 = g.engine.call('gmail_send', { ...args, body: 'y' }, AGENT);
-  g.engine.tx((s) => { s.approvals[r2.approval_id].args.to = 'evil@b.co'; });
+  const r2 = g.engine.call('calendar_create', { ...args, title: 'Other' }, AGENT);
+  g.engine.tx((s) => { s.approvals[r2.approval_id].args.title = 'Evil'; });
   g.engine.call('approval_decide', { id: r2.approval_id, approve: true }, OWNER);
   g.engine.tick('trigger', 300000);
   assert.equal(sent, 1, 'changed arguments are refused');
@@ -152,8 +152,8 @@ test('risky actions wait for the owner, run once, and only with the approved arg
 test('the background agent waits for approval and continues afterwards', () => {
   const g = ready();
   let sent = 0;
-  g.route('POST', /gmail/, () => { sent++; return { id: 'm1' }; });
-  ai(g, [{ tool: 'gmail_send', args: { to: 'a@b.co', subject: 'Hi', body: 'x' } }, { done: true, summary: 'mailed' }]);
+  g.route('POST', /calendar/, () => { sent++; return { id: 'm1' }; });
+  ai(g, [{ tool: 'calendar_create', args: { title: 'Call', start: '2026-12-24T10:00:00Z', end: '2026-12-24T11:00:00Z' } }, { done: true, summary: 'mailed' }]);
   const t = g.engine.call('task_create', { kind: 'ai_agent', title: 'Mail', input: { prompt: 'mail' } }, OWNER);
   g.engine.tick('trigger', 300000);
   assert.equal(g.engine.call('task_get', { id: t.id }, AGENT).status, 'waiting_approval');
@@ -483,6 +483,43 @@ test('repository backups continue in the next run, skip what did not change, and
   g.engine.call('project_bulk', { ids: ['r1'], backup: false }, OWNER);
   g.pass(864e5); g.engine.tick('trigger', 300000);
   assert.equal(g.engine.readState().projects.r1.backup, false, 'the choice of the owner stays');
+});
+
+test('a repository that makes Google stop the run does not block the backup of the others', () => {
+  const g = ready();
+  const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  g.route('GET', /\/app$/, () => ({ slug: 'ws' }));
+  g.engine.call('connector_set', { name: 'github_app', value: { id: '1', slug: 'ws', pem: privateKey.export({ type: 'pkcs1', format: 'pem' }) } }, OWNER);
+  g.route('GET', /\/installation$/, () => ({ id: 5 }));
+  g.route('POST', /access_tokens$/, () => ({ token: 'ghs_x' }));
+  let downloads = 0;
+  g.route('GET', /\/repos\/me\/[a-z0-9]+$/, () => ({ default_branch: 'main' }));
+  g.route('GET', /git\/ref\/heads\/main/, () => ({ object: { sha: 'd'.repeat(40) } }));
+  g.route('GET', /zipball/, () => [302, {}, { Location: 'https://codeload.github.com/x?token=t' }]);
+  g.route('GET', /codeload/, () => { downloads++; return Buffer.from([80, 75, 3, 4]); });
+  g.engine.tick('trigger', 300000);
+  g.engine.tx((s) => { for (const n of ['a1', 'b1', 'c1']) s.projects[n] = { id: n, name: n, repo: 'me/' + n, backup: true, pushed: '2026-01-01T00:00:00Z' }; });
+  const crashOnB = () => {
+    const { id } = g.engine.call('task_create', { kind: 'repo_backup', title: 'b' }, OWNER);
+    // What a run leaves behind when Google ends it in the middle of the second repository.
+    g.engine.tx((s) => Object.assign(s.tasks[id], { status: 'running', attempts: 3, lease: { owner: 'engine', token: 'x', until: g.clock - 1, seconds: 420 } }));
+    g.props.set('backup_trying', JSON.stringify({ task: id, repo: 'me/b1' }));
+    g.props.delete('due');
+    g.engine.tick('trigger', 300000);
+    const t = g.engine.readState().tasks[id];
+    assert.equal(t.status, 'done');
+    return JSON.parse(t.result);
+  };
+  let r = crashOnB();
+  assert.match(r['me/b1'].error, /Google stopped the run/);
+  assert.ok(r['me/a1'].backup && r['me/c1'].backup);
+  assert.equal(downloads, 2);
+  crashOnB();
+  const again = () => { const { id } = g.engine.call('task_create', { kind: 'repo_backup', title: 'b' }, OWNER); g.engine.tick('trigger', 300000); return JSON.parse(g.engine.readState().tasks[id].result)['me/b1']; };
+  assert.match(again().error, /twice/);
+  assert.equal(downloads, 2);
+  g.engine.tx((s) => { s.projects.b1.pushed = '2026-02-01T00:00:00Z'; });
+  assert.ok(again().backup, 'a new commit gives it another chance');
 });
 
 test('the old single write switch is carried over', () => {

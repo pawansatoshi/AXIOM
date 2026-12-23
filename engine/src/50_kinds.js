@@ -2,7 +2,7 @@
 /** The background agent acts with the rights of whoever created the task, and never as the owner. */
 const actorOf = (task) => ({ id: 'engine-agent', name: 'Workspace agent', role: task.role === 'owner' ? 'agent' : task.role, repos: task.repos });
 const AGENT_TOOLS = ['search', 'fetch', 'project_list', 'memory_save', 'memory_read', 'drive_list', 'drive_read', 'drive_save', 'doc_create', 'cloud_overview',
-  'github_repos', 'github_tree', 'github_read', 'github_search', 'github_commit', 'github_pr_open', 'github_prs', 'github_runs', 'github_merge', 'github_dispatch', 'gmail_send', 'notify'];
+  'github_repos', 'github_tree', 'github_read', 'github_search', 'github_commit', 'github_pr_open', 'github_prs', 'github_runs', 'github_merge', 'github_dispatch', 'calendar_create', 'notify'];
 const MAX_STEPS = 25;
 
 /** Finds the first complete JSON object in a model answer, whatever surrounds it. */
@@ -102,13 +102,28 @@ const KINDS = {
     const last = ctx.last();
     const done = (last && last.state && last.state.done) || {};
     let full;
+    const save = () => ctx.save(Object.keys(done).length + ' of ' + repos.length + ' repositories done', { done });
+    // Google can end a run without warning, for example on a huge download. The note about the repository in work
+    // survives that, so the next run goes on with the others. After two such ends it waits for a new commit.
+    const all = readState().projects;
+    const pushed = (r) => (Object.values(all).find((p) => p.repo === r) || {}).pushed || '';
+    const stuck = JSON.parse(props().getProperty('backup_stuck') || '{}');
+    const trying = JSON.parse(props().getProperty('backup_trying') || 'null');
+    if (trying && trying.task === ctx.task.id && !done[trying.repo]) {
+      stuck[trying.repo] = { pushed: pushed(trying.repo), times: ((stuck[trying.repo] || {}).times || 0) + 1 };
+      props().setProperty('backup_stuck', JSON.stringify(stuck));
+      done[trying.repo] = { error: 'Google stopped the run while saving it' };
+    }
+    if (last) save();
     for (const r of repos) {
       if (done[r]) continue;
-      const save = () => ctx.save(Object.keys(done).length + ' of ' + repos.length + ' repositories done', { done });
+      if (!input.repo && stuck[r] && stuck[r].times > 1 && stuck[r].pushed === pushed(r)) { done[r] = { error: 'Google stopped the run twice while saving it. It is tried again after the next commit' }; continue; }
       if (now() > ctx.deadline - 90000) { save(); throw new Yield(); }
+      props().setProperty('backup_trying', JSON.stringify({ task: ctx.task.id, repo: r }));
       done[r] = attempt(() => { const b = backupRepo(r, () => (full === undefined ? (full = storageProblem()) : full)); return b.empty ? { empty: true } : { backup: b.backup || b.id, unchanged: !!b.unchanged }; });
       if (Object.keys(done).length % 5 === 0) save();
     }
+    props().deleteProperty('backup_trying');
     const bad = Object.keys(done).filter((r) => done[r].error);
     if (bad.length) tell(clip('⚠️ Backup failed for ' + bad.length + ': ' + bad.map((r) => r + ' (' + done[r].error + ')').join(', '), 1500), 'repo-backup');
     if (input.repo && bad.length) throw new AppError('backup_failed', done[input.repo].error);

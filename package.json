@@ -9,13 +9,13 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/pawansatoshi/ai-autonomous-workspace.git"
+    "url": "git+https://github.com/pawansatoshi/axiom.git"
   },
   "license": "UNLICENSED",
   "bugs": {
-    "url": "https://github.com/pawansatoshi/ai-autonomous-workspace/issues"
+    "url": "https://github.com/pawansatoshi/axiom/issues"
   },
-  "homepage": "https://github.com/pawansatoshi/ai-autonomous-workspace#readme",
+  "homepage": "https://github.com/pawansatoshi/axiom#readme",
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261217.1",
     "@modelcontextprotocol/client": "^2.6.0",

@@ -1,3 +1,4 @@
+import { GRANTS } from "../../shared/registry.js";
 import { type Env, type Json, type Role } from "./types";
 import { audit, b64url, cached, clip, id, json, now, parse, random, rateLimit, readBody, readJson, safeEqual, sha256, unb64, text, utf8 } from "./util";
 import { publicJson } from "./policy";
@@ -96,19 +97,21 @@ export async function authorize(env: Env, req: Request, url: URL): Promise<Respo
   if (resource && ![resourceOf(env), env.PUBLIC_ORIGIN, `${env.PUBLIC_ORIGIN}/`].includes(resource)) return back({ error: "invalid_target" });
 
   const s = await session(env, req);
-  if (!s) return new Response(null, { status: 302, headers: { location: `/login?next=${encodeURIComponent(`/oauth/authorize?${new URLSearchParams([...p].filter(([k]) => !["csrf", "decision", "role"].includes(k)))}`)}` } });
+  if (!s) return new Response(null, { status: 302, headers: { location: `/login?next=${encodeURIComponent(`/oauth/authorize?${new URLSearchParams([...p].filter(([k]) => !["csrf", "decision", "role", "grant"].includes(k)))}`)}` } });
   if (!form) {
     const hidden = ["client_id", "redirect_uri", "response_type", "code_challenge", "code_challenge_method", "state", "resource", "scope"].map((k) => `<input type="hidden" name="${k}" value="${esc(get(k))}">`).join("");
     const target = new URL(redirect);
     return page(`Connect ${client.name}?`, `<p><b>${esc(client.name)}</b> wants to use your workspace. After you allow it, you return to <b>${esc(target.host || target.protocol)}</b>.</p>
 <form method="post" action="/oauth/authorize">${hidden}<input type="hidden" name="csrf" value="${esc(s.csrf)}">
 ${ROLE_TEXT.map(([r, t], i) => `<label class="pick"><input type="radio" name="role" value="${r}"${i ? "" : " checked"}> <span>${t}</span></label>`).join("")}
+<h2>Connected services</h2><p class="soft">Tick only what this app needs. You can remove the app at any time.</p>
+${Object.entries(GRANTS).map(([g, t]) => `<label class="pick"><input type="checkbox" name="grant" value="${g}"${g === "youtube:read" ? " checked" : ""}> <span>${t}</span></label>`).join("")}
 <div class="row"><button name="decision" value="allow">Allow</button><button class="quiet" name="decision" value="deny">Cancel</button></div></form>`, 200, target.protocol === "https:" || target.protocol === "http:" ? target.origin : target.protocol);
   }
   if (!(await safeEqual(get("csrf"), s.csrf))) return page("Security check failed", "<p>Go back to the app and connect again.</p>", 403);
   if (get("decision") !== "allow") return back({ error: "access_denied" });
   const role = get("role") === "reader" ? "reader" : "agent";
-  const who = await createPrincipal(env, client.name, "oauth", role, ["*"]);
+  const who = await createPrincipal(env, client.name, "oauth", role, ["*"], undefined, form.getAll("grant").filter((g) => Object.hasOwn(GRANTS, g)));
   const code = random(32);
   await env.DB.prepare("INSERT INTO oauth_codes (code_hash,client_id,redirect_uri,challenge,principal_id,family,expires_at) VALUES (?,?,?,?,?,?,?)")
     .bind(await sha256(code), client.client_id, redirect, get("code_challenge"), who.id, id("fam"), now() + CODE_MS).run();

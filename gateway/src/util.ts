@@ -40,7 +40,7 @@ export const clip = (s: unknown, n: number) => {
 };
 /** Masks credential-shaped strings before text reaches logs, chats or model prompts. */
 export const redact = (s: string) =>
-  s.replace(/\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|AIza[\w-]{30,}|ya29\.[\w.-]{20,}|1\/\/[\w-]{20,}|sk-[\w-]{20,}|gsk_\w{20,}|xox[abp]-[\w-]{10,}|\d{8,10}:[\w-]{35}|eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*|uaw_[\w-]{20,})/g, "[redacted]")
+  s.replace(/\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|AIza[\w-]{30,}|ya29\.[\w.-]{20,}|GOCSPX-[\w-]{10,}|1\/\/[\w-]{20,}|sk-[\w-]{20,}|gsk_\w{20,}|xox[abp]-[\w-]{10,}|\d{8,10}:[\w-]{35}|eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*|uaw_[\w-]{20,})/g, "[redacted]")
     .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, "[redacted private key]");
 
 export const json = (data: unknown, status = 200, headers: Record<string, string> = {}) =>

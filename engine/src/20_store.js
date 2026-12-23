@@ -99,7 +99,7 @@ function withLock(fn) {
   if (!lock.tryLock(28000)) throw new AppError('busy', 'The workspace is busy, try again');
   try { return fn(); } finally { lock.releaseLock(); }
 }
-const emptyState = () => ({ v: 2, estop: null, tasks: {}, schedules: {}, approvals: {}, projects: {}, providers: {}, usage: {}, backups: [] });
+const emptyState = () => ({ v: 3, estop: null, tasks: {}, schedules: {}, approvals: {}, projects: {}, providers: {}, usage: {}, backups: [] });
 const readState = () => Object.assign(emptyState(), Docs_.read('state/state', {}));
 /** Runs fn(state) under the script lock and saves the result in one write. Keep slow calls outside. */
 function tx(fn) {

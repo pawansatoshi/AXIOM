@@ -11,7 +11,7 @@ await buildGateway();
 const google = makeGoogle({ gateway: O }); let app;
 const mf = new Miniflare({ modules: true, scriptPath: 'dist/gateway.js', compatibilityDate: '2026-07-01', d1Databases: ['DB'], bindings: { MASTER_KEY: crypto.randomBytes(32).toString('base64url'), PUBLIC_ORIGIN: O, GOOGLE_CLOUD_PROJECT: 'demo' }, outboundService: async (r) => new R(app.post(await r.text())) });
 const db = await mf.getD1Database('DB');
-for (const s of readFileSync('gateway/migrations/0001_init.sql', 'utf8').replace(/^--.*$/gm, '').split(/;\s*\n(?!SELECT)/).map((x) => x.trim().replace(/;$/, '')).filter(Boolean)) await db.prepare(s).run();
+for (const s of ['0001_init', '0002_providers'].map((f) => readFileSync(`gateway/migrations/${f}.sql`, 'utf8')).join('\n').replace(/^--.*$/gm, '').split(/;\s*\n(?!SELECT)/).map((x) => x.trim().replace(/;$/, '')).filter(Boolean)) await db.prepare(s).run();
 await db.prepare('INSERT INTO settings VALUES (?,?,?)').bind('claim', JSON.stringify({ hash: crypto.createHash('sha256').update('c0de').digest('hex'), expires: Date.now() + 1e6 }), 1).run();
 const b = await chromium.launch();
 const ctx = await b.newContext({ viewport: { width: 360, height: 720 }, deviceScaleFactor: 1, permissions: ['clipboard-read', 'clipboard-write'] });

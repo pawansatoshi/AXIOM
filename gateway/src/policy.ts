@@ -1,8 +1,9 @@
 import { AppError } from "./types";
 import { readBody } from "./util";
 
-/** The gateway itself talks to four fixed hosts. Everything else happens in the Google engine, which has its own allowlist. */
-const HOSTS = new Set(["script.google.com", "api.github.com", "api.telegram.org", "token.actions.githubusercontent.com"]);
+/** The gateway itself talks to these fixed hosts: the engine, GitHub, Telegram, and the APIs of connected providers, none of which can be billed. Everything else happens in the Google engine, which has its own allowlist. */
+const HOSTS = new Set(["script.google.com", "api.github.com", "api.telegram.org", "token.actions.githubusercontent.com",
+  "oauth2.googleapis.com", "youtube.googleapis.com", "youtubeanalytics.googleapis.com", "gmail.googleapis.com"]);
 export async function outbound(url: string, init: RequestInit = {}, timeoutMs = 25000): Promise<Response> {
   const u = new URL(url);
   if (u.protocol !== "https:" || u.port || u.username || !HOSTS.has(u.hostname)) throw new AppError(403, "zero_cost_policy", `${u.hostname} is not on the allowlist`);

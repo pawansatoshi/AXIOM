@@ -13,7 +13,7 @@ export interface Env {
   ENVIRONMENT?: string;
 }
 export type Role = "owner" | "agent" | "ci" | "reader";
-export interface Principal { id: string; name: string; role: Role; repos: string[] }
+export interface Principal { id: string; name: string; role: Role; repos: string[]; /** Scopes of connected services the owner gave this app. */ grants: string[] }
 export type Json = Record<string, any>;
 
 export class AppError extends Error {
