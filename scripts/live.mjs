@@ -100,7 +100,9 @@ async function production() {
     return { version: h.version };
   });
   const ci = { authorization: 'Bearer ' + (await oidc(PROD)) };
-  const tool = async (name, args = {}) => { const r = await post(`${PROD}/api/v1/tools/${name}`, args, ci); const j = await r.json(); if (!r.ok) { const e = new Error(j.message); e.code = j.error; throw e; } return j.result; };
+  // GitHub's identity token lives for a few minutes, and waiting for the schedule takes longer.
+  let fresh = Date.now();
+  const tool = async (name, args = {}) => { if (Date.now() - fresh > 120000) { ci.authorization = 'Bearer ' + (await oidc(PROD)); fresh = Date.now(); } const r = await post(`${PROD}/api/v1/tools/${name}`, args, ci); const j = await r.json(); if (!r.ok) { const e = new Error(j.message); e.code = j.error; throw e; } return j.result; };
   await step('production: keyless REST identity', async () => (await (await fetch(PROD + '/api/v1/whoami', { headers: ci })).json()).result.role);
   let status;
   try { status = await tool('status'); } catch (e) { console.log(`SKIP production engine checks: ${e.code}`); return; }
