@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import subprocess
@@ -6,12 +7,14 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "workers/parl")]
 from engine import kaggle, registry, store  # noqa: E402
 from engine.jobs import Queue  # noqa: E402
+import cloud_cycle  # noqa: E402
 import worker  # noqa: E402
 
 
@@ -94,6 +97,42 @@ class Engine(unittest.TestCase):
                     [["^", 0, 0, 1]], [["+", 0, 0, 48]], [["+", 0, 0, 1], ["/", 0, 1, 2]]):
             with self.assertRaises(ValueError):
                 worker.replay(p, bad)
+
+    def cycle(self, status, files=None, restart=False, private=True):
+        out = self.root / "results"
+        out.mkdir(exist_ok=True)
+
+        def outputs(slug, folder):
+            for n, v in (files or {}).items():
+                (folder / n).write_text(json.dumps(v))
+        with mock.patch.multiple(kaggle, username=lambda: "me", status=mock.Mock(**status), outputs=outputs,
+                                 is_private=lambda s: private, push=mock.Mock(return_value={"version": 2})):
+            text = cloud_cycle.step(out, 39600, restart)
+            return text, kaggle.push.call_args
+
+    def test_cycle_starts_with_a_trial_and_leaves_running_jobs_alone(self):
+        text, push = self.cycle({"side_effect": kaggle.NotFound("404")})
+        self.assertIn("300 seconds", text)
+        self.assertEqual(push.args[4], ["santa-2026"])
+        for s in ({}, {"status": "RUNNING"}, {"status": "CANCEL_ACKNOWLEDGED"}):
+            self.assertIsNone(self.cycle({"return_value": s})[1])
+
+    def test_cycle_continues_from_the_shortest_lengths(self):
+        job = json.loads((ROOT / "workers/parl/job/lengths.json").read_text())
+        done = {**job, "scored_0001": 1, "scored_0002": 10**6}
+        text, push = self.cycle({"return_value": {"status": "COMPLETE"}},
+                                {"best_lengths.json": done, "heartbeat.json": {"seed": 4}})
+        self.assertIn("39600 seconds", text)
+        packed = json.loads(json.loads(push.args[2].split("json.loads(")[1].split(")\n")[0]))
+        sent = json.loads(base64.b64decode(packed["lengths.json"]))
+        self.assertEqual((sent["scored_0001"], sent["scored_0002"]), (1, job["scored_0002"]))
+        self.assertIn("--seed 5", push.args[2])
+
+    def test_cycle_stops_on_failure_or_public_notebook(self):
+        with self.assertRaises(SystemExit):
+            self.cycle({"return_value": {"status": "ERROR"}})
+        with self.assertRaises(SystemExit):
+            self.cycle({"side_effect": kaggle.NotFound("404")}, private=False)
 
     def test_worker_resumes_after_kill(self):
         d = self.root / "w"

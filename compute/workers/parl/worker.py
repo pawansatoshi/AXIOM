@@ -66,7 +66,8 @@ def save(path, value):
 
 def setting(rng):
     exact = {"HH": "1", "HHMIN": "3.5", "HHD": "2"} if rng.random() < 0.7 else {}
-    return {**exact, "BK": rng.choice(["8,4,2,1", "12,5,2,1", "16,6,3,1"]), "BC": str(rng.choice([0, 6, 10, 14, 17, 20, 24])),
+    return {**exact, "BK": rng.choice(["8,4,2,1", "12,5,2,1", "16,6,3,1"]),
+            "BC": str(rng.choice([0, 6, 10, 14, 17, 20, 24])),
             "KA": f"{rng.uniform(1.5, 3.5):.2f}", "KB": f"{rng.uniform(0.12, 0.36):.3f}",
             "SEED0": str(rng.randrange(1 << 30)), "NZ": f"{rng.choice([0, 0, 0.3, 0.6, 1.0]):.1f}"}
 
@@ -76,7 +77,7 @@ def main():
     a.add_argument("--puzzles", required=True)
     a.add_argument("--solver", required=True)
     a.add_argument("--lengths", required=True)
-    a.add_argument("--hubs", help="JSON of puzzle id to helper values the solver should build first")
+    a.add_argument("--hubs", help="JSON of puzzle id to alternative lists of helper values to build first")
     a.add_argument("--out", type=Path, required=True)
     a.add_argument("--seconds", type=float, required=True)
     a.add_argument("--cpus", type=int, default=os.cpu_count())
@@ -108,8 +109,8 @@ def main():
 
     def problem(i):
         """Most runs build the recovered helper values first; the rest check whether that still pays."""
-        h = hubs.get(i)
-        return lines[i] + (" " + " ".join(map(str, [len(h), *h])) if h and rng.random() < 0.8 else "") + "\n"
+        h = rng.choice(hubs[i]) if i in hubs and rng.random() < 0.8 else []
+        return lines[i] + (" " + " ".join(map(str, [len(h), *h])) if h else "") + "\n"
 
     def priority(i):
         """Expected instructions saved per CPU second, from this puzzle's own record."""
@@ -131,7 +132,8 @@ def main():
         save(found_file, found)
         state.update(updated=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), total=sum(best.values()))
         save(state_file, state)
-        save(a.out / "heartbeat.json", {"at": state["updated"], "runs": state["runs"], "total": state["total"],
+        save(a.out / "best_lengths.json", best)
+        save(a.out / "heartbeat.json", {"at": state["updated"], "runs": state["runs"], "total": state["total"], "seed": a.seed,
                                         "elapsed": round(time.time() - begun)})
 
     last, busy, pending = 0, set(), set()
@@ -168,7 +170,8 @@ def main():
             if time.time() - last > 15:
                 checkpoint()
                 last = time.time()
-                print(f"{state['updated']} runs {state['runs']} total {state['total']} improved {len(found)}", flush=True)
+                print(f"{state['updated']} runs {state['runs']} total {state['total']} improved {len(found)}",
+                      flush=True)
     checkpoint()
     print(f"finished runs {state['runs']} total {state['total']} improved {len(found)} bad {state['bad']}", flush=True)
 

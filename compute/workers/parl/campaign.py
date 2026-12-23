@@ -1,26 +1,28 @@
-"""PARL campaign commands: launch a background run, check it, collect it, or run the worker here.
+"""PARL campaign commands. ROOT is the workspace folder, SANTA the private santa-2026 folder.
 
-campaign.py ROOT SANTA import|launch|status|collect|local [options]
-ROOT is the workspace folder, SANTA the private santa-2026 folder with official/ and solver/.
+campaign.py ROOT SANTA import    take in new checkpoints from other agents
+campaign.py ROOT SANTA local     optimize on this machine, resumable with the same --out
+campaign.py ROOT SANTA publish   refresh the files the scheduled background job starts from
+campaign.py ROOT SANTA pull      merge results the background job has saved
 """
 import argparse
 import csv
+import io
 import json
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parents[1]), str(HERE)]
-from engine import kaggle, registry, store  # noqa: E402
-from engine.jobs import Queue  # noqa: E402
+from engine import registry, store  # noqa: E402
 import worker  # noqa: E402
 
 NAME = "Kaggle-Santa-2026"
 OLD = "sv.solve(s, t, L, r, r < 2 ? 0 : 0.6)"
 NEW = 'sv.solve(s, t, L, r + (getenv("SEED0") ? atoll(getenv("SEED0")) : 0), getenv("NZ") ? atof(getenv("NZ")) : 0)'
-TITLE = "Santa 2026 optimizer worker"
 
 
 def solver_source(santa):
@@ -60,12 +62,27 @@ def verifier(puzzles):
 
 
 def recovered_hubs(santa, puzzles):
-    """Helper values per puzzle, from the PARL thread's own recovery code. Puzzles without any are left out."""
-    code = ("import json, sys; sys.path.insert(0, sys.argv[1]); from bases3 import recover; "
-            "print(json.dumps({i: h for i, t in json.load(sys.stdin).items() if (h := recover(t))}))")
-    r = subprocess.run([sys.executable, "-c", code, santa / "solver"], capture_output=True, check=True, text=True,
-                       input=json.dumps({i: p["targets"] for i, p in puzzles.items()}))
-    return json.loads(r.stdout)
+    """Alternative lists of helper values per puzzle, from the PARL thread's own recovery modules."""
+    code = """
+import importlib, json, sys
+sys.path.insert(0, sys.argv[1])
+out = {}
+for name in sys.argv[2:]:
+    recover = importlib.import_module(name).recover
+    for i, t in json.load(open(sys.argv[1] + "/targets.json")).items():
+        h = recover(t)
+        h = sorted(int(x) for x in (h[0] if isinstance(h, tuple) else h))
+        if 0 < len(h) <= 40 and h not in out.setdefault(i, []):  # a longer list cannot stay in 48 registers
+            out[i].append(h)
+print(json.dumps({i: h for i, h in out.items() if h}))
+"""
+    with tempfile.TemporaryDirectory() as d:
+        names = [n for n in ("bases", "bases3", "bases6") if (santa / f"solver/{n}.py").exists()]
+        for f in (santa / "solver").glob("*.py"):
+            (Path(d) / f.name).write_bytes(f.read_bytes())
+        (Path(d) / "targets.json").write_text(json.dumps({i: p["targets"] for i, p in puzzles.items()}))
+        return json.loads(subprocess.run([sys.executable, "-c", code, d, *names], capture_output=True, check=True,
+                                         text=True).stdout)
 
 
 def take_in(project, puzzles, santa):
@@ -105,88 +122,66 @@ def merge(project, puzzles, sources, provenance):
     return {"promoted": ok, "score": score, "wins": wins, "invalid": bad}
 
 
+def pull(project, puzzles, repo):
+    """Merge results that the scheduled GitHub job saved as artifacts."""
+    file = project.path("Campaigns", NAME, "Experiments", "pulled.json")
+    seen = store.read_json(file, {})
+    listing = json.loads(subprocess.run(["gh", "api", f"repos/{repo}/actions/artifacts?per_page=100"],
+                                        capture_output=True, check=True).stdout)
+    todo = [x for x in listing["artifacts"] if x["name"].startswith("parl-run-") and not x["expired"]
+            and str(x["id"]) not in seen]
+    for x in todo:
+        data = subprocess.run(["gh", "api", f"repos/{repo}/actions/artifacts/{x['id']}/zip"],
+                              capture_output=True, check=True).stdout
+        files = zipfile.ZipFile(io.BytesIO(data))
+        progs = json.loads(files.read("improved.json")) if "improved.json" in files.namelist() else {}
+        state = json.loads(files.read("state.json")) if "state.json" in files.namelist() else {}
+        cpu = round(sum(state.get("cpu", {}).values()))
+        print(x["name"], merge(project, puzzles, [progs], x["name"]), "cpu seconds", cpu)
+        usage = store.read_json(project.path("RESOURCE_USAGE.json"), {"spend_usd": 0, "runs": []})
+        usage["runs"].append({"job": x["name"], "provider": "kaggle-cpu", "cpu_seconds": cpu,
+                              "solver_runs": state.get("runs"), "invalid": state.get("bad"), "at": store.now()})
+        store.write_json(project.path("RESOURCE_USAGE.json"), usage)
+        seen[str(x["id"])] = x["name"]
+        store.write_json(file, seen)
+    if not todo:
+        print("no new background results")
+
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("root", type=Path)
     a.add_argument("santa", type=Path)
-    a.add_argument("cmd", choices=["import", "launch", "status", "collect", "local"])
-    a.add_argument("--owner")
-    a.add_argument("--seconds", type=int, default=39600)
+    a.add_argument("cmd", choices=["import", "local", "publish", "pull"])
+    a.add_argument("--seconds", type=int, default=900)
     a.add_argument("--seed", type=int, default=1)
     a.add_argument("--out", type=Path)
+    a.add_argument("--repo", default="pawansatoshi/ai-autonomous-workspace")
     a = a.parse_args()
     project = store.Project(a.root, "PARL")
     puzzles = worker.load(a.santa / "official/puzzles.csv")
-    queue = Queue(project)
-    active = project.path("Campaigns", NAME, "Experiments", "active.json")
-
+    registry.campaign(project, NAME)
+    if a.cmd == "pull":
+        pull(project, puzzles, a.repo)
+        return
+    print(take_in(project, puzzles, a.santa))
     if a.cmd == "import":
-        registry.campaign(project, NAME)
-        print(take_in(project, puzzles, a.santa))
         return
 
-    if a.cmd in ("launch", "local"):
-        registry.campaign(project, NAME)
-        print(take_in(project, puzzles, a.santa))
-        hubs = recovered_hubs(a.santa, puzzles)
-        lengths = {i: len(p) for i, p in read_submission(project.recover(NAME)[0]).items()}
-        code = solver_source(a.santa)
-    if a.cmd == "local":
-        a.out.mkdir(parents=True, exist_ok=True)
-        (a.out / "solve.cpp").write_text(code)
-        (a.out / "lengths.json").write_text(json.dumps(lengths))
-        (a.out / "hubs.json").write_text(json.dumps(hubs))
-        subprocess.run(["g++", "-O2", "-march=native", "-o", a.out / "solve", a.out / "solve.cpp"], check=True)
-        subprocess.run([sys.executable, HERE / "worker.py", "--puzzles", a.santa / "official/puzzles.csv",
-                        "--solver", a.out / "solve", "--lengths", a.out / "lengths.json",
-                        "--hubs", a.out / "hubs.json", "--out", a.out / "run",
-                        "--seconds", str(a.seconds), "--seed", str(a.seed)], check=True)
-        print(merge(project, puzzles, [json.loads((a.out / "run/improved.json").read_text())], f"local seed {a.seed}"))
+    out = HERE / "job" if a.cmd == "publish" else a.out
+    out.mkdir(parents=True, exist_ok=True)
+    lengths = {i: len(p) for i, p in sorted(read_submission(project.recover(NAME)[0]).items())}
+    (out / "solve.cpp").write_text(solver_source(a.santa))
+    (out / "lengths.json").write_text(json.dumps(lengths))
+    (out / "hubs.json").write_text(json.dumps(recovered_hubs(a.santa, puzzles)))
+    if a.cmd == "publish":
+        print("job files ready, start total", sum(lengths.values()))
         return
-
-    if a.cmd == "launch":
-        with project.lock("launch", ttl=900):
-            if store.read_json(active):
-                raise SystemExit("a background run is already recorded; collect it first")
-            command = (
-                "set -e; g++ -O2 -march=native -o solve solve.cpp; "
-                "P=$(find /kaggle/input -name puzzles.csv | head -1); "
-                "python3 worker.py --puzzles \"$P\" --solver ./solve --lengths lengths.json --hubs hubs.json "
-                f"--out /kaggle/working --seconds {a.seconds} --seed {a.seed}")
-            script = kaggle.bundle({"solve.cpp": code.encode(), "worker.py": (HERE / "worker.py").read_bytes(),
-                                    "lengths.json": json.dumps(lengths).encode(),
-                                    "hubs.json": json.dumps(hubs).encode()}, command)
-            info = kaggle.push(a.owner, TITLE, script, min(a.seconds + 1500, 43200), ["santa-2026"])
-            key = f"kaggle-{info['version']}-seed{a.seed}"
-            store.write_json(active, {**info, "job": key, "launched": store.now(), "seconds": a.seconds})
-        queue.add(key, "kaggle", version=info["version"], seconds=a.seconds)
-        queue.claim("kaggle", "kaggle", a.seconds + 7200)
-        project.log("launched", **info, seconds=a.seconds, start=sum(lengths.values()))
-        print(info, "private:", kaggle.is_private(info["slug"]))
-        return
-
-    run = store.read_json(active)
-    if not run:
-        raise SystemExit("no background run is recorded")
-    st = kaggle.status(run["slug"])
-    print(run, st)
-    if a.cmd == "status":
-        return
-    if st.get("status", "").upper().split(".")[-1] in ("QUEUED", "RUNNING"):
-        raise SystemExit("still running")
-    folder = project.path("Campaigns", NAME, "Experiments", run["job"])
-    print(kaggle.outputs(run["slug"], folder))
-    result, state = {}, store.read_json(folder / "state.json", {})
-    if (folder / "improved.json").exists():
-        result = merge(project, puzzles, [json.loads((folder / "improved.json").read_text())], run["job"])
-    cpu = round(sum(state.get("cpu", {}).values()))
-    usage = store.read_json(project.path("RESOURCE_USAGE.json"), {"spend_usd": 0, "runs": []})
-    usage["runs"].append({"job": run["job"], "provider": "kaggle-cpu", "cpu_seconds": cpu, "at": store.now()})
-    store.write_json(project.path("RESOURCE_USAGE.json"), usage)
-    project.log("collected", job=run["job"], status=st, cpu_seconds=cpu, solver_runs=state.get("runs"), **result)
-    queue.finish(run["job"], "kaggle", bool(result), **result)
-    active.unlink()
-    print(result, "cpu seconds", cpu)
+    subprocess.run(["g++", "-O2", "-march=native", "-o", out / "solve", out / "solve.cpp"], check=True)
+    subprocess.run([sys.executable, HERE / "worker.py", "--puzzles", a.santa / "official/puzzles.csv",
+                    "--solver", out / "solve", "--lengths", out / "lengths.json", "--hubs", out / "hubs.json",
+                    "--out", out / "run", "--seconds", str(a.seconds), "--seed", str(a.seed)], check=True)
+    print(merge(project, puzzles, [json.loads((out / "run/improved.json").read_text())], f"local seed {a.seed}"))
 
 
 if __name__ == "__main__":

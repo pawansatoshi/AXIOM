@@ -1,31 +1,56 @@
 """Zero-cost background compute: private Kaggle notebooks, CPU only, internet off.
 
-The API key never enters this code. The environment's proxy adds it to requests for api.kaggle.com.
+In a Claude cloud session the environment's proxy adds the API key to requests, so none is present here.
+In GitHub Actions the key comes from the repository secret KAGGLE_API_TOKEN. It is never printed.
 There is deliberately no competition submission call here.
 """
 import base64
 import json
+import os
 import random
 import time
 import urllib.error
 import urllib.request
 
-API = "https://api.kaggle.com/v1/kernels.KernelsApiService/"
+ROOT = "https://api.kaggle.com/v1/"
+API = ROOT + "kernels.KernelsApiService/"
 ALLOWED = {"SaveKernel", "GetKernel", "GetKernelSessionStatus", "ListKernelSessionOutput", "ListKernels",
            "CancelKernelSession"}
+
+
+class NotFound(RuntimeError):
+    pass
+
+
+def key():
+    return os.environ.get("KAGGLE_API_TOKEN") or "placeholder"
+
+
+def username():
+    """The account that owns the API key."""
+    me = post(ROOT + "security.OAuthService/IntrospectToken", "IntrospectToken", {"token": key()})
+    if not me.get("active") or not me.get("username"):
+        raise RuntimeError("the Kaggle API key is not valid")
+    return me["username"]
 
 
 def call(method, body, tries=40):
     if method not in ALLOWED:
         raise ValueError(f"{method} is not an allowed Kaggle call")
+    return post(API + method, method, body, tries)
+
+
+def post(url, method, body, tries=8):
     for n in range(tries):
-        req = urllib.request.Request(API + method, json.dumps(body).encode(),
-                                     {"Authorization": "Bearer placeholder", "Content-Type": "application/json"})
+        req = urllib.request.Request(url, json.dumps(body).encode(),
+                                     {"Authorization": f"Bearer {key()}", "Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=90) as r:
                 return json.load(r)
         except urllib.error.HTTPError as e:
             text = e.read()[:500].decode(errors="replace")
+            if e.code == 404:
+                raise NotFound(f"Kaggle {method} returned 404") from None
             if e.code != 429 or n == tries - 1:
                 raise RuntimeError(f"Kaggle {method} returned {e.code}: {text}") from None
             time.sleep(int(e.headers.get("Retry-After") or 30) + random.uniform(1, 15))
