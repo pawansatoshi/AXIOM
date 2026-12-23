@@ -7,3 +7,4 @@ Pairing code fix, build 147c9e9, both
 8 live checks with fresh identity tokens
 9 build 58e6dd1, billing status optional, end date read from renewals
 10 build 4954512, confidential prompts stay with approved providers
+11 build 6a17c69, empty AI answers count as attempts
