@@ -1,0 +1,15 @@
+name: Compute tests
+on:
+  pull_request:
+    paths: ['compute/**', '.github/workflows/compute-tests.yml', '.github/workflows/parl-background.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s compute/tests
