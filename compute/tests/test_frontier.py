@@ -269,6 +269,17 @@ class Parl(unittest.TestCase):
                 self.assertLess(worker.replay(P[i], prog), len(progs[i]))
             self.assertEqual(json.loads((d / "out/bench.json").read_text())["seed"], 1)
 
+    def test_bench_bundle_imports(self):
+        """Benchmark 3 died on Kaggle because ideas.py gained a file the bundle lacked. Import from the bundle alone."""
+        import cloud_cycle
+        with tempfile.TemporaryDirectory() as d:
+            for name, data in cloud_cycle.bench_files().items():
+                (Path(d) / name).parent.mkdir(parents=True, exist_ok=True)
+                (Path(d) / name).write_bytes(data)
+            r = subprocess.run([sys.executable, "-I", "frontier_bench.py", "--help"], cwd=d, capture_output=True,
+                               text=True, env={})
+            self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_genome_env(self):
         g = frontier_bench.Settings().random(random.Random(1))
         env = frontier_bench.env_of({**g, "HH": True, "E5": False, "SD": 0, "NOQ": True})
