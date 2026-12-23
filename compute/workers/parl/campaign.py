@@ -59,6 +59,28 @@ def verifier(puzzles):
     return verify
 
 
+def recovered_hubs(santa, puzzles):
+    """Helper values per puzzle, from the PARL thread's own recovery code. Puzzles without any are left out."""
+    code = ("import json, sys; sys.path.insert(0, sys.argv[1]); from bases3 import recover; "
+            "print(json.dumps({i: h for i, t in json.load(sys.stdin).items() if (h := recover(t))}))")
+    r = subprocess.run([sys.executable, "-c", code, santa / "solver"], capture_output=True, check=True, text=True,
+                       input=json.dumps({i: p["targets"] for i, p in puzzles.items()}))
+    return json.loads(r.stdout)
+
+
+def take_in(project, puzzles, santa):
+    """Merge checkpoints not seen before. Only our own folder is read, never checkpoints_with_public."""
+    file = project.path("Campaigns", NAME, "Experiments", "imported.json")
+    seen = store.read_json(file, {})
+    new = {f: d for f in sorted((santa / "checkpoints").glob("v*_submission.csv"))
+           if (d := store.sha256(f)) not in seen}
+    if not new:
+        return "no new checkpoints"
+    out = merge(project, puzzles, [read_submission(f) for f in new], "PARL thread " + ", ".join(f.name for f in new))
+    store.write_json(file, {**seen, **{d: f.name for f, d in new.items()}})
+    return out
+
+
 def merge(project, puzzles, sources, provenance):
     """Keep the shortest valid program per puzzle, starting from the saved best."""
     try:
@@ -100,20 +122,24 @@ def main():
 
     if a.cmd == "import":
         registry.campaign(project, NAME)
-        files = sorted((a.santa / "checkpoints").glob("v*_submission.csv"))
-        print(merge(project, puzzles, [read_submission(f) for f in files], "PARL thread checkpoints"))
+        print(take_in(project, puzzles, a.santa))
         return
 
     if a.cmd in ("launch", "local"):
+        registry.campaign(project, NAME)
+        print(take_in(project, puzzles, a.santa))
+        hubs = recovered_hubs(a.santa, puzzles)
         lengths = {i: len(p) for i, p in read_submission(project.recover(NAME)[0]).items()}
         code = solver_source(a.santa)
     if a.cmd == "local":
         a.out.mkdir(parents=True, exist_ok=True)
         (a.out / "solve.cpp").write_text(code)
         (a.out / "lengths.json").write_text(json.dumps(lengths))
+        (a.out / "hubs.json").write_text(json.dumps(hubs))
         subprocess.run(["g++", "-O2", "-march=native", "-o", a.out / "solve", a.out / "solve.cpp"], check=True)
         subprocess.run([sys.executable, HERE / "worker.py", "--puzzles", a.santa / "official/puzzles.csv",
-                        "--solver", a.out / "solve", "--lengths", a.out / "lengths.json", "--out", a.out / "run",
+                        "--solver", a.out / "solve", "--lengths", a.out / "lengths.json",
+                        "--hubs", a.out / "hubs.json", "--out", a.out / "run",
                         "--seconds", str(a.seconds), "--seed", str(a.seed)], check=True)
         print(merge(project, puzzles, [json.loads((a.out / "run/improved.json").read_text())], f"local seed {a.seed}"))
         return
@@ -125,10 +151,11 @@ def main():
             command = (
                 "set -e; g++ -O2 -march=native -o solve solve.cpp; "
                 "P=$(find /kaggle/input -name puzzles.csv | head -1); "
-                "python3 worker.py --puzzles \"$P\" --solver ./solve --lengths lengths.json "
+                "python3 worker.py --puzzles \"$P\" --solver ./solve --lengths lengths.json --hubs hubs.json "
                 f"--out /kaggle/working --seconds {a.seconds} --seed {a.seed}")
             script = kaggle.bundle({"solve.cpp": code.encode(), "worker.py": (HERE / "worker.py").read_bytes(),
-                                    "lengths.json": json.dumps(lengths).encode()}, command)
+                                    "lengths.json": json.dumps(lengths).encode(),
+                                    "hubs.json": json.dumps(hubs).encode()}, command)
             info = kaggle.push(a.owner, TITLE, script, min(a.seconds + 1500, 43200), ["santa-2026"])
             key = f"kaggle-{info['version']}-seed{a.seed}"
             store.write_json(active, {**info, "job": key, "launched": store.now(), "seconds": a.seconds})

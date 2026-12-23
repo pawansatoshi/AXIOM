@@ -35,6 +35,9 @@ python3 compute/workers/parl/campaign.py "$W" "$S" status
 python3 compute/workers/parl/campaign.py "$W" "$S" collect
 ```
 
+`import` reads only `checkpoints/` in the santa-2026 folder and skips files it has already merged. `local` and `launch`
+run it first, so new checkpoints from other agents are always picked up.
+
 `local` resumes if the same `--out` folder is used again. `launch` pushes a private, CPU-only Kaggle notebook with
 internet off. `collect` replays every program before merging it. Only one background run is allowed at a time.
 Nothing here can submit to the competition.

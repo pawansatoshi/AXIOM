@@ -76,6 +76,7 @@ def main():
     a.add_argument("--puzzles", required=True)
     a.add_argument("--solver", required=True)
     a.add_argument("--lengths", required=True)
+    a.add_argument("--hubs", help="JSON of puzzle id to helper values the solver should build first")
     a.add_argument("--out", type=Path, required=True)
     a.add_argument("--seconds", type=float, required=True)
     a.add_argument("--cpus", type=int, default=os.cpu_count())
@@ -103,6 +104,13 @@ def main():
     lines = {i: " ".join(map(str, [i, p["limit"], len(p["start"]), *p["start"], len(p["targets"]), *p["targets"]]))
              for i, p in P.items()}
 
+    hubs = json.loads(Path(a.hubs).read_text()) if a.hubs else {}
+
+    def problem(i):
+        """Most runs build the recovered helper values first; the rest check whether that still pays."""
+        h = hubs.get(i)
+        return lines[i] + (" " + " ".join(map(str, [len(h), *h])) if h and rng.random() < 0.8 else "") + "\n"
+
     def priority(i):
         """Expected instructions saved per CPU second, from this puzzle's own record."""
         n = state["tries"].get(i, 0)
@@ -110,10 +118,10 @@ def main():
         sec = state["cpu"].get(i, 0) / n if n else best[i] * 0.02
         return gain / (sec + 0.05) * rng.uniform(0.7, 1.3)
 
-    def run(i, env):
+    def run(i, text, env):
         t = time.time()
         try:
-            r = subprocess.run([a.solver, "1"], input=lines[i] + "\n", capture_output=True, text=True,
+            r = subprocess.run([a.solver, "1"], input=text, capture_output=True, text=True,
                                timeout=RUN_LIMIT, env={**os.environ, **env})
             return i, env, r.stdout, time.time() - t
         except subprocess.TimeoutExpired:
@@ -133,7 +141,7 @@ def main():
             while open_ and len(pending) < a.cpus:
                 i = max((x for x in P if x not in busy), key=priority)
                 busy.add(i)
-                pending.add(pool.submit(run, i, setting(rng)))
+                pending.add(pool.submit(run, i, problem(i), setting(rng)))
             done, pending = wait(pending, timeout=5, return_when=FIRST_COMPLETED)
             for f in done:
                 i, env, out, sec = f.result()
