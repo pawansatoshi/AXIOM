@@ -101,13 +101,16 @@ const KINDS = {
     // One repository that fails, for example because it is too large, does not stop the others. A long list continues in the next run.
     const last = ctx.last();
     const done = (last && last.state && last.state.done) || {};
+    let full;
     for (const r of repos) {
       if (done[r]) continue;
-      if (now() > ctx.deadline - 90000) { ctx.save(Object.keys(done).length + ' of ' + repos.length + ' repositories done', { done }); throw new Yield(); }
-      done[r] = attempt(() => { const b = backupRepo(r); return { backup: b.backup || b.id, unchanged: !!b.unchanged }; });
+      const save = () => ctx.save(Object.keys(done).length + ' of ' + repos.length + ' repositories done', { done });
+      if (now() > ctx.deadline - 90000) { save(); throw new Yield(); }
+      done[r] = attempt(() => { const b = backupRepo(r, () => (full === undefined ? (full = storageProblem()) : full)); return b.empty ? { empty: true } : { backup: b.backup || b.id, unchanged: !!b.unchanged }; });
+      if (Object.keys(done).length % 5 === 0) save();
     }
     const bad = Object.keys(done).filter((r) => done[r].error);
-    if (bad.length) tell('⚠️ Backup failed for ' + bad.map((r) => r + ' (' + done[r].error + ')').join(', '), 'repo-backup');
+    if (bad.length) tell(clip('⚠️ Backup failed for ' + bad.length + ': ' + bad.map((r) => r + ' (' + done[r].error + ')').join(', '), 1500), 'repo-backup');
     if (input.repo && bad.length) throw new AppError('backup_failed', done[input.repo].error);
     return done;
   },
@@ -134,8 +137,11 @@ const KINDS = {
   repo_sync: () => syncRepos(),
   /** Uses the real services and puts everything back. With a repository it also needs write access to it. */
   self_test(input, ctx) {
-    const steps = [];
+    const last = ctx.last();
+    const steps = (last && last.state && last.state.steps) || [];
     const step = (name, fn) => {
+      if (steps.some((x) => x.name === name)) return;
+      if (now() > ctx.deadline - 60000) throw new Yield();
       const began = now();
       try { steps.push({ name, ok: true, detail: fn(), ms: now() - began }); } catch (e) { steps.push({ name, ok: false, detail: redact(clip(e.message || String(e), 300)), ms: now() - began }); }
       ctx.save((steps[steps.length - 1].ok ? 'Passed: ' : 'Failed: ') + name, { steps });
@@ -230,9 +236,9 @@ function recordBackup(b) {
   return tx((s) => {
     const rec = Object.assign({ id: newId('bak'), created: iso(), verified: null }, b);
     s.backups.push(rec);
-    // Keep the newest 14 of each source. Older files go to the Drive trash, which Google empties after 30 days.
+    // Keep the newest 14 of the state and 5 of each repository. Older files go to the Drive trash, which Google empties after 30 days.
     const same = s.backups.filter((x) => x.kind === rec.kind && x.source === rec.source);
-    same.slice(0, -14).forEach((x) => { Drive_.trash(x.file); s.backups.splice(s.backups.indexOf(x), 1); });
+    same.slice(0, rec.kind === 'repo' ? -5 : -14).forEach((x) => { Drive_.trash(x.file); s.backups.splice(s.backups.indexOf(x), 1); });
     return rec;
   });
 }
@@ -243,11 +249,28 @@ function backupState(reason) {
   const file = Drive_.create('backups', 'state-' + iso().replace(/[:.]/g, '-') + '.json', body, JSON_TYPE);
   return recordBackup({ kind: 'state', source: 'workspace', file, size: body.length, sha256: sha256(body) });
 }
-function backupRepo(repo) {
+/** Backups must never fill the owner's Google storage, which Gmail and Photos share. */
+const MAX_REPO_BACKUPS = 4e9;
+function storageProblem() {
+  if (readState().backups.reduce((n, b) => n + (b.kind === 'repo' ? b.size : 0), 0) > MAX_REPO_BACKUPS) return 'Repository backups already use 4 GB of Drive';
+  let used = null;
+  try { used = Drive_.used(); } catch (e) { log('engine', 'storage_unknown', '', 'warning', e.message); }
+  return used > 0.85 ? 'Your Google storage is ' + Math.round(used * 100) + '% full' : null;
+}
+function backupRepo(repo, problem) {
+  const s = readState();
+  const newest = s.backups.filter((b) => b.kind === 'repo' && b.source === repo).pop();
+  const p = Object.values(s.projects).find((x) => x.repo === repo) || {};
+  if (newest && p.pushed && Date.parse(p.pushed) < Date.parse(newest.created)) return { repo, unchanged: true, backup: newest.id };
+  // Apps Script can download 50 MB at once.
+  if (p.size > 100000) throw new AppError('too_large', Math.round(p.size / 1000) + ' MB is too large for a Drive backup');
   const branch = defaultBranch(repo);
-  const head = gh('GET', repo, '/git/ref/heads/' + ghPath(branch)).json.object.sha;
-  const same = readState().backups.filter((b) => b.kind === 'repo' && b.source === repo).pop();
-  if (same && same.commit === head) return { repo, unchanged: true, backup: same.id };
+  const ref = gh('GET', repo, '/git/ref/heads/' + ghPath(branch), { allow: [404, 409] });
+  if (ref.status !== 200) return { repo, empty: true };
+  const head = ref.json.object.sha;
+  if (newest && newest.commit === head) return { repo, unchanged: true, backup: newest.id };
+  const full = (problem || storageProblem)();
+  if (full) throw new AppError('storage_full', full);
   // codeload is reached through GitHub's signed redirect. The API token must not travel with it.
   const redirect = gh('GET', repo, '/zipball/' + head, { follow: false });
   const to = redirect.headers.Location || redirect.headers.location;

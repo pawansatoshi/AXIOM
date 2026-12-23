@@ -18,6 +18,12 @@ const mayUse = (who, repo) => who.role === 'owner' || who.repos.includes('*') ||
 /** Version 1.0 had one switch for branches and pull requests. */
 function upgradeProjects(s) {
   Object.values(s.projects).forEach((p) => { if (p.can_write === undefined) return; p.can_branch = p.can_pr = !!p.can_write; p.can_code = p.can_deploy = false; delete p.can_write; });
+  // Imported repositories were not backed up at first.
+  if ((s.v || 1) < 2) {
+    Object.values(s.projects).forEach((p) => { if (p.github_id) p.backup = true; });
+    s.schedules['repo-backup'].next = Math.min(s.schedules['repo-backup'].next, now());
+    s.v = 2;
+  }
 }
 /** A repository must belong to a project. `needs` lists the permissions the owner must have given it, and the caller must be allowed on it. */
 function requireRepo(repo, needs, who) {

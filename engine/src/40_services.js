@@ -120,7 +120,7 @@ function listRepos() {
     const token = ghRaw('POST', '/app/installations/' + i.id + '/access_tokens', jwt, { json: { permissions: { metadata: 'read' } } }).json.token;
     for (let page = 1; page <= 50; page++) {
       const r = ghRaw('GET', '/installation/repositories?per_page=100&page=' + page, token).json.repositories;
-      r.forEach((x) => out.push({ github_id: x.id, repo: x.full_name, private: x.private, archived: x.archived, fork: x.fork, default_branch: x.default_branch, description: clip(x.description || '', 200), language: x.language, pushed: x.pushed_at }));
+      r.forEach((x) => out.push({ github_id: x.id, repo: x.full_name, private: x.private, archived: x.archived, fork: x.fork, default_branch: x.default_branch, description: clip(x.description || '', 200), language: x.language, size: x.size, pushed: x.pushed_at }));
       if (r.length < 100) break;
     }
   });
@@ -144,7 +144,7 @@ function syncRepos() {
         const base = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50) || 'repo';
         let id = base;
         for (let n = 2; s.projects[id]; n++) id = base + '-' + n;
-        p = s.projects[id] = { id, name, instructions: '', can_code: false, can_branch: false, can_pr: false, can_deploy: false, backup: false, created: iso() };
+        p = s.projects[id] = { id, name, instructions: '', can_code: false, can_branch: false, can_pr: false, can_deploy: false, backup: true, created: iso() };
         r.added.push(x.repo);
       } else if (p.repo !== x.repo) {
         r.renamed.push(p.repo + ' is now ' + x.repo);

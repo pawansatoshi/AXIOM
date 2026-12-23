@@ -28,7 +28,7 @@ Settings of the Worker: D1 as `DB`, Workers AI as `AI`, secret `MASTER_KEY`, and
 | [Cloudflare Workers](https://developers.cloudflare.com/workers/platform/limits/) | 100,000 requests a day | Limits each app to 120 requests a minute |
 | [Workers AI](https://developers.cloudflare.com/workers-ai/platform/pricing/) | 10,000 neurons a day | Stops at 7,000 |
 | [YouTube Data API](https://developers.google.com/youtube/v3/determine_quota_cost) | A daily quota per project, no billing account needed | Uses only cheap read calls, and says so when the quota is used up |
-| Google Drive | Storage of the account | Shares the space with the rest of your Google account |
+| Google Drive | Storage of the account | Keeps 14 state backups and 5 of each repository, and only stores a repository that changed. Repository backups stop at 4 GB, or when the whole Google storage is 85% full. |
 
 The Cloudflare account was confirmed to be on the Free plan on 2026-12-23: it refused a paid-only setting with error 100328. On that plan, use beyond the limit is refused, not billed.
 

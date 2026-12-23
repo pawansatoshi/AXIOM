@@ -136,7 +136,7 @@ function runTask(task, deadline) {
     if (task.kind === 'ai_agent' || task.kind === 'ai_prompt') tell('✅ ' + task.title + '\n' + clip(done.result, 700));
   } catch (e) {
     if (e.code === 'lease_lost') return log(actor, 'task_lease_lost', task.id, 'skipped');
-    if (e instanceof Yield) settle(task.id, lease, { status: 'queued', attempts: task.attempts - 1, after: now() });
+    if (e instanceof Yield) settle(task.id, lease, { status: 'queued', attempts: task.attempts - 1, after: Math.max(now(), deadline - 50000) }); // in the next run
     else if (e.waitFor) settle(task.id, lease, { status: 'waiting_approval', attempts: task.attempts - 1, error: null });
     else if (e.code === 'stopped') settle(task.id, lease, { status: 'queued', attempts: task.attempts - 1, after: now() });
     else if (e instanceof QuotaPause) {
@@ -162,6 +162,13 @@ function tick(source, budgetMs) {
   // Consumer accounts get 90 minutes of trigger runtime a day. Stop starting work at 75.
   const allowance = source === 'trigger' ? 75 * 60000 - used : Infinity;
   let ran = 0;
+  // Written after every task, because Google ends a run after 6 minutes without warning.
+  const beat = () => {
+    props().setProperty('heartbeat', JSON.stringify({ at: now(), source, ran, ms: now() - began }));
+    if (source !== 'trigger') return;
+    props().setProperty(rtKey, String(used + now() - began));
+    props().setProperty('trigger_at', String(now()));
+  };
   try {
     if (props().getProperty('estop')) return { stopped: true, ran };
     const sha = props().getProperty('engine:sha');
@@ -169,7 +176,7 @@ function tick(source, budgetMs) {
     props().setProperty('due_sha', String(sha)); // a new version always gets one full run
     const recovered = tx((s) => { const r = recoverLeases(s); runSchedules(s); return r; });
     recovered.forEach((r) => log('engine', 'lease_recovered', r));
-    while (now() < deadline - 20000 && now() - began < allowance && !props().getProperty('estop')) {
+    while (now() < deadline - Math.min(60000, budgetMs / 3) && now() - began < allowance && !props().getProperty('estop')) {
       const task = tx((s) => {
         if (Object.values(s.tasks).filter((t) => t.status === 'running' && t.lease.owner === 'engine').length >= MAX_RUNNING) return null;
         const next = Object.values(s.tasks).filter((t) => ready(t) && INTERNAL_KINDS.includes(t.kind)).sort(byPriority)[0];
@@ -178,15 +185,12 @@ function tick(source, budgetMs) {
       if (!task) break;
       ran++;
       runTask(task, deadline);
+      beat();
     }
     return { ran, recovered };
   } finally {
-    props().setProperty('heartbeat', JSON.stringify({ at: now(), source, ran, ms: now() - began }));
-    if (source === 'trigger') {
-      if (!used) props().getKeys().filter((k) => k.startsWith('runtime:') && k !== rtKey).forEach((k) => props().deleteProperty(k));
-      props().setProperty(rtKey, String(used + now() - began));
-      props().setProperty('trigger_at', String(now()));
-    }
+    if (source === 'trigger' && !used) props().getKeys().filter((k) => k.startsWith('runtime:') && k !== rtKey).forEach((k) => props().deleteProperty(k));
+    beat();
     flushLog();
   }
 }
