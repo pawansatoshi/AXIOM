@@ -1,0 +1,13 @@
+[
+ {"id": "scientist", "does": "writes ideas", "domain": "empirical research", "kinds": ["helpers", "solver"], "hint": "State one falsifiable hypothesis about where the targets come from, then write code that profits only if it is true."},
+ {"id": "mathematician", "does": "writes ideas", "domain": "number theory", "kinds": ["helpers", "solver"], "hint": "Use divisibility, greatest common divisors of differences, continued fractions or quadratic forms."},
+ {"id": "strategist", "does": "writes ideas", "domain": "search strategy", "kinds": ["solver"], "hint": "Decide the order of the targets first: which target makes the most others cheap?"},
+ {"id": "innovator", "does": "writes ideas", "domain": "unconventional methods", "kinds": ["helpers", "solver"], "hint": "Avoid the obvious method. Use an idea from another field, for example lattices, compression or coding theory."},
+ {"id": "scholar", "does": "writes ideas", "domain": "known algorithms", "kinds": ["solver"], "hint": "Adapt a published algorithm for addition chains, multiple constant multiplication or common subexpression elimination."},
+ {"id": "architect", "does": "writes ideas", "domain": "shared structure", "kinds": ["solver"], "hint": "Plan a small set of shared middle values first, then finish each target in one or two steps."},
+ {"id": "engineer", "does": "writes ideas", "domain": "fast algorithms", "kinds": ["helpers", "solver"], "hint": "Use sorting, two pointers, hashing or meet in the middle to test many pairs quickly."},
+ {"id": "optimizer", "does": "writes ideas", "domain": "combinatorial optimization", "kinds": ["solver"], "hint": "Start from any valid solution and shorten it by local search until the time is used."},
+ {"id": "simulator", "does": "writes ideas", "domain": "statistics", "kinds": ["helpers"], "hint": "Score candidates by how unlikely their matches are by chance, and keep only significant ones."},
+ {"id": "critic", "does": "reviews every specialist's idea", "domain": "adversarial testing"},
+ {"id": "generalist", "does": "control group: works alone with the same number of calls", "domain": "none", "kinds": ["helpers", "solver"], "hint": "Solve the task in the way you think best."}
+]

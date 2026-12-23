@@ -1,0 +1,10 @@
+[
+ {"id": "modeller", "for": "small and medium integer programs, assignment, lot sizing, design", "hint": "Write one compact, tight integer model with Mip and return exact(build, decode, start). Aggregate symmetric things and use the smallest valid big-M values."},
+ {"id": "decomposer", "for": "very many variables with block structure, stochastic programs, multicommodity flows", "hint": "Split the problem: column generation, Benders cuts or Lagrangian relaxation with highspy, always followed by a heuristic that builds a full solution from the relaxation."},
+ {"id": "neighbourhood", "for": "large integer programs where a feasible solution is easy to find", "hint": "Build a feasible start with a greedy rule, then use lns: free related parts of the model (by time window, place, resource or random), solve, repeat."},
+ {"id": "router", "for": "vehicle routing, orienteering, pickup and delivery, travelling salesman", "hint": "Numba simulated annealing or ruin and recreate over routes, with constant-time feasibility checks and delta costs. Never recompute a whole route when a difference is enough."},
+ {"id": "scheduler", "for": "machines, crews, timetables, projects, precedence", "hint": "CP-SAT with interval variables, or numba local search over an ordering with a fast decoder that turns an ordering into a feasible schedule."},
+ {"id": "planner", "for": "inventory, production, supply chains, stochastic demand", "hint": "Local search over the discrete decisions (set-ups, order quantities, opened places) in numba, with the continuous rest computed greedily or by a small linear program."},
+ {"id": "networker", "for": "flows, paths, spanning structures, facility location", "hint": "Combine shortest paths or minimum cost flows as subroutines with a search over which arcs or places are used."},
+ {"id": "searcher", "for": "any problem with a compact solution encoding", "hint": "Pick a compact encoding, a fast incremental evaluation in numba and simulated annealing with restarts from the best solution. Handle hard constraints by construction, not by penalties, wherever possible."}
+]

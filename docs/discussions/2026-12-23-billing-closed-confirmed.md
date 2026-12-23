@@ -1,0 +1,2 @@
+# Billing blocker confirmed
+Owner screenshot at 15:32 IST confirms My Billing Account is closed, with four linked projects. Compute Engine free-tier execution requires active billing; do not reopen billing or provision resources without explicit approval and cost-risk review. Exact Claude HTTP 403 cause remains unverified. Prefer eligible GitHub Actions, Kaggle notebooks when rate limits clear, Apps Script for lightweight scheduling, Drive for storage, and authorized free AI quotas. Verify each service's limits and rules. No infrastructure changes made.

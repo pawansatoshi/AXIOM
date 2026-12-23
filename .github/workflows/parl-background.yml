@@ -1,0 +1,87 @@
+# Keeps PARL optimizing on a free, private Kaggle CPU notebook without anyone being online.
+# Stop it: set the repository variable PARL_BACKGROUND to off, or disable this workflow.
+# The verified best programs and the run history are saved on the parl-state branch.
+name: PARL background run
+on:
+  workflow_dispatch:
+    inputs:
+      restart:
+        description: Start again after a cancelled run or three failures
+        type: boolean
+        default: false
+      trial:
+        description: Only try this branch's code in a separate notebook, or show the last trial
+        type: boolean
+        default: false
+  schedule:
+    - cron: '23 */3 * * *'
+permissions:
+  contents: write
+  id-token: write
+concurrency:
+  group: parl-background
+  cancel-in-progress: false
+jobs:
+  cycle:
+    if: vars.PARL_BACKGROUND != 'off'
+    runs-on: ubuntu-latest
+    # Eight runs a day at this limit stay under the free monthly minutes even if every run hangs.
+    timeout-minutes: 5
+    steps:
+      - name: Stop if this repository is not private
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = true
+      - uses: actions/checkout@v4
+      - name: Open the saved state, from Drive if the branch is gone
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          if [ -n "$(git ls-remote --heads origin parl-state)" ]; then
+            git fetch -q --depth 1 origin parl-state
+            git worktree add -q -B parl-state state FETCH_HEAD
+          else
+            git worktree add -q --orphan -b parl-state state
+            python3 compute/workers/parl/drive.py restore state || echo "::warning::no Drive backup, starting from job/"
+          fi
+      - name: Try this code in a separate notebook
+        if: inputs.trial
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          RESTART: ${{ inputs.restart && '--restart' || '' }}
+        run: python3 compute/workers/parl/cloud_cycle.py trial state results $RESTART
+      - name: Collect and verify the last run
+        id: collect
+        if: ${{ !inputs.trial }}
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          RESTART: ${{ inputs.restart && '--restart' || '' }}
+        run: python3 compute/workers/parl/cloud_cycle.py collect state results $RESTART
+      - name: Take over ideas that the lab has proven
+        if: ${{ !inputs.trial }}
+        # Research must never hold up the optimizer.
+        continue-on-error: true
+        run: |
+          if git fetch -q --depth 1 origin lab-state; then git show FETCH_HEAD:promoted.json > promoted.json; fi
+          python3 compute/workers/parl/research.py state promoted.json
+      - name: Save the results
+        if: ${{ !inputs.trial }}
+        working-directory: state
+        run: |
+          for f in best.csv history.jsonl research.json; do if [ -f "$f" ]; then git add "$f"; fi; done
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git diff --cached --quiet || git commit -qm "Save verified PARL results"
+          git push -q origin parl-state
+      - name: Start the next run
+        if: steps.collect.outputs.launch == 'true'
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: python3 compute/workers/parl/cloud_cycle.py launch state
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parl-run-${{ github.run_id }}
+          path: results/
+          if-no-files-found: ignore
+          retention-days: 30

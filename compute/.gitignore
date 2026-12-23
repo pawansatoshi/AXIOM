@@ -1,0 +1,6 @@
+__pycache__/
+*.py[cod]
+.env*
+*.csv
+/out/
+!workers/parl/job/best.csv

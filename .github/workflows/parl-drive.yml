@@ -1,0 +1,36 @@
+# Saves the PARL state to Google Drive through the AXIOM gateway, then restores it from Drive into an empty folder
+# and replays every program. Needs no stored Google key and no Claude session.
+name: PARL Drive backup
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '53 */6 * * *'
+  push:
+    paths: [compute/workers/parl/drive.py, compute/engine/gateway.py]
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: parl-drive
+  cancel-in-progress: false
+jobs:
+  backup:
+    if: vars.PARL_BACKGROUND != 'off'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          ref: parl-state
+          path: state
+      - name: Back up to Drive
+        run: python3 compute/workers/parl/drive.py backup state
+      - name: Restore from Drive alone and verify
+        run: |
+          python3 compute/workers/parl/drive.py restore restored
+          for f in best.csv history.jsonl research.json; do
+            if [ -f "state/$f" ]; then cmp "state/$f" "restored/$f"; fi
+          done
