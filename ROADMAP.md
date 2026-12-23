@@ -20,9 +20,8 @@
 
 ## Next
 
-1. Owner grants the read-only billing permission.
-2. Owner chooses which repositories agents may change.
-3. Restore the live state once from a backup, with the owner's go-ahead.
-4. Connect real Claude and ChatGPT accounts and record the result.
-5. Telegram, and a Gemini key from a project without billing, if wanted.
-6. Move Calendar, Tasks and Contacts to the gateway's provider list, then full Drive, Docs, Sheets and Slides.
+1. Owner chooses which repositories agents may change.
+2. Restore the live state once from a backup, with the owner's go-ahead.
+3. Connect real Claude and ChatGPT accounts and record the result.
+4. Telegram, and a Gemini key from a project without billing, if wanted.
+5. Move Calendar, Tasks and Contacts to the gateway's provider list, then full Drive, Docs, Sheets and Slides.

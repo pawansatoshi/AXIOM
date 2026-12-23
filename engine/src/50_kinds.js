@@ -145,9 +145,9 @@ const KINDS = {
     step('Google Cloud: read project, services and billing', () => {
       const p = cloudOverview().projects;
       if (!p.length) throw new AppError('not_found', 'No Cloud project is set');
-      const unclear = p.filter((x) => x.notes.length);
+      const unclear = p.filter((x) => x.notes.length > (x.billing_permission === false ? 1 : 0)); // that permission is optional
       if (unclear.length) throw new AppError('incomplete', unclear[0].notes.join('; '));
-      return p.map((x) => ({ services: x.services.length, billing_enabled: x.billing_enabled }));
+      return p.map((x) => ({ services: x.services.length, billing_enabled: x.billing_permission === false ? 'not permitted' : x.billing_enabled }));
     });
     if (input.repo) {
       // This repository's own CI may test it, because every branch and pull request here is made and removed by the test itself.
@@ -298,7 +298,8 @@ function cloudOverview(only) {
   return { checked: iso(), projects: list.map((p) => {
     const headers = { 'x-goog-user-project': p.projectId };
     const out = { id: p.projectId, name: p.name, state: p.lifecycleState, billing_enabled: null, services: [], billable_services: [], notes: [] };
-    try { out.billing_enabled = !!google('GET', 'https://cloudbilling.googleapis.com/v1/projects/' + p.projectId + '/billingInfo', { headers }).json.billingEnabled; } catch (e) { out.notes.push('Billing status unknown: ' + (/insufficient.*scope/i.test(e.message) ? 'Google needs one more read-only permission. Follow the steps under More, Reconnect Google.' : e.message)); }
+    try { out.billing_enabled = !!google('GET', 'https://cloudbilling.googleapis.com/v1/projects/' + p.projectId + '/billingInfo', { headers }).json.billingEnabled; } catch (e) { out.notes.push('Billing status unknown: ' + (/insufficient.*scope/i.test(e.message) ? 'not permitted. Optional: the steps under More, Reconnect Google, add a read-only permission for it.' : e.message));
+      out.billing_permission = !/insufficient.*scope/i.test(e.message); }
     try {
       let page = '';
       do {
