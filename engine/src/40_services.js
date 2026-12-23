@@ -1,0 +1,208 @@
+// ---- connector credentials: kept in Script Properties, readable only by the script's owner ----
+function credential(name) {
+  const raw = props().getProperty('cred:' + name);
+  if (!raw) throw new AppError('not_connected', name + ' is not connected yet');
+  return JSON.parse(raw);
+}
+const connected = (name) => props().getProperty('cred:' + name) !== null;
+
+// ---- signed calls to the gateway ----
+function gatewayCall(path, payload) {
+  const base = props().getProperty('gateway');
+  const key = props().getProperty('key');
+  if (!base || !key) throw new AppError('not_connected', 'The gateway is not paired');
+  const body = JSON.stringify(payload);
+  const ts = String(now());
+  const nonce = Utilities.getUuid();
+  const r = http('POST', base + path, { body, type: 'application/json', headers: { 'x-ts': ts, 'x-nonce': nonce, 'x-sig': hmac(['engine', path, ts, nonce, body].join('\n'), key) } });
+  if (r.status >= 400) throw new AppError((r.json && r.json.error) || 'gateway_' + r.status, clip((r.json && r.json.message) || r.text, 300), { status: r.status, resume_at: r.json && r.json.resume_at });
+  return r.json;
+}
+
+// ---- Telegram ----
+function telegram(method, payload) {
+  const c = credential('telegram');
+  const r = http('POST', 'https://api.telegram.org/bot' + c.token + '/' + method, { json: payload });
+  // The error text never includes the URL, because the URL holds the token.
+  if (!r.json || !r.json.ok) throw new AppError('telegram_error', 'Telegram: ' + clip((r.json && r.json.description) || 'request failed', 200));
+  return r.json.result;
+}
+/** Best-effort owner notification. A dedupe key silences repeats for six hours. */
+function tell(message, dedupe, buttons) {
+  try {
+    const c = connected('telegram') && credential('telegram');
+    if (!c || !c.chat) return false;
+    if (dedupe) {
+      const cache = CacheService.getScriptCache();
+      if (cache.get('told:' + dedupe)) return false;
+      cache.put('told:' + dedupe, '1', 21600);
+    }
+    telegram('sendMessage', { chat_id: c.chat, text: clip(redact(message), 3800), disable_web_page_preview: true, reply_markup: buttons ? { inline_keyboard: [buttons] } : undefined });
+    return true;
+  } catch (e) { log('engine', 'telegram_send', '', 'error', e.message); return false; }
+}
+
+// ---- GitHub App ----
+const GH = 'https://api.github.com';
+/** GitHub issues PKCS#1 keys; Apps Script signs with PKCS#8, which is the same key in a fixed wrapper. */
+function pkcs8(pem) {
+  if (pem.includes('BEGIN PRIVATE KEY')) return pem;
+  const body = Utilities.base64Decode(pem.replace(/-----[^-]+-----|\s/g, ''));
+  const len = (n) => (n < 128 ? [n] : n < 256 ? [0x81, n] : [0x82, n >> 8, n & 255]);
+  const octets = [0x04].concat(len(body.length), body);
+  const inner = [0x02, 0x01, 0x00, 0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00].concat(octets);
+  const der = [0x30].concat(len(inner.length), inner).map((b) => (b > 127 ? b - 256 : b));
+  return '-----BEGIN PRIVATE KEY-----\n' + Utilities.base64Encode(der).replace(/(.{64})/g, '$1\n') + '\n-----END PRIVATE KEY-----\n';
+}
+const b64web = (v) => Utilities.base64EncodeWebSafe(v).replace(/=+$/, '');
+const GH_HEADERS = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
+function appJwt() {
+  const c = credential('github_app');
+  const at = Math.floor(now() / 1000);
+  const head = b64web(JSON.stringify({ alg: 'RS256', typ: 'JWT' })) + '.' + b64web(JSON.stringify({ iat: at - 30, exp: at + 480, iss: String(c.id) }));
+  return head + '.' + b64web(Utilities.computeRsaSha256Signature(head, pkcs8(c.pem)));
+}
+function ghRaw(method, url, token, opt) {
+  opt = opt || {};
+  const r = http(method, url.startsWith('https://') ? url : GH + url, Object.assign({}, opt, { headers: Object.assign({ Authorization: 'Bearer ' + token }, GH_HEADERS, opt.headers) }));
+  if (r.status >= 400 && !(opt.allow || []).includes(r.status)) throw new AppError('github_' + r.status, 'GitHub: ' + clip((r.json && r.json.message) || 'request failed', 300), { status: r.status });
+  return r;
+}
+/** A token limited to one repository and to reading unless `write`. */
+function repoToken(repo, write) {
+  const key = 'ght:' + (write ? 'w:' : 'r:') + repo.toLowerCase();
+  const cache = CacheService.getScriptCache();
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const jwt = appJwt();
+  const inst = ghRaw('GET', '/repos/' + repo + '/installation', jwt, { allow: [404] });
+  if (inst.status === 404) throw new AppError('not_connected', 'The GitHub App is not installed on ' + repo);
+  const permissions = write ? { contents: 'write', pull_requests: 'write', actions: 'write', checks: 'read', metadata: 'read' }
+    : { contents: 'read', pull_requests: 'read', actions: 'read', checks: 'read', metadata: 'read' };
+  const t = ghRaw('POST', '/app/installations/' + inst.json.id + '/access_tokens', jwt, { json: { repositories: [repo.split('/')[1]], permissions } }).json;
+  cache.put(key, t.token, 3000);
+  return t.token;
+}
+const gh = (method, repo, path, opt) => ghRaw(method, '/repos/' + repo + path, repoToken(repo, method !== 'GET'), opt);
+const ghPath = (p) => p.split('/').map(encodeURIComponent).join('/');
+const defaultBranch = (repo) => gh('GET', repo, '').json.default_branch;
+
+/** One commit from many files. entries: [{path, content}|{path, base64}|{path, delete}] */
+function commitFiles(repo, branch, message, entries) {
+  const main = defaultBranch(repo);
+  if (branch === main) throw new AppError('forbidden', 'Direct commits to ' + main + ' are not allowed. Use a branch and open a pull request.');
+  let ref = gh('GET', repo, '/git/ref/heads/' + ghPath(branch), { allow: [404] });
+  const isNew = ref.status === 404;
+  if (isNew) ref = gh('GET', repo, '/git/ref/heads/' + ghPath(main));
+  const parent = ref.json.object.sha;
+  const base = gh('GET', repo, '/git/commits/' + parent).json.tree.sha;
+  const tree = entries.map((f) => {
+    if (/(^|\/)\.\.?(\/|$)|^\/|^\.git(\/|$)/.test(f.path)) throw new AppError('invalid_arguments', 'Unsafe path ' + clip(f.path, 80));
+    const item = { path: f.path, mode: '100644', type: 'blob' };
+    if (f.delete) item.sha = null;
+    else if (f.base64 !== undefined) item.sha = gh('POST', repo, '/git/blobs', { json: { content: f.base64, encoding: 'base64' } }).json.sha;
+    else item.content = f.content || '';
+    return item;
+  });
+  const newTree = gh('POST', repo, '/git/trees', { json: { base_tree: base, tree } }).json.sha;
+  const commit = gh('POST', repo, '/git/commits', { json: { message, tree: newTree, parents: [parent] } }).json;
+  if (isNew) gh('POST', repo, '/git/refs', { json: { ref: 'refs/heads/' + branch, sha: commit.sha } });
+  else gh('PATCH', repo, '/git/refs/heads/' + ghPath(branch), { json: { sha: commit.sha, force: false } });
+  return { branch, commit: commit.sha, files: entries.length, url: 'https://github.com/' + repo + '/commit/' + commit.sha };
+}
+
+// ---- AI providers: free allowances only ----
+const PROVIDERS = {
+  cloudflare: { label: 'Cloudflare Workers AI', needsKey: false, rank: 1, requests: 300, reset: 'midnight UTC',
+    free: '10,000 neurons a day. On the Workers Free plan further calls fail instead of being billed.', source: 'https://developers.cloudflare.com/workers-ai/platform/pricing/' },
+  gemini: { label: 'Google Gemini API', needsKey: true, rank: 0, requests: 100, reset: 'midnight Pacific time',
+    free: 'Free tier of a project without a billing account. Limits per model are shown in Google AI Studio.', source: 'https://ai.google.dev/gemini-api/docs/billing',
+    models: { small: 'gemini-flash-lite-latest', large: 'gemini-flash-latest' } },
+  groq: { label: 'Groq', needsKey: true, rank: 2, requests: 200, reset: 'rolling, given by the API', free: 'Free plan without a payment method.', source: 'https://console.groq.com/docs/rate-limits',
+    url: 'https://api.groq.com/openai/v1/chat/completions', models: { small: 'openai/gpt-oss-20b', large: 'openai/gpt-oss-120b' } },
+  openrouter: { label: 'OpenRouter free models', needsKey: true, rank: 3, requests: 45, reset: 'midnight UTC', free: 'Only the free router. Other models are refused in code.', source: 'https://openrouter.ai/docs/api-reference/limits',
+    url: 'https://openrouter.ai/api/v1/chat/completions', models: { small: 'openrouter/free', large: 'openrouter/free' } },
+};
+const PAID_ONLY = {
+  openai: 'The OpenAI API has no free tier. A ChatGPT subscription does not include API credit. ChatGPT and Codex can still connect to this workspace over MCP.',
+  anthropic: 'The Anthropic API has no free tier. A Claude subscription does not include API credit. Claude apps can still connect to this workspace over MCP.',
+};
+const usageToday = (s, id) => (s.usage[today()] || {})[id] || { requests: 0, tokens_in: 0, tokens_out: 0 };
+function providerState(s, id) {
+  const d = PROVIDERS[id];
+  const c = s.providers[id] || {};
+  const enabled = d.needsKey ? !!(c.enabled && c.confirmed && connected(id)) : c.enabled !== false;
+  const cap = Math.min(c.requests === undefined ? d.requests : c.requests, 100000);
+  const used = usageToday(s, id);
+  const blocked = c.blocked && c.blocked > now() ? c.blocked : null;
+  return { id, label: d.label, enabled, connected: !d.needsKey || connected(id), no_billing_confirmed: !d.needsKey || !!c.confirmed, daily_requests: cap, used_today: used,
+    free_terms: d.free, source: d.source, resets: d.reset, blocked_until: blocked && iso(blocked), last_error: c.error || null,
+    available: enabled && !blocked && used.requests < cap, resume_at: blocked || (used.requests >= cap ? nextMidnight() : null) };
+}
+
+function callProvider(id, messages, tier, maxTokens) {
+  const d = PROVIDERS[id];
+  if (id === 'cloudflare') return gatewayCall('/engine/ai', { messages, tier, max_tokens: maxTokens });
+  const key = credential(id).key;
+  let r;
+  if (id === 'gemini') {
+    const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n');
+    r = http('POST', 'https://generativelanguage.googleapis.com/v1beta/models/' + d.models[tier] + ':generateContent', { headers: { 'x-goog-api-key': key }, json: {
+      systemInstruction: system ? { parts: [{ text: system }] } : undefined,
+      contents: messages.filter((m) => m.role !== 'system').map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+      generationConfig: { maxOutputTokens: maxTokens } } });
+    const c = r.json && r.json.candidates && r.json.candidates[0];
+    const u = (r.json && r.json.usageMetadata) || {};
+    if (r.status === 200 && c) return { text: ((c.content && c.content.parts) || []).filter((p) => !p.thought).map((p) => p.text || '').join(''), model: d.models[tier], tokens_in: u.promptTokenCount || 0, tokens_out: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0) };
+  } else {
+    r = http('POST', d.url, { headers: { Authorization: 'Bearer ' + key }, json: { model: d.models[tier], messages, max_tokens: maxTokens } });
+    const c = r.json && r.json.choices && r.json.choices[0];
+    const u = (r.json && r.json.usage) || {};
+    if (r.status === 200 && c) return { text: c.message.content || '', model: r.json.model || d.models[tier], tokens_in: u.prompt_tokens || 0, tokens_out: u.completion_tokens || 0 };
+  }
+  const retry = Number(r.headers['Retry-After'] || r.headers['retry-after'] || 0);
+  throw new AppError('provider_' + r.status, clip((r.json && r.json.error && (r.json.error.message || r.json.error)) || 'unexpected answer', 250), { status: r.status, resume_at: retry ? now() + retry * 1000 : null });
+}
+
+/** Tries each free provider in order. When none is left, pauses until the first quota returns. */
+function askAI(messages, opt) {
+  opt = opt || {};
+  const tier = opt.tier || 'small';
+  const messagesSafe = messages.map((m) => ({ role: m.role, content: redact(m.content) }));
+  const cacheKey = opt.cache && 'ai:' + sha256(tier + JSON.stringify(messagesSafe));
+  const cache = CacheService.getScriptCache();
+  const hit = cacheKey && cache.get(cacheKey);
+  if (hit) return Object.assign(JSON.parse(hit), { cached: true });
+  const errors = [];
+  const states = (() => { const s = readState(); return Object.keys(PROVIDERS).sort((a, b) => PROVIDERS[a].rank - PROVIDERS[b].rank).map((id) => providerState(s, id)); })();
+  for (const p of states.filter((x) => x.available)) {
+    // Count the request before sending it, so parallel runs cannot overshoot the cap.
+    const reserved = tx((s) => {
+      if (!providerState(s, p.id).available) return false;
+      const d = s.usage[today()] = s.usage[today()] || {};
+      const u = d[p.id] = d[p.id] || { requests: 0, tokens_in: 0, tokens_out: 0 };
+      u.requests++;
+      Object.keys(s.usage).sort().slice(0, -31).forEach((k) => { delete s.usage[k]; });
+      return true;
+    });
+    if (!reserved) continue;
+    try {
+      const r = callProvider(p.id, messagesSafe, tier, opt.maxTokens || 1500);
+      if (!r.text || !r.text.trim()) throw new AppError('empty_answer', 'The model returned no text');
+      tx((s) => { const u = s.usage[today()] && s.usage[today()][p.id]; if (u) { u.tokens_in += r.tokens_in; u.tokens_out += r.tokens_out; } if (s.providers[p.id]) delete s.providers[p.id].error; });
+      const out = { text: r.text, provider: p.id, model: r.model };
+      if (cacheKey && JSON.stringify(out).length < 90000) cache.put(cacheKey, JSON.stringify(out), 21600);
+      return out;
+    } catch (e) {
+      const quota = /(^|_)429$/.test(e.code || '') || e.code === 'quota_exhausted';
+      const until = quota ? Math.max(now() + 60000, Number(new Date((e.data && e.data.resume_at) || 0)) || now() + 15 * 60000) : now() + 2 * 60000;
+      tx((s) => { s.providers[p.id] = Object.assign({}, s.providers[p.id], { blocked: until, error: redact(clip(e.message, 200)) }); });
+      errors.push(p.label + ': ' + e.message);
+      log('engine', 'provider_error', p.id, quota ? 'quota' : 'error', e.message);
+    }
+  }
+  const s = readState();
+  const resume = Object.keys(PROVIDERS).map((id) => providerState(s, id)).filter((p) => p.enabled && p.resume_at).map((p) => p.resume_at);
+  if (!resume.length) throw new AppError('not_connected', 'No free AI provider is enabled');
+  throw new QuotaPause('No free AI provider is available right now. ' + errors.join('; '), Math.min.apply(null, resume));
+}

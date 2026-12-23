@@ -1,0 +1,21 @@
+export interface Env {
+  DB: D1Database;
+  AI?: Ai;
+  /** 32 random bytes in base64url. Encrypts the engine key at rest. */
+  MASTER_KEY: string;
+  /** Public origin of this deployment. */
+  PUBLIC_ORIGIN: string;
+  /** owner/repo whose GitHub Actions jobs may sign in with OIDC, and the owner's numeric id. */
+  CI_REPOSITORY?: string;
+  CI_OWNER_ID?: string;
+  GOOGLE_CLOUD_PROJECT?: string;
+  /** "staging" enables the CI-only test hooks. Anything else is production. */
+  ENVIRONMENT?: string;
+}
+export type Role = "owner" | "agent" | "ci" | "reader";
+export interface Principal { id: string; name: string; role: Role; repos: string[] }
+export type Json = Record<string, any>;
+
+export class AppError extends Error {
+  constructor(public status: number, public code: string, message: string, public data?: unknown) { super(message); }
+}
