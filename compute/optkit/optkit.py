@@ -3,7 +3,8 @@
 A solver file defines worker functions f(instance, report, deadline) and calls main([f, g], sense). Workers call
 report(objective, solution) for every improvement and report(..., final=True) when nothing can be better. They run in
 their own processes, so a crash or a hang of one never loses what another has found. Only pipes are used, because a
-sandbox may have no shared memory.
+sandbox may have no shared memory. A worker may add state=... to a report; report.news() gives the best state that
+another worker has sent since the last call, or None.
 """
 import argparse
 import json
@@ -21,10 +22,17 @@ START = time.time()
 def _child(worker, instance, pipe, deadline):
     best = [None]
 
-    def report(objective, solution, final=False):
+    def report(objective, solution, final=False, state=None):
         if final or best[0] is None or abs(objective - best[0]) > 1e-9:
             best[0] = objective
-            pipe.send((objective, solution, final))
+            pipe.send((objective, solution, final, state))
+
+    def news():
+        got = None
+        while pipe.poll():
+            got = pipe.recv()
+        return got
+    report.news = news
     try:
         worker(instance, report, deadline)
     except Exception:
@@ -37,7 +45,7 @@ def race(workers, instance, sense, deadline):
     """The best (objective, solution). sense is 'min' or 'max'. Ends early if a worker proves its result final."""
     ctx, pipes, procs, best = mp.get_context("fork"), {}, [], None
     for w in workers:
-        ours, theirs = ctx.Pipe(duplex=False)
+        ours, theirs = ctx.Pipe()
         p = ctx.Process(target=_child, args=(w, instance, theirs, deadline), daemon=True)
         p.start()
         theirs.close()
@@ -50,14 +58,21 @@ def race(workers, instance, sense, deadline):
             break
         for pipe in wait(list(pipes), left):
             try:
-                objective, solution, final = pipe.recv()
-            except EOFError:
+                objective, solution, final, state = pipe.recv()
+            except (EOFError, ConnectionResetError):
                 del pipes[pipe]
                 continue
             better = best is None or (objective < best[0] if sense == "min" else objective > best[0])
             if better:
                 best = objective, solution
                 print(f"{time.time() - START:6.1f}s {pipes[pipe]} {objective}", file=sys.stderr)
+                if state is not None:
+                    for other in pipes:
+                        if other is not pipe:
+                            try:
+                                other.send((objective, state))
+                            except OSError:
+                                pass
             done = done or final
     for p in procs:
         if p.is_alive():
@@ -65,8 +80,12 @@ def race(workers, instance, sense, deadline):
     return best
 
 
-def main(workers, sense="min", fallback=None, margin=3.0, prepare=None):
-    """Command line contract of the challenge. margin is the time kept for writing the answer and leaving."""
+def main(workers, sense="min", fallback=None, margin=3.0, prepare=None, finish=None):
+    """Command line contract of the challenge. margin is the time kept for writing the answer and leaving.
+
+    prepare(instance) makes what the workers get. If answers are large, workers may report a short form of them, and
+    finish(prepared, short form) builds the answer at the end.
+    """
     a = argparse.ArgumentParser()
     a.add_argument("--problem")
     a.add_argument("--instance", required=True)
@@ -79,6 +98,8 @@ def main(workers, sense="min", fallback=None, margin=3.0, prepare=None):
         instance = prepare(instance)
     best = race(workers, instance, sense, START + a.time_limit - max(margin, 0.05 * a.time_limit))
     solution = best[1] if best else fallback(instance)
+    if best and finish:
+        solution = finish(instance, solution)
     with open(a.output, "w") as f:
         json.dump(solution, f)
     f.close()
