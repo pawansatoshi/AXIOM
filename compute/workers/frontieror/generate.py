@@ -97,6 +97,7 @@ def hoffman1993(size, rng):
                                                                "lower_bounds_d1": [total * 0.15] * 3, "upper_bounds_d2": [total * 0.5] * 3}}
 
 
+<<<<<<< HEAD
 def crews(size, rng):
     """hoffman1993 as airlines have it: rotations are chains of connecting flights that start and end at a base."""
     airports, bases, legs, hidden = 5 + size, 3, [], []
@@ -142,5 +143,7 @@ def crews(size, rng):
                                  "lower_bounds_d1": [round(0.7 * x, 2) for x in chosen], "upper_bounds_d2": [round(1.05 * x, 2) for x in chosen]}}
 
 
+=======
+>>>>>>> d8e3149ccf9bcf23261bc5e5592a797b8e7f33ec
 if __name__ == "__main__":
     print(json.dumps(globals()[sys.argv[1]](int(sys.argv[2]), np.random.default_rng(int(sys.argv[3])))))

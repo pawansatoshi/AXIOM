@@ -290,4 +290,4 @@ def small_only(d, report, deadline):
 
 
 if __name__ == "__main__":
-    main([core, rows_at_a_time, spare(small_only)], "min")
+    main([core, rows_at_a_time, spare(small_only)], "min", margin=4.0)
