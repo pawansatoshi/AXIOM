@@ -9,10 +9,15 @@ on:
         description: Start again after a cancelled run or three failures
         type: boolean
         default: false
+      trial:
+        description: Only try this branch's code in a separate notebook, or show the last trial
+        type: boolean
+        default: false
   schedule:
     - cron: '23 */3 * * *'
 permissions:
   contents: write
+  id-token: write
 concurrency:
   group: parl-background
   cancel-in-progress: false
@@ -28,26 +33,40 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = true
       - uses: actions/checkout@v4
-      - name: Open the saved state
+      - name: Open the saved state, from Drive if the branch is gone
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
         run: |
           if [ -n "$(git ls-remote --heads origin parl-state)" ]; then
             git fetch -q --depth 1 origin parl-state
             git worktree add -q -B parl-state state FETCH_HEAD
           else
             git worktree add -q --orphan -b parl-state state
+            python3 compute/workers/parl/drive.py restore state || echo "::warning::no Drive backup, starting from job/"
           fi
+      - name: Try this code in a separate notebook
+        if: inputs.trial
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          RESTART: ${{ inputs.restart && '--restart' || '' }}
+        run: python3 compute/workers/parl/cloud_cycle.py trial state results $RESTART
       - name: Collect and verify the last run
         id: collect
+        if: ${{ !inputs.trial }}
         env:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
           RESTART: ${{ inputs.restart && '--restart' || '' }}
         run: python3 compute/workers/parl/cloud_cycle.py collect state results $RESTART
-      - name: Save the best programs
-        if: steps.collect.outputs.launch == 'true'
+      - name: Take the next research step with free AI
+        if: ${{ !inputs.trial }}
+        # Research must never hold up the optimizer.
+        continue-on-error: true
+        run: python3 compute/workers/parl/research.py state
+      - name: Save the results
+        if: ${{ !inputs.trial }}
         working-directory: state
         run: |
-          git add best.csv
-          if [ -f history.jsonl ]; then git add history.jsonl; fi
+          for f in best.csv history.jsonl research.json; do if [ -f "$f" ]; then git add "$f"; fi; done
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git diff --cached --quiet || git commit -qm "Save verified PARL results"

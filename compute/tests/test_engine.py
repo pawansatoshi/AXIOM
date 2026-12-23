@@ -1,4 +1,5 @@
 import base64
+import importlib.util
 import io
 import json
 import os
@@ -15,10 +16,14 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "workers/parl")]
-from engine import kaggle, registry, store  # noqa: E402
+from engine import gateway, kaggle, registry, store  # noqa: E402
 from engine.jobs import Queue  # noqa: E402
 import campaign  # noqa: E402
 import cloud_cycle  # noqa: E402
+import drive  # noqa: E402
+import ideas  # noqa: E402
+import recombine  # noqa: E402
+import research  # noqa: E402
 import worker  # noqa: E402
 
 
@@ -120,6 +125,7 @@ class Engine(unittest.TestCase):
             for n, v in (files or {}).items():
                 (folder / n).write_text(json.dumps(v))
         with mock.patch.object(cloud_cycle, "JOB", job), \
+                mock.patch.object(cloud_cycle, "packages", return_value="me/packages"), \
                 mock.patch.multiple(kaggle, username=lambda: "me", status=mock.Mock(**status), outputs=outputs,
                                     competition_file=lambda c, n: self.PUZZLES.encode(),
                                     is_private=lambda s: private, push=mock.Mock(return_value={"version": 2})):
@@ -138,6 +144,11 @@ class Engine(unittest.TestCase):
         self.assertEqual(self.saved(), {"x": 3, "y": 3})
         for s in ({}, {"status": "RUNNING"}, {"status": "CANCEL_ACKNOWLEDGED"}):
             self.assertIsNone(self.cycle({"return_value": s})[1])
+        campaign.write_submission(self.root / "state/best.csv", {"x": self.LONG, "y": [*self.LONG, self.LONG[2]]})
+        text, push = self.cycle({"return_value": {"status": "RUNNING"}})
+        self.assertIn("notebook is running, saved best 6", text)
+        self.assertIsNone(push)
+        self.assertEqual(self.saved(), {"x": 3, "y": 3})
 
     def test_cycle_saves_only_verified_programs_and_continues(self):
         done = {"improved.json": {"x": self.SHORT, "y": [["+", 0, 0, 1]]}, "heartbeat.json": {"seed": 1}}
@@ -145,7 +156,9 @@ class Engine(unittest.TestCase):
         self.assertIn("39600 seconds with seed 2", text)
         self.assertEqual(self.saved(), {"x": 2, "y": 3})
         packed = json.loads(json.loads(push.args[2].split("json.loads(")[1].split(")\n")[0]))
-        self.assertEqual(json.loads(base64.b64decode(packed["lengths.json"])), {"x": 2, "y": 3})
+        sent = self.root / "sent.csv.xz"
+        sent.write_bytes(base64.b64decode(packed["best.csv.xz"]))
+        self.assertEqual(worker.read_submission(sent), {"x": self.SHORT, "y": self.LONG})
         last = cloud_cycle.history(self.root / "state")[-1]
         self.assertEqual((last["wins"], last["invalid"], last["total"], last["ok"]), (1, 1, 5, True))
         self.cycle({"return_value": {"status": "COMPLETE"}}, {"improved.json": {}, "heartbeat.json": {"seed": 2}})
@@ -162,6 +175,15 @@ class Engine(unittest.TestCase):
     def test_cycle_stops_if_the_notebook_is_public(self):
         with self.assertRaises(SystemExit):
             self.cycle({"side_effect": kaggle.NotFound("404")}, private=False)
+
+    def test_packages_notebook_is_made_once_and_is_the_only_one_online(self):
+        with mock.patch.multiple(kaggle, is_private=lambda s: True, push=mock.Mock(),
+                                 status=mock.Mock(side_effect=[kaggle.NotFound("404")] + [{"status": "COMPLETE"}] * 2)), \
+                mock.patch.object(cloud_cycle.time, "sleep"):
+            for _ in range(2):
+                self.assertEqual(cloud_cycle.packages("me"), "me/santa-2026-offline-packages")
+            kaggle.push.assert_called_once()
+            self.assertTrue(kaggle.push.call_args.kwargs["internet"])
 
     def test_status_tells_missing_from_forbidden(self):
         for mine, error in (([], kaggle.NotFound), ([{"ref": "me/job"}], kaggle.Denied)):
@@ -186,18 +208,104 @@ class Engine(unittest.TestCase):
         new = kaggle.KeepKeyHome().redirect_request(req, None, 302, "", {}, "https://storage.googleapis.com/y")
         self.assertFalse(new.has_header("Authorization"))
 
+    IDEA = "import math\ndef helpers(start, targets, limit):\n    return [math.isqrt(max(targets)) + 7, start[0]]"
+
+    def test_ideas_run_limited_and_forbidden_code_does_not(self):
+        puzzles = {"x": {"start": [3], "targets": [100], "limit": 1000}}
+        self.assertEqual(ideas.helpers(self.IDEA, puzzles), ({"x": [17]}, None))
+        for bad in ("import os\n" + self.IDEA, self.IDEA.replace("start[0]", "open('/etc/passwd')"),
+                    self.IDEA.replace("start[0]", "start.__class__"), "def helpers(:", "x = 1"):
+            self.assertIsNotNone(ideas.problem(bad))
+            self.assertEqual(ideas.helpers(bad, puzzles)[0], {})
+        slow = "def helpers(start, targets, limit):\n    while True: pass"
+        self.assertIn("too slow", ideas.helpers(slow, puzzles)[1])
+
+    def test_research_round_goes_from_proposals_to_measured_ideas(self):
+        tasks, providers = {}, [{"id": "cloudflare", "enabled": True}]
+
+        def tool(name, repeat=False, **a):
+            if name == "provider_list":
+                return {"providers": providers}
+            if name == "task_create":
+                tasks[a["idempotency_key"]] = a["input"]["prompt"]
+                return {"id": a["idempotency_key"]}
+            broken = "idea-1-1" in a["id"]
+            return {"status": "done", "result": "A bug.\n```python\n" + ("def (" if broken else self.IDEA) + "\n```"}
+        state = research.load(self.root)
+        with mock.patch.object(gateway, "tool", tool):
+            for expected in ("round 1", "4 reviews", "ready", "ready"):
+                self.assertIn(expected, research.step(state))
+            self.assertIn("syntax error", tasks["parl-review-1-1"])
+            self.assertEqual(len(research.for_run(state)), 4)
+            good = {"puzzles": 9, "shorter": 5, "longer": 2, "change_percent": -1.5, "error": None, "saved": 3}
+            poor = {**good, "shorter": 0, "change_percent": 4.0, "saved": 0}
+            research.record(state, {x["id"]: good if x["id"] == "1-2" else poor for x in state["ideas"]})
+            research.save(self.root, state)
+            state = research.load(self.root)
+            self.assertEqual([x["id"] for x in research.for_run(state)], ["1-2"])
+            providers.append({"id": "gemini", "enabled": True})
+            self.assertIn("not asking", research.step(state))
+            providers.pop()
+            self.assertIn("round 2", research.step(state))
+        self.assertIn("-1.5% change", tasks["parl-idea-2-1"])
+
+    def test_drive_backup_restores_and_detects_damage(self):
+        state, memory, tasks = self.root / "state", {}, {}
+        state.mkdir()
+        campaign.write_submission(state / "best.csv", {"x": self.SHORT, "y": self.LONG})
+        (state / "history.jsonl").write_text('{"run": 1}\n')
+
+        def tool(name, repeat=False, **a):
+            if name == "memory_save":
+                memory[a["key"]] = a["value"]
+            elif name == "memory_read":
+                if a["key"] not in memory:
+                    raise gateway.GatewayError("not_found", "")
+                return {"value": memory[a["key"]]}
+            elif name == "task_create":
+                tasks["t"] = []
+                return {"id": "t"}
+            elif name == "task_claim":
+                return {"lease": "l"}
+            elif name == "task_checkpoint":
+                tasks[a["id"]].append({"state": a["state"]})
+            elif name == "task_get":
+                return {"checkpoints": tasks[a["id"]]}
+        with mock.patch.object(gateway, "tool", tool), \
+                mock.patch.object(kaggle, "competition_file", lambda c, n: self.PUZZLES.encode()):
+            self.assertIn("read them back", drive.backup(state))
+            self.assertIn("unchanged", drive.backup(state))
+            self.assertIn("total 5", drive.restore(self.root / "new"))
+            for n in ("best.csv", "history.jsonl"):
+                self.assertEqual((self.root / "new" / n).read_bytes(), (state / n).read_bytes())
+            tasks["t"][-1]["state"]["archive"] = base64.b64encode(b"other").decode()
+            with self.assertRaises(SystemExit):
+                drive.restore(self.root / "new2")
+
+    def test_schedule_fits_the_registers_and_replays(self):
+        puzzle = {"start": [2, 3], "targets": [30, 7], "limit": 100, "registers": 4}
+        steps = {s[3]: s for s in [("+", 2, 3, 5), ("*", 2, 3, 6), ("*", 5, 6, 30), ("+", 5, 2, 7)]}
+        self.assertEqual(worker.replay(puzzle, recombine.schedule(puzzle, steps)), 4)
+        self.assertIsNone(recombine.schedule({**puzzle, "registers": 2}, steps))
+
+    @unittest.skipUnless(importlib.util.find_spec("ortools"), "needs ortools")
+    def test_recombine_finds_the_shorter_mix(self):
+        puzzle = {"start": [2], "targets": [16, 64], "limit": 100, "registers": 8}
+        one = [["*", 0, 0, 1], ["*", 1, 1, 2], ["+", 2, 2, 3], ["+", 3, 3, 4]]
+        two = [["+", 0, 0, 1], ["+", 1, 1, 2], ["+", 2, 2, 3], ["*", 1, 3, 4]]
+        self.assertEqual(worker.replay(puzzle, recombine.recombine(puzzle, [one, two], 5)), 3)
+
     def test_worker_resumes_after_kill(self):
         d = self.root / "w"
         d.mkdir()
-        (d / "p.csv").write_text('id,starting_values,targets,value_limit,registers\n'
-                                 'x,[3],"[1, 6]",10,48\ny,[3],"[1, 6]",10,48\n')
-        (d / "l.json").write_text('{"x": 5, "y": 5}')
+        (d / "p.csv").write_text(self.PUZZLES)
+        campaign.write_submission(d / "b.csv", {"x": self.LONG, "y": self.LONG})
         fake = d / "solve"
         fake.write_text('#!/bin/sh\nread id rest\nsleep 0.1\n'
                         'printf \'%s\\t[["/",0,0,1],["+",0,0,2]]\\n\' "$id"\n')
         fake.chmod(0o755)
         cmd = [sys.executable, str(ROOT / "workers/parl/worker.py"), "--puzzles", d / "p.csv", "--solver", fake,
-               "--lengths", d / "l.json", "--out", d / "o", "--cpus", "2", "--seconds"]
+               "--programs", d / "b.csv", "--out", d / "o", "--cpus", "2", "--seconds"]
         w = subprocess.Popen([*cmd, "60"], stdout=subprocess.DEVNULL)
         end = time.time() + 20
         while not (d / "o/heartbeat.json").exists() and time.time() < end:
