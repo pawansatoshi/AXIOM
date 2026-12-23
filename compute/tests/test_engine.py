@@ -231,6 +231,7 @@ class Engine(unittest.TestCase):
         steps = [("+", 3, 3), ("*", 3, 3), ("*", 6, 6), ("+", 36, 3)]
         prog = ideas.to_program(puzzle, steps)
         self.assertEqual(worker.replay(puzzle, prog), 2)  # unused steps are dropped
+        self.assertEqual(ideas.to_program(puzzle, [("-", 3, 3), *steps]), prog)  # an unusable step costs nothing
         for bad in ([("+", 3, 4)], [("+", 3, 3)], [("/", 3, 0)], [("**", 3, 3)]):
             self.assertIsNone(ideas.to_program(puzzle, bad))
 

@@ -78,14 +78,15 @@ def clean(values, puzzle):
 
 
 def to_program(puzzle, steps):
-    """Turn steps on values into register instructions. Drops unused and repeated steps. None if it is not valid."""
+    """Turn steps on values into register instructions. Drops steps that are unusable, repeated or not needed. None if
+    a target is not reached."""
     have, made = set(puzzle["start"]), {}
     for op, a, b in steps:
         if a not in have or b not in have or op not in "+-*/" or len(op) != 1 or op == "/" and (not b or a % b):
-            return None
+            continue
         v = a // b if op == "/" else {"+": a + b, "-": a - b, "*": a * b}[op]
         if not 1 <= v <= puzzle["limit"]:
-            return None
+            continue
         if v not in have:
             have.add(v)
             made[v] = (op, a, b, v)

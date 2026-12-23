@@ -11,7 +11,7 @@ import urllib.parse
 import urllib.request
 
 GATEWAY = "https://uaiw.pawansatoshi.workers.dev"
-WAIT = {"busy", "engine_timeout", "rate_limited"}
+WAIT = {"busy", "engine_timeout", "engine_unreachable", "rate_limited"}
 
 
 class GatewayError(RuntimeError):
