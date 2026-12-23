@@ -15,7 +15,7 @@ test('setup creates the Drive folders, one trigger and the default schedules, an
   assert.equal(g.triggers[0].every, 5);
   assert.equal([...g.files.values()].filter((f) => f.name === 'AI Autonomous Workspace').length, 1);
   assert.equal([...g.files.values()].filter((f) => f.mimeType.endsWith('folder')).length, 11);
-  assert.deepEqual(Object.keys(g.engine.readState().schedules).sort(), ['cloud-monitor', 'daily-report', 'repo-backup', 'self-test', 'state-backup']);
+  assert.deepEqual(Object.keys(g.engine.readState().schedules).sort(), ['cloud-monitor', 'daily-report', 'repo-backup', 'repo-sync', 'self-test', 'state-backup']);
   assert.match(g.key, /^[0-9a-f]{64}$/);
 });
 
@@ -177,7 +177,7 @@ test('text inside tool results reaches the model only as marked data, without cr
 
 test('a background task has no more rights than the identity that created it', () => {
   const g = ready();
-  g.engine.call('project_save', { id: 'app', repo: 'me/app', can_write: true }, OWNER);
+  g.engine.call('project_save', { id: 'app', repo: 'me/app', can_branch: true, can_pr: true }, OWNER);
   const limited = { id: 'l', name: 'Limited', role: 'agent', repos: ['me/other'] };
   ai(g, [{ tool: 'github_read', args: { repo: 'me/app', path: 'a' } }, { done: true, summary: 'x' }]);
   g.engine.call('task_create', { kind: 'ai_agent', title: 'x', input: { prompt: 'x' } }, limited);
@@ -185,6 +185,7 @@ test('a background task has no more rights than the identity that created it', (
   g.engine.tick('trigger', 300000);
   assert.match(g.asked[1].messages.at(-1).content, /no access to me\/app/);
   assert.match(g.engine.call('task_get', { id: b.id }, limited).error, /no access/);
+  g.engine.call('project_save', { id: 'app', can_code: true }, OWNER);
   ai(g, [{ tool: 'github_commit', args: { repo: 'me/app', branch: 'b', message: 'm', files: [] } }, { done: true, summary: 'x' }]);
   g.engine.call('task_create', { kind: 'ai_agent', title: 'y', input: { prompt: 'x' } }, { id: 'c', name: 'CI', role: 'ci', repos: ['me/app'] });
   g.engine.tick('trigger', 300000);
@@ -276,7 +277,7 @@ test('GitHub: one-repository tokens, no commits to the default branch, write onl
   assert.throws(() => commit('fix'), code('forbidden'));
   g.engine.call('project_save', { id: 'app', repo: 'me/app' }, OWNER);
   assert.throws(() => commit('fix'), code('forbidden'));
-  g.engine.call('project_save', { id: 'app', can_write: true }, OWNER);
+  g.engine.call('project_save', { id: 'app', can_branch: true, can_pr: true }, OWNER);
   assert.throws(() => commit('main'), code('forbidden'));
   assert.throws(() => commit('fix', { ...AGENT, repos: ['me/other'] }), code('forbidden'));
   g.route('GET', /git\/ref\/heads\/fix/, () => [404, {}]);
@@ -289,7 +290,7 @@ test('GitHub: one-repository tokens, no commits to the default branch, write onl
   assert.ok(seen.every((x) => x.repositories.length === 1 && x.repositories[0] === 'app'));
   assert.throws(() => g.engine.call('github_commit', { repo: 'me/app', branch: 'fix', message: 'm', files: [{ path: '../x', content: '' }] }, AGENT), code('invalid_arguments'));
   g.engine.call('project_save', { id: 'app', repo: 'me/second' }, OWNER);
-  assert.equal(g.engine.readState().projects.app.can_write, false, 'write permission does not move to another repository');
+  assert.equal(g.engine.readState().projects.app.can_branch, false, 'write permission does not move to another repository');
 });
 
 test('a repository backup goes to Drive without leaking the token, and restores to a new branch', () => {
@@ -297,7 +298,7 @@ test('a repository backup goes to Drive without leaking the token, and restores 
   const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
   g.route('GET', /\/app$/, () => ({ slug: 'ws' }));
   g.engine.call('connector_set', { name: 'github_app', value: { id: '1', slug: 'ws', pem: privateKey.export({ type: 'pkcs1', format: 'pem' }) } }, OWNER);
-  g.engine.call('project_save', { id: 'app', repo: 'me/app', backup: true, can_write: true }, OWNER);
+  g.engine.call('project_save', { id: 'app', repo: 'me/app', backup: true, can_branch: true, can_pr: true }, OWNER);
   const sha = 'd'.repeat(40);
   g.route('GET', /\/installation$/, () => ({ id: 5 }));
   g.route('POST', /access_tokens$/, () => ({ token: 'ghs_x' }));
@@ -372,7 +373,7 @@ test('the system test uses Drive and GitHub, notices damage, and leaves nothing 
   g.route('GET', /serviceusage/, () => ({ services: [] }));
   g.engine.call('cloud_overview', { project_id: 'p' }, AGENT);
   g.engine.call('connector_set', { name: 'github_app', value: { id: '1', slug: 'ws', pem: privateKey.export({ type: 'pkcs1', format: 'pem' }) } }, OWNER);
-  g.engine.call('project_save', { id: 'app', repo: 'me/app', can_write: true }, OWNER);
+  g.engine.call('project_save', { id: 'app', repo: 'me/app', can_branch: true, can_pr: true }, OWNER);
   const run = (who) => { const t = g.engine.call('task_create', { kind: 'self_test', title: 't', input: { repo: 'me/app' }, max_attempts: 1 }, who); g.engine.tick('trigger', 300000); return g.engine.call('task_get', { id: t.id }, READER); };
   const spare = () => [...g.files.values()].filter((f) => !f.trashed && /system-test\.txt|rehearsal/.test(f.name)).length;
   let r = JSON.parse(run(AGENT).result);
@@ -382,12 +383,67 @@ test('the system test uses Drive and GitHub, notices damage, and leaves nothing 
   assert.equal(refs.main, 'c0');
   assert.equal(pulls[7].open, false);
   assert.equal(spare(), 0);
-  assert.match(run({ id: 'c', name: 'CI', role: 'ci', repos: ['me/app'] }).error, /may not test a repository/);
+  g.engine.call('project_save', { id: 'app', can_branch: false, can_pr: false }, OWNER);
+  assert.match(run(AGENT).error, /does not allow branches/);
+  assert.match(run({ id: 'c', name: 'CI', role: 'ci', repos: ['me/other'] }).error, /may not test this repository/);
+  assert.equal(JSON.parse(run({ id: 'c', name: 'CI', role: 'ci', repos: ['me/app'] }).result).ok, true, 'the workspace repository may be tested by its own CI');
+  g.engine.call('project_save', { id: 'app', can_branch: true, can_pr: true }, OWNER);
   g.zip[0].data = 'damaged';
   r = JSON.parse(run(AGENT).result);
   assert.equal(r.ok, false);
   assert.match(r.steps[4].detail, /restored repository does not match/);
   assert.deepEqual(Object.keys(refs), ['main']);
+});
+
+test('every repository is imported read-only, and new, renamed and removed ones are followed by themselves', () => {
+  const g = ready();
+  const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  g.engine.tx((s) => { s.schedules['repo-sync'].enabled = true; });
+  let repos = Array.from({ length: 130 }, (_, i) => ({ id: i + 1, full_name: 'me/Repo.' + i, private: i % 2 === 0, archived: false, default_branch: 'main', description: 'd' + i }));
+  g.route('GET', /\/app$/, () => ({ slug: 'ws' }));
+  g.route('GET', /\/app\/installations\?/, () => [{ id: 5 }]);
+  g.route('POST', /installations\/5\/access_tokens$/, (_u, r) => { assert.deepEqual(JSON.parse(r.payload).permissions, { metadata: 'read' }); return { token: 'ghs_x' }; });
+  g.route('GET', /installation\/repositories/, (u) => { const n = Number(u.searchParams.get('page')); return { repositories: repos.slice((n - 1) * 100, n * 100) }; });
+  g.engine.call('connector_set', { name: 'github_app', value: { id: '1', slug: 'ws', pem: privateKey.export({ type: 'pkcs1', format: 'pem' }) } }, OWNER);
+  g.engine.tick('trigger', 300000);
+  const all = () => g.engine.call('project_list', {}, OWNER).projects;
+  const by = (n) => all().find((p) => p.github_id === n);
+  assert.equal(all().length, 130);
+  assert.ok(all().every((p) => !p.can_code && !p.can_branch && !p.can_pr && !p.can_deploy && !p.backup));
+  assert.equal(by(1).private, true);
+  assert.equal(g.engine.call('project_list', { query: 'repo.12' }, OWNER).projects.length, 11);
+  assert.equal(g.engine.call('project_list', {}, { ...AGENT, repos: ['me/Repo.3'] }).projects.length, 1, 'a limited app does not learn the names of the others');
+
+  assert.throws(() => g.engine.call('project_bulk', { ids: ['repo-1'], can_branch: true }, AGENT), code('forbidden'));
+  assert.equal(g.engine.call('project_bulk', { ids: ['repo-1', 'repo-2', 'nope'], can_branch: true, can_pr: true }, OWNER).changed, 2);
+  g.engine.call('project_bulk', { ids: ['repo-9'], hidden: true }, OWNER);
+  repos = repos.filter((r) => r.id !== 3).map((r) => (r.id === 2 ? { ...r, full_name: 'me/NewName' } : r)).concat([{ id: 900, full_name: 'me/Brand-New', private: true }, { id: 901, full_name: 'me/Repo.2', private: true }]);
+  g.pass(3600 * 1000);
+  g.engine.tick('trigger', 300000);
+  assert.equal(by(2).repo, 'me/NewName');
+  assert.equal(by(2).can_branch, true, 'a rename keeps the permissions');
+  assert.equal(by(900).can_branch, false);
+  assert.equal(by(3).unreachable, true);
+  assert.equal(by(901).can_branch, false, 'a new repository with an old name inherits nothing');
+  assert.equal(by(10).hidden, true);
+  assert.equal(all().length, 132);
+  assert.throws(() => g.engine.call('github_read', { repo: 'me/Repo.9', path: 'a' }, AGENT), code('forbidden'));
+  const commit = (who) => g.engine.call('github_commit', { repo: 'me/NewName', branch: 'x', message: 'm', files: [{ path: 'a', content: '' }] }, who);
+  assert.throws(() => commit({ id: 'engine-agent', name: 'Workspace agent', role: 'agent', repos: ['*'] }), /coding by the background AI/);
+  assert.throws(() => g.engine.call('github_dispatch', { repo: 'me/NewName', workflow: 'd.yml' }, AGENT), /deployments/);
+  // A failing GitHub answer must not mark everything as removed.
+  g.route('GET', /installation\/repositories/, () => [500, {}]);
+  assert.throws(() => g.engine.call('github_sync', {}, AGENT));
+  assert.equal(all().filter((p) => p.unreachable).length, 1);
+});
+
+test('the old single write switch is carried over', () => {
+  const g = ready();
+  g.engine.tx((s) => { s.projects.app = { id: 'app', name: 'app', repo: 'me/app', instructions: '', can_write: true }; });
+  g.pass(86400 * 1000);
+  g.engine.tick('trigger', 300000);
+  const p = g.engine.readState().projects.app;
+  assert.deepEqual([p.can_branch, p.can_pr, p.can_code, p.can_deploy, p.can_write], [true, true, false, false, undefined]);
 });
 
 test('Cloud monitoring reports billing and billable services with GET requests only', () => {

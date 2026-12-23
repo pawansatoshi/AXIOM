@@ -123,8 +123,13 @@ async function production() {
     await assert.rejects(tool('task_finish', { id: t.id, lease: a.lease, ok: true }), (e) => e.code === 'lease_lost');
     return { finished: (await tool('task_finish', { id: t.id, lease: b.lease, ok: true, result: 'handover verified' })).status };
   });
+  if (status.connections.github_app) await step('production: every repository imported read-only', async () => {
+    const r = await tool('github_sync');
+    assert.equal(r.connected, true);
+    return { total: r.total, private: r.private, added: r.added.length, unreachable: r.unreachable.length };
+  });
   await step('production: Drive, backup, restore rehearsal and Google Cloud, run by the schedule', async () => {
-    const { id } = await tool('task_create', { kind: 'self_test', title: `Live system test ${run}`, max_attempts: 1 });
+    const { id } = await tool('task_create', { kind: 'self_test', title: `Live system test ${run}`, input: status.connections.github_app ? { repo: process.env.GITHUB_REPOSITORY } : {}, max_attempts: 1 });
     for (const until = Date.now() + 9 * 60000; ;) {
       const v = await tool('task_get', { id });
       if (v.status === 'done') { const r = typeof v.result === 'string' ? JSON.parse(v.result) : v.result; assert.ok(r.ok, JSON.stringify(r.steps)); return r.steps; }

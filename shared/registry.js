@@ -4,6 +4,7 @@
 //   approval  the owner must approve each call made by anyone else
 //   write     changes something (blocked during an emergency stop)
 //   owner     only the owner may call it
+//   needs     the permission the owner must have given this repository
 const str = (description, extra) => ({ type: 'string', description, ...extra });
 const int = (description, minimum, maximum) => ({ type: 'integer', description, minimum, maximum });
 const bool = (description) => ({ type: 'boolean', description });
@@ -18,11 +19,14 @@ const BRANCH = str('Branch name', { minLength: 1, maxLength: 200, pattern: '^[A-
 const PATH = str('File path in the repository', { minLength: 1, maxLength: 400 });
 const LEASE = str('Lease token returned by task_claim', { maxLength: 100 });
 const t = (name, description, scope, properties, required, flags) => ({ name, description, scope, properties: properties || {}, required: required || [], ...flags });
+const PERMISSIONS = { can_code: bool('The background AI may use the permissions below by itself'), can_branch: bool('Create branches and commit to them. Never to the default branch.'),
+  can_pr: bool('Open and review pull requests. Merging also needs the owner\'s approval each time.'), can_deploy: bool('Start workflows such as deployments, with the owner\'s approval each time'),
+  backup: bool('Back up the repository to Drive every day'), hidden: bool('Remove it from the workspace. No agent can use it, and the import leaves it out.') };
 const W = { write: true };
 const A = { write: true, approval: true };
 const O = { write: true, owner: true };
 
-export const FOLLOW_UP_KINDS = ['ai_agent', 'ai_prompt', 'repo_backup', 'state_backup', 'cloud_monitor', 'daily_report', 'http_check', 'self_test', 'external'];
+export const FOLLOW_UP_KINDS = ['ai_agent', 'ai_prompt', 'repo_backup', 'state_backup', 'cloud_monitor', 'daily_report', 'http_check', 'repo_sync', 'self_test', 'external'];
 
 export const TOOLS = [
   // Workspace
@@ -35,11 +39,13 @@ export const TOOLS = [
   t('emergency_resume', 'Lift the emergency stop.', 'admin', {}, [], { owner: true }),
 
   // Projects
-  t('project_list', 'List projects with their repository, instructions and permissions.', 'read'),
-  t('project_save', 'Create or update a project. New projects are read-only until the owner sets can_write.', 'admin', {
+  t('project_list', 'List projects with their repository, instructions and permissions.', 'read', { query: str('Only projects whose name, repository or description contains this', { maxLength: 100 }) }),
+  t('project_save', 'Create or update a project. New projects are read-only until the owner allows more.', 'admin', {
     id: str('Short id', { maxLength: 60, pattern: '^[a-z0-9-]+$', minLength: 1 }), name: str('Display name', { maxLength: 100 }), repo: REPO,
     instructions: str('Rules every agent must follow in this project', { maxLength: 8000 }),
-    can_write: bool('Allow branches, commits and pull requests in this repository'), backup: bool('Back up the repository to Drive every day') }, ['id'], O),
+    ...PERMISSIONS }, ['id'], O),
+  t('project_bulk', 'Change permissions, backup or visibility of many projects at once.', 'admin', { ids: list('Project ids', { type: 'string', maxLength: 60 }, 1000), ...PERMISSIONS }, ['ids'], O),
+  t('github_sync', 'Import every repository the owner granted to the GitHub App, read-only, and update renamed or removed ones. Also runs every hour.', 'tasks', {}, [], W),
 
   // Tasks, checkpoints, handover
   t('task_create', 'Queue background work. It runs in Google Apps Script even when every client is offline. Use kind "external" for work that another connected agent will claim.', 'tasks', {
@@ -88,13 +94,13 @@ export const TOOLS = [
   t('github_tree', 'List files of a repository.', 'repo:read', { repo: REPO, ref: BRANCH, path: str('Only paths starting with this', { maxLength: 400 }) }, ['repo']),
   t('github_read', 'Read a file of a repository.', 'repo:read', { repo: REPO, path: PATH, ref: BRANCH }, ['repo', 'path']),
   t('github_search', 'Search code in one repository.', 'repo:read', { repo: REPO, query: str('Search terms', { minLength: 1, maxLength: 200 }) }, ['repo', 'query']),
-  t('github_commit', 'Commit files to a branch in one commit. Creates the branch from the default branch if needed. Refuses the default branch: open a pull request instead.', 'repo:write', { repo: REPO, branch: BRANCH, message: str('Commit message', { minLength: 1, maxLength: 2000 }), files: list('Files to write or delete', { type: 'object', properties: { path: PATH, content: str('New content', { maxLength: 400000 }), delete: bool('Delete this file') }, required: ['path'], additionalProperties: false }, 50) }, ['repo', 'branch', 'message', 'files'], W),
-  t('github_pr_open', 'Open a pull request.', 'repo:write', { repo: REPO, head: BRANCH, base: BRANCH, title: str('Title', { minLength: 1, maxLength: 250 }), body: str('Description', { maxLength: 30000 }), draft: bool('Open as draft') }, ['repo', 'head', 'title'], W),
+  t('github_commit', 'Commit files to a branch in one commit. Creates the branch from the default branch if needed. Refuses the default branch: open a pull request instead.', 'repo:write', { repo: REPO, branch: BRANCH, message: str('Commit message', { minLength: 1, maxLength: 2000 }), files: list('Files to write or delete', { type: 'object', properties: { path: PATH, content: str('New content', { maxLength: 400000 }), delete: bool('Delete this file') }, required: ['path'], additionalProperties: false }, 50) }, ['repo', 'branch', 'message', 'files'], { ...W, needs: 'can_branch' }),
+  t('github_pr_open', 'Open a pull request.', 'repo:write', { repo: REPO, head: BRANCH, base: BRANCH, title: str('Title', { minLength: 1, maxLength: 250 }), body: str('Description', { maxLength: 30000 }), draft: bool('Open as draft') }, ['repo', 'head', 'title'], { ...W, needs: 'can_pr' }),
   t('github_prs', 'List open pull requests, or read one with its changes and checks.', 'repo:read', { repo: REPO, number: int('Pull request number', 1, 1e9) }, ['repo']),
-  t('github_review', 'Leave a review comment on a pull request.', 'repo:write', { repo: REPO, number: int('Pull request number', 1, 1e9), body: str('Review', { minLength: 1, maxLength: 30000 }) }, ['repo', 'number', 'body'], A),
-  t('github_merge', 'Merge a pull request whose checks have passed.', 'repo:write', { repo: REPO, number: int('Pull request number', 1, 1e9), sha: str('Head commit that was reviewed', { pattern: '^[0-9a-f]{40}$' }) }, ['repo', 'number', 'sha'], A),
+  t('github_review', 'Leave a review comment on a pull request.', 'repo:write', { repo: REPO, number: int('Pull request number', 1, 1e9), body: str('Review', { minLength: 1, maxLength: 30000 }) }, ['repo', 'number', 'body'], { ...A, needs: 'can_pr' }),
+  t('github_merge', 'Merge a pull request whose checks have passed.', 'repo:write', { repo: REPO, number: int('Pull request number', 1, 1e9), sha: str('Head commit that was reviewed', { pattern: '^[0-9a-f]{40}$' }) }, ['repo', 'number', 'sha'], { ...A, needs: 'can_pr' }),
   t('github_runs', 'Recent GitHub Actions runs, or the failed jobs and log tail of one run.', 'repo:read', { repo: REPO, run_id: int('Run id', 1, 1e15) }, ['repo']),
-  t('github_dispatch', 'Start a GitHub Actions workflow, for example a deployment.', 'repo:write', { repo: REPO, workflow: str('Workflow file name', { maxLength: 200, pattern: '^[A-Za-z0-9_.-]+$' }), ref: BRANCH, inputs: obj('Workflow inputs') }, ['repo', 'workflow'], A),
+  t('github_dispatch', 'Start a GitHub Actions workflow, for example a deployment.', 'repo:write', { repo: REPO, workflow: str('Workflow file name', { maxLength: 200, pattern: '^[A-Za-z0-9_.-]+$' }), ref: BRANCH, inputs: obj('Workflow inputs') }, ['repo', 'workflow'], { ...A, needs: 'can_deploy' }),
 
   // AI providers, approvals, connections
   t('ai_ask', 'Ask a model through the free-quota router. Falls back between free providers and never to a paid one.', 'ai', { prompt: str('Prompt', { minLength: 1, maxLength: 60000 }), tier: str('small is cheaper, large reasons better', { enum: ['small', 'large'] }) }, ['prompt'], W),

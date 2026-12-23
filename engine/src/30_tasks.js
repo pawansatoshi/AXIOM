@@ -1,7 +1,7 @@
 // Queue with leases, retries, checkpoints and handover. Every change goes through tx(), so two
 // executions can never claim the same task.
 const ACTIVE = ['queued', 'running', 'paused', 'waiting_approval'];
-const INTERNAL_KINDS = ['ai_agent', 'ai_prompt', 'repo_backup', 'state_backup', 'cloud_monitor', 'daily_report', 'http_check', 'self_test', 'tool_call'];
+const INTERNAL_KINDS = ['ai_agent', 'ai_prompt', 'repo_backup', 'state_backup', 'cloud_monitor', 'daily_report', 'http_check', 'repo_sync', 'self_test', 'tool_call'];
 const MAX_RUNNING = 3;
 
 /** Work never has more rights than whoever asked for it: role and repositories travel with the task. */
@@ -58,6 +58,7 @@ function recoverLeases(s) {
 }
 const DEFAULT_SCHEDULES = [
   ['state-backup', 'state_backup', 'Back up workspace state', 1440],
+  ['repo-sync', 'repo_sync', 'Import new repositories from GitHub', 60],
   ['repo-backup', 'repo_backup', 'Back up project repositories', 1440],
   ['cloud-monitor', 'cloud_monitor', 'Check Google Cloud billing and services', 720],
   ['daily-report', 'daily_report', 'Daily summary', 1440],
@@ -74,6 +75,7 @@ function ensureSchedules(s) {
 }
 function runSchedules(s) {
   ensureSchedules(s);
+  upgradeProjects(s);
   for (const id of Object.keys(s.schedules)) {
     const c = s.schedules[id];
     if (!c.enabled || c.next > now()) continue;
@@ -162,7 +164,9 @@ function tick(source, budgetMs) {
   let ran = 0;
   try {
     if (props().getProperty('estop')) return { stopped: true, ran };
-    if (now() < Number(props().getProperty('due') || 0)) return { idle: true, ran };
+    const sha = props().getProperty('engine:sha');
+    if (now() < Number(props().getProperty('due') || 0) && props().getProperty('due_sha') === String(sha)) return { idle: true, ran };
+    props().setProperty('due_sha', String(sha)); // a new version always gets one full run
     const recovered = tx((s) => { const r = recoverLeases(s); runSchedules(s); return r; });
     recovered.forEach((r) => log('engine', 'lease_recovered', r));
     while (now() < deadline - 20000 && now() - began < allowance && !props().getProperty('estop')) {

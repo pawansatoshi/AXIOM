@@ -12,12 +12,20 @@ function workspaceFile(id, folders) {
   if (!name || m.trashed) throw new AppError('not_found', 'No such file in the workspace folders');
   return Object.assign(m, { folder: name });
 }
-/** A repository must belong to a project. Writing also needs the owner's can_write, and the caller must be allowed on it. */
-function requireRepo(repo, write, who) {
+const RIGHTS = Object.keys(PERMISSIONS).filter((k) => k.startsWith('can_'));
+const PERMISSION_NAMES = { can_code: 'coding by the background AI', can_branch: 'branches and commits', can_pr: 'pull requests', can_deploy: 'deployments' };
+const mayUse = (who, repo) => who.role === 'owner' || who.repos.includes('*') || who.repos.some((r) => r.toLowerCase() === repo.toLowerCase());
+/** Version 1.0 had one switch for branches and pull requests. */
+function upgradeProjects(s) {
+  Object.values(s.projects).forEach((p) => { if (p.can_write === undefined) return; p.can_branch = p.can_pr = !!p.can_write; p.can_code = p.can_deploy = false; delete p.can_write; });
+}
+/** A repository must belong to a project. `needs` lists the permissions the owner must have given it, and the caller must be allowed on it. */
+function requireRepo(repo, needs, who) {
   const p = Object.values(readState().projects).find((x) => x.repo && x.repo.toLowerCase() === repo.toLowerCase());
-  if (!p) throw new AppError('forbidden', repo + ' is not onboarded. The owner can add it with project_save.');
-  if (write && !p.can_write) throw new AppError('forbidden', repo + ' is read-only. The owner can set can_write on project "' + p.id + '".');
-  if (who.role !== 'owner' && !who.repos.includes('*') && !who.repos.some((r) => r.toLowerCase() === repo.toLowerCase())) throw new AppError('forbidden', 'This identity has no access to ' + repo);
+  if (!p || p.hidden) throw new AppError('forbidden', repo + ' is not onboarded. The owner can add it in the dashboard.');
+  const missing = (needs || []).find((n) => !p[n]);
+  if (missing) throw new AppError('forbidden', repo + ' does not allow ' + PERMISSION_NAMES[missing] + '. The owner can change this in project "' + p.id + '".');
+  if (!mayUse(who, repo)) throw new AppError('forbidden', 'This identity has no access to ' + repo);
 }
 
 const TOOL = {
@@ -28,7 +36,7 @@ const TOOL = {
     const hb = JSON.parse(props().getProperty('heartbeat') || 'null');
     const trigger = Number(props().getProperty('trigger_at') || 0);
     return { ok: true, engine: VERSION, time: iso(), emergency_stop: s.estop, storage: 'Google Drive', compute: 'Google Apps Script',
-      scheduler: { last_run: hb && iso(hb.at), last_run_by: hb && hb.source, last_ms: hb && hb.ms, last_trigger_run: trigger ? iso(trigger) : null, healthy: trigger > now() - 15 * 60000, waiting_for_first_run: !trigger, runtime_today_min: Math.round(Number(props().getProperty('runtime:' + today()) || 0) / 6000) / 10, runtime_limit_min: 90 },
+      scheduler: { last_run: hb && iso(hb.at), last_run_by: hb && hb.source, last_ms: hb && hb.ms, last_trigger_run: trigger ? iso(trigger) : null, healthy: trigger > now() - 15 * 60000, waiting_for_first_run: !trigger, repositories_synced: props().getProperty('repos_synced'), runtime_today_min: Math.round(Number(props().getProperty('runtime:' + today()) || 0) / 6000) / 10, runtime_limit_min: 90 },
       tasks, approvals_waiting: Object.values(s.approvals).filter((a) => a.status === 'pending').length,
       projects: Object.keys(s.projects).length, backups: s.backups.length, last_backup: s.backups.length ? s.backups[s.backups.length - 1].created : null,
       connections: { google_drive: true, github_app: connected('github_app'), telegram: connected('telegram') && !!credential('telegram').chat, gemini: connected('gemini'), groq: connected('groq'), openrouter: connected('openrouter') } };
@@ -71,14 +79,29 @@ const TOOL = {
   },
   emergency_resume() { tx((s) => { s.estop = null; }); props().deleteProperty('estop'); tell('▶️ Work resumed'); return { stopped: false }; },
 
-  project_list: () => ({ projects: Object.values(readState().projects) }),
+  project_list(a, ctx) {
+    const words = (a.query || '').toLowerCase().split(/\s+/).filter(Boolean);
+    return { projects: Object.values(readState().projects).filter((p) => (ctx.who.role === 'owner' || !p.hidden) && (!p.repo || mayUse(ctx.who, p.repo)) &&
+      words.every((w) => [p.id, p.name, p.repo, p.description].join(' ').toLowerCase().includes(w))) };
+  },
+  project_bulk(a) {
+    return tx((s) => {
+      const change = {};
+      Object.keys(PERMISSIONS).forEach((k) => { if (a[k] !== undefined) change[k] = a[k]; });
+      const found = a.ids.filter((id) => s.projects[id]);
+      if (!found.length || !Object.keys(change).length) throw new AppError('invalid_arguments', 'Choose projects and at least one change');
+      found.forEach((id) => Object.assign(s.projects[id], change, { updated: iso() }));
+      return { changed: found.length, unknown: a.ids.filter((id) => !s.projects[id]) };
+    });
+  },
+  github_sync: () => syncRepos(),
   project_save(a) {
     return tx((s) => {
       const old = s.projects[a.id];
       if (a.repo && Object.values(s.projects).some((p) => p.id !== a.id && p.repo && p.repo.toLowerCase() === a.repo.toLowerCase())) throw new AppError('conflict', 'Another project already uses ' + a.repo);
-      const p = s.projects[a.id] = Object.assign({ name: a.id, repo: null, instructions: '', can_write: false, backup: false, created: iso() }, old, a, { updated: iso() });
+      const p = s.projects[a.id] = Object.assign({ name: a.id, repo: null, instructions: '', can_code: false, can_branch: false, can_pr: false, can_deploy: false, backup: false, created: iso() }, old, a, { updated: iso() });
       // Permission belongs to the repository it was given for.
-      if (old && a.repo && old.repo && a.repo !== old.repo && a.can_write === undefined) p.can_write = false;
+      if (old && a.repo && old.repo && a.repo !== old.repo) { delete p.github_id; RIGHTS.forEach((k) => { if (a[k] === undefined) p[k] = false; }); }
       return p;
     });
   },
@@ -231,19 +254,9 @@ const TOOL = {
     return { channel: c.snippet.title, totals: c.statistics, last_28_days: last28 };
   },
 
-  github_repos() {
-    const jwt = appJwt();
-    const out = [];
-    ghRaw('GET', '/app/installations?per_page=100', jwt).json.forEach((i) => {
-      const token = ghRaw('POST', '/app/installations/' + i.id + '/access_tokens', jwt, { json: { permissions: { metadata: 'read' } } }).json.token;
-      for (let page = 1; page <= 5; page++) {
-        const r = ghRaw('GET', '/installation/repositories?per_page=100&page=' + page, token).json.repositories;
-        r.forEach((x) => out.push({ repo: x.full_name, private: x.private, default_branch: x.default_branch, pushed: x.pushed_at, archived: x.archived }));
-        if (r.length < 100) break;
-      }
-    });
+  github_repos(_a, ctx) {
     const projects = Object.values(readState().projects);
-    return { repositories: out.map((r) => { const p = projects.find((x) => x.repo && x.repo.toLowerCase() === r.repo.toLowerCase()); return Object.assign(r, { project: p ? p.id : null, can_write: !!(p && p.can_write) }); }) };
+    return { repositories: listRepos().filter((r) => mayUse(ctx.who, r.repo)).map((r) => { const p = projects.find((x) => x.repo && x.repo.toLowerCase() === r.repo.toLowerCase()); return Object.assign(r, { project: p ? p.id : null }); }) };
   },
   github_tree(a) {
     const r = gh('GET', a.repo, '/git/trees/' + ghPath(a.ref || defaultBranch(a.repo)) + '?recursive=1').json;
@@ -313,7 +326,11 @@ const TOOL = {
     props().setProperty('cred:' + a.name, JSON.stringify(put));
     try {
       if (a.name === 'telegram') return { connected: true, bot: telegram('getMe').username };
-      if (a.name === 'github_app') return { connected: true, app: ghRaw('GET', '/app', appJwt()).json.slug };
+      if (a.name === 'github_app') {
+        const app = ghRaw('GET', '/app', appJwt()).json.slug;
+        tx((s) => { ensureSchedules(s); s.schedules['repo-sync'].next = now(); });
+        return { connected: true, app };
+      }
       if (a.name === 'gemini' && http('GET', 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', { headers: { 'x-goog-api-key': v.key } }).status !== 200) throw new AppError('invalid_arguments', 'Google did not accept this Gemini key');
       return { connected: true };
     } catch (e) { if (old) props().setProperty('cred:' + a.name, old); else props().deleteProperty('cred:' + a.name); throw e; }
@@ -370,7 +387,7 @@ function call(name, args, who, opt) {
   if (problem) throw new AppError('invalid_arguments', problem);
   args = args || {};
   if (t.write && props().getProperty('estop') && who.role !== 'owner') throw new AppError('stopped', 'Emergency stop is active. Only the owner can resume work.');
-  if (args.repo && t.scope.startsWith('repo:')) requireRepo(args.repo, t.scope === 'repo:write', who);
+  if (args.repo && t.scope.startsWith('repo:')) requireRepo(args.repo, (t.needs ? [t.needs] : []).concat(t.needs && who.id === 'engine-agent' ? 'can_code' : []), who);
   const target = args.repo || args.id || args.key || args.name || args.title || '';
   if (t.approval && who.role !== 'owner' && !opt.approved) { const r = requestApproval(t, args, who, opt.task); log(who.name, name, target, 'approval_required', r.approval_id); return r; }
   try {

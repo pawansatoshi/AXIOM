@@ -111,6 +111,57 @@ function commitFiles(repo, branch, message, entries) {
   return { branch, commit: commit.sha, files: entries.length, url: 'https://github.com/' + repo + '/commit/' + commit.sha };
 }
 
+// ---- importing repositories ----
+/** Every repository of every installation of the App, private ones included. */
+function listRepos() {
+  const jwt = appJwt();
+  const out = [];
+  ghRaw('GET', '/app/installations?per_page=100', jwt).json.filter((i) => !i.suspended_at).forEach((i) => {
+    const token = ghRaw('POST', '/app/installations/' + i.id + '/access_tokens', jwt, { json: { permissions: { metadata: 'read' } } }).json.token;
+    for (let page = 1; page <= 50; page++) {
+      const r = ghRaw('GET', '/installation/repositories?per_page=100&page=' + page, token).json.repositories;
+      r.forEach((x) => out.push({ github_id: x.id, repo: x.full_name, private: x.private, archived: x.archived, fork: x.fork, default_branch: x.default_branch, description: clip(x.description || '', 200), language: x.language, pushed: x.pushed_at }));
+      if (r.length < 100) break;
+    }
+  });
+  return out;
+}
+/** Adds new repositories read-only, follows renames by GitHub's own id, and marks the ones that are no longer reachable. */
+function syncRepos() {
+  if (!connected('github_app')) return { connected: false, message: 'GitHub is not connected yet' };
+  const repos = listRepos();
+  const out = tx((s) => {
+    upgradeProjects(s);
+    const all = Object.values(s.projects);
+    const first = !all.some((p) => p.github_id);
+    const r = { connected: true, total: repos.length, private: repos.filter((x) => x.private).length, added: [], renamed: [], unreachable: [], first };
+    const seen = new Set(repos.map((x) => x.github_id));
+    for (const x of repos) {
+      const name = x.repo.split('/')[1];
+      let p = all.find((y) => y.github_id === x.github_id) || all.find((y) => !y.github_id && y.repo && y.repo.toLowerCase() === x.repo.toLowerCase());
+      if (!p) {
+        // A deleted repository whose name was used again is a different one, so it does not inherit permissions.
+        const base = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50) || 'repo';
+        let id = base;
+        for (let n = 2; s.projects[id]; n++) id = base + '-' + n;
+        p = s.projects[id] = { id, name, instructions: '', can_code: false, can_branch: false, can_pr: false, can_deploy: false, backup: false, created: iso() };
+        r.added.push(x.repo);
+      } else if (p.repo !== x.repo) {
+        r.renamed.push(p.repo + ' is now ' + x.repo);
+        if (p.name === p.repo.split('/')[1]) p.name = name;
+      }
+      delete p.unreachable;
+      Object.assign(p, x);
+    }
+    all.forEach((p) => { if (p.github_id && !seen.has(p.github_id)) { if (!p.unreachable) r.unreachable.push(p.repo); p.unreachable = true; } });
+    return r;
+  });
+  props().setProperty('repos_synced', iso());
+  if (out.added.length) tell(out.first ? '📦 Imported ' + out.added.length + ' repositories. All are read-only.' : '📦 New repositories, read-only: ' + out.added.slice(0, 20).join(', '));
+  delete out.first;
+  return out;
+}
+
 // ---- AI providers: free allowances only ----
 const PROVIDERS = {
   cloudflare: { label: 'Cloudflare Workers AI', needsKey: false, rank: 1, requests: 300, reset: 'midnight UTC',
