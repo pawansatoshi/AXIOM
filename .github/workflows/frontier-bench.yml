@@ -51,6 +51,7 @@ jobs:
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git -C fstate add -A
           git -C fstate diff --cached --quiet || git -C fstate commit -qm "Save frontier benchmark result"
+          git -C fstate rev-parse -q --verify HEAD >/dev/null || exit 0  # nothing collected yet
           git -C fstate push -q origin frontier-state
       - name: Merge shorter programs into parl-state
         # The background run also writes parl-state. On a rejected push, start again from its newest commit.
