@@ -5,12 +5,14 @@ In GitHub Actions the key comes from the repository secret KAGGLE_API_TOKEN. It 
 There is deliberately no competition submission call here.
 """
 import base64
+import io
 import json
 import os
 import random
 import time
 import urllib.error
 import urllib.request
+import zipfile
 
 ROOT = "https://api.kaggle.com/v1/"
 API = ROOT + "kernels.KernelsApiService/"
@@ -20,6 +22,19 @@ ALLOWED = {"SaveKernel", "GetKernel", "GetKernelSessionStatus", "ListKernelSessi
 
 class NotFound(RuntimeError):
     pass
+
+
+class Denied(RuntimeError):
+    pass
+
+
+class KeepKeyHome(urllib.request.HTTPRedirectHandler):
+    """Follow download redirects without sending the API key to the storage host."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new:
+            new.remove_header("Authorization")
+        return new
 
 
 def key():
@@ -41,16 +56,23 @@ def call(method, body, tries=40):
 
 
 def post(url, method, body, tries=8):
+    return json.loads(fetch(url, method, body, tries))
+
+
+def fetch(url, method, body, tries=8):
+    opener = urllib.request.build_opener(KeepKeyHome)
     for n in range(tries):
         req = urllib.request.Request(url, json.dumps(body).encode(),
                                      {"Authorization": f"Bearer {key()}", "Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=90) as r:
-                return json.load(r)
+            with opener.open(req, timeout=90) as r:
+                return r.read()
         except urllib.error.HTTPError as e:
             text = e.read()[:500].decode(errors="replace")
             if e.code == 404:
                 raise NotFound(f"Kaggle {method} returned 404") from None
+            if e.code == 403:
+                raise Denied(f"Kaggle {method} returned 403: {text}") from None
             if e.code != 429 or n == tries - 1:
                 raise RuntimeError(f"Kaggle {method} returned {e.code}: {text}") from None
             time.sleep(int(e.headers.get("Retry-After") or 30) + random.uniform(1, 15))
@@ -79,8 +101,25 @@ def push(owner, title, script, seconds, competitions=()):
 
 
 def status(slug):
+    """Raises NotFound for a notebook that does not exist. Kaggle answers 403 for those, so check our own list."""
     owner, name = slug.split("/")
-    return call("GetKernelSessionStatus", {"userName": owner, "kernelSlug": name})
+    try:
+        return call("GetKernelSessionStatus", {"userName": owner, "kernelSlug": name})
+    except Denied:
+        mine = call("ListKernels", {"group": "PROFILE", "search": name.replace("-", " "), "pageSize": 100})
+        if slug in [k.get("ref") for k in mine.get("kernels", [])]:
+            raise
+        raise NotFound(f"no notebook {name}") from None
+
+
+def competition_file(competition, name):
+    """Download one official competition file. Requires that the account has accepted the rules."""
+    data = fetch(ROOT + "competitions.CompetitionApiService/DownloadDataFile", "DownloadDataFile",
+                 {"competitionName": competition, "fileName": name})
+    if data[:2] == b"PK":
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            return z.read(z.namelist()[0])
+    return data
 
 
 def is_private(slug):

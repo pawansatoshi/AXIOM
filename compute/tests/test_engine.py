@@ -7,13 +7,15 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest import mock
+import urllib.request
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "workers/parl")]
 from engine import kaggle, registry, store  # noqa: E402
 from engine.jobs import Queue  # noqa: E402
+import campaign  # noqa: E402
 import cloud_cycle  # noqa: E402
 import worker  # noqa: E402
 
@@ -98,41 +100,77 @@ class Engine(unittest.TestCase):
             with self.assertRaises(ValueError):
                 worker.replay(p, bad)
 
+    PUZZLES = ('id,starting_values,targets,value_limit,registers\n'
+               'x,[3],"[1, 6]",10,48\ny,[3],"[1, 6]",10,48\n')
+    SHORT = [["/", 0, 0, 1], ["+", 0, 0, 2]]
+    LONG = [*SHORT, ["+", 0, 0, 3]]
+
     def cycle(self, status, files=None, restart=False, private=True):
-        out = self.root / "results"
-        out.mkdir(exist_ok=True)
+        """Collect, then launch if told to, with stand-ins for Kaggle. Returns the message and the pushed notebook."""
+        job, state = self.root / "job", self.root / "state"
+        for d in (job, state):
+            d.mkdir(exist_ok=True)
+        campaign.write_submission(job / "best.csv", {"x": self.LONG, "y": self.LONG})
+        for n in ("solve.cpp", "hubs.json"):
+            (job / n).write_text("{}")
 
         def outputs(slug, folder):
             for n, v in (files or {}).items():
                 (folder / n).write_text(json.dumps(v))
-        with mock.patch.multiple(kaggle, username=lambda: "me", status=mock.Mock(**status), outputs=outputs,
-                                 is_private=lambda s: private, push=mock.Mock(return_value={"version": 2})):
-            text = cloud_cycle.step(out, 39600, restart)
+        with mock.patch.object(cloud_cycle, "JOB", job), \
+                mock.patch.multiple(kaggle, username=lambda: "me", status=mock.Mock(**status), outputs=outputs,
+                                    competition_file=lambda c, n: self.PUZZLES.encode(),
+                                    is_private=lambda s: private, push=mock.Mock(return_value={"version": 2})):
+            go, text = cloud_cycle.collect(state, self.root / "results", restart)
+            if go:
+                text = cloud_cycle.launch(state, 39600)
             return text, kaggle.push.call_args
+
+    def saved(self):
+        return {i: len(p) for i, p in campaign.read_submission(self.root / "state/best.csv").items()}
 
     def test_cycle_starts_with_a_trial_and_leaves_running_jobs_alone(self):
         text, push = self.cycle({"side_effect": kaggle.NotFound("404")})
         self.assertIn("300 seconds", text)
         self.assertEqual(push.args[4], ["santa-2026"])
+        self.assertEqual(self.saved(), {"x": 3, "y": 3})
         for s in ({}, {"status": "RUNNING"}, {"status": "CANCEL_ACKNOWLEDGED"}):
             self.assertIsNone(self.cycle({"return_value": s})[1])
 
-    def test_cycle_continues_from_the_shortest_lengths(self):
-        job = json.loads((ROOT / "workers/parl/job/lengths.json").read_text())
-        done = {**job, "scored_0001": 1, "scored_0002": 10**6}
-        text, push = self.cycle({"return_value": {"status": "COMPLETE"}},
-                                {"best_lengths.json": done, "heartbeat.json": {"seed": 4}})
-        self.assertIn("39600 seconds", text)
+    def test_cycle_saves_only_verified_programs_and_continues(self):
+        done = {"improved.json": {"x": self.SHORT, "y": [["+", 0, 0, 1]]}, "heartbeat.json": {"seed": 1}}
+        text, push = self.cycle({"return_value": {"status": "COMPLETE"}}, done)
+        self.assertIn("39600 seconds with seed 2", text)
+        self.assertEqual(self.saved(), {"x": 2, "y": 3})
         packed = json.loads(json.loads(push.args[2].split("json.loads(")[1].split(")\n")[0]))
-        sent = json.loads(base64.b64decode(packed["lengths.json"]))
-        self.assertEqual((sent["scored_0001"], sent["scored_0002"]), (1, job["scored_0002"]))
-        self.assertIn("--seed 5", push.args[2])
+        self.assertEqual(json.loads(base64.b64decode(packed["lengths.json"])), {"x": 2, "y": 3})
+        last = cloud_cycle.history(self.root / "state")[-1]
+        self.assertEqual((last["wins"], last["invalid"], last["total"], last["ok"]), (1, 1, 5, True))
+        self.cycle({"return_value": {"status": "COMPLETE"}}, {"improved.json": {}, "heartbeat.json": {"seed": 2}})
+        self.assertEqual(self.saved(), {"x": 2, "y": 3})
 
-    def test_cycle_stops_on_failure_or_public_notebook(self):
+    def test_cycle_retries_failures_then_stops_until_restarted(self):
+        failed = {"return_value": {"status": "ERROR"}}
+        for _ in range(3):
+            self.assertIsNotNone(self.cycle(failed)[1])
         with self.assertRaises(SystemExit):
-            self.cycle({"return_value": {"status": "ERROR"}})
+            self.cycle(failed)
+        self.assertIsNotNone(self.cycle(failed, restart=True)[1])
+
+    def test_cycle_stops_if_the_notebook_is_public(self):
         with self.assertRaises(SystemExit):
             self.cycle({"side_effect": kaggle.NotFound("404")}, private=False)
+
+    def test_status_tells_missing_from_forbidden(self):
+        for mine, error in (([], kaggle.NotFound), ([{"ref": "me/job"}], kaggle.Denied)):
+            with mock.patch.object(kaggle, "call", side_effect=[kaggle.Denied("403"), {"kernels": mine}]):
+                with self.assertRaises(error):
+                    kaggle.status("me/job")
+
+    def test_redirects_do_not_carry_the_key(self):
+        req = urllib.request.Request("https://api.kaggle.com/x", b"{}", {"Authorization": "Bearer k"})
+        new = kaggle.KeepKeyHome().redirect_request(req, None, 302, "", {}, "https://storage.googleapis.com/y")
+        self.assertFalse(new.has_header("Authorization"))
 
     def test_worker_resumes_after_kill(self):
         d = self.root / "w"

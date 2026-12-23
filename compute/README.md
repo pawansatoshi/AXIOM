@@ -40,13 +40,16 @@ Every program is replayed before it is merged.
 ## Background runs without Claude
 
 `.github/workflows/parl-background.yml` runs every three hours for about a minute. It checks one private Kaggle CPU
-notebook with internet off. If the notebook has finished, it saves the results as an artifact for 90 days and starts the
-next 11-hour run from the shortest lengths known. The first run is a five-minute trial.
+notebook with internet off. When the notebook has finished, the workflow replays every new program, merges the shorter
+ones, saves them on the `parl-state` branch and starts the next 11-hour run. The first run is a five-minute trial.
 
-* Setup: add the repository secret `KAGGLE_API_TOKEN`, then merge to `main`. Schedules only run on the default branch.
+* `parl-state` holds `best.csv` (the verified best programs) and `history.jsonl` (one line per run).
+* `job/` holds the solver, helper values and best programs from `publish`. Merging a new `job/` to `main` feeds the next
+  run, and a worse program never replaces a better one.
 * Stop: set the repository variable `PARL_BACKGROUND` to `off`, or cancel the notebook on Kaggle.
-* Continue after a cancelled or failed run: run the workflow by hand with "restart" ticked.
-* `job/` holds the solver, lengths and helper values. It is private competition work, so this repository must stay private.
+* A failed run is retried. After three failures in a row the workflow stops launching and shows an error. Continue by
+  running the workflow by hand with "restart" ticked.
+* Both places hold private competition work, so the workflow refuses to run if this repository is not private.
 * Nothing here can submit to the competition.
 
 ## Cost rules
