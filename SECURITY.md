@@ -1,0 +1,41 @@
+# Security
+
+## Who can do what
+
+| Role | Given to | Rights |
+| --- | --- | --- |
+| owner | The person with the passphrase | Everything, including approvals and settings |
+| agent | AI apps the owner allows | Work with tasks, memory, Drive, GitHub and AI. Sensitive actions wait for approval. |
+| ci | This repository's GitHub Actions, without a stored key | Read, tasks and memory |
+| reader | Apps that should only look | Read |
+
+Every app has its own identity, which can be limited to chosen repositories and removed at any time. A background task keeps the role and repository limits of whoever created it, and never acts as the owner.
+
+These wait for the owner's approval when an agent asks: sending mail, calendar entries, changing schedules, deleting memory, moving files to the bin, GitHub reviews, merges and workflow starts. Restoring a backup, connecting services and resuming after an emergency stop are for the owner only.
+
+## Protections
+
+- **Sign-in:** the browser stretches the passphrase (PBKDF2, 600,000 rounds). The passphrase never reaches the server; only a hash of the result is stored. Attempts are limited.
+- **OAuth 2.1:** PKCE is required. Codes and refresh tokens work once, and reuse ends the connection. Tokens are stored as hashes.
+- **Gateway and engine:** every message is signed (HMAC), expires after 5 minutes and is accepted once. The engine web address is public but refuses unsigned requests.
+- **Secrets:** gateway secrets are encrypted with a key held as a Worker secret. Engine credentials are in the private script properties of the owner's project. None are in this repository.
+- **Network:** both parts can only call hosts on a list in the code. Google Cloud can only be read.
+- **Money:** OpenAI and Anthropic APIs cannot be switched on. Other keyed providers need the owner's confirmation that no billing is linked. When free quota ends, work pauses.
+- **Untrusted text:** repository files, documents and web answers are given to the background AI as data. Its tool list is short and the approval rules above apply regardless of what a text says.
+- **GitHub:** the App has no permission to change workflow files. The default branch is not written directly. Unsafe paths are refused.
+- **Emergency stop:** any agent can stop all work, only the owner can resume it.
+
+## Known limits
+
+- Prompt injection cannot be ruled out. An agent allowed to write to a repository branch can be tricked into writing something bad there. Review before merging.
+- The confirmation that a key has no billing is the owner's word. The workspace cannot check it.
+- Whoever controls the Cloudflare, Google or GitHub account controls the workspace. Use two-step verification on all three.
+- The gateway can update the engine code. The engine's Google permissions cannot grow that way: only the owner can change them.
+- No outside security review has been done.
+
+## If something leaks
+
+1. Dashboard, "Emergency stop".
+2. "Connect AI apps", remove the identity. "Sign out everywhere" if a device is lost.
+3. For the Google connection, use "Reconnect Google", which makes a new signing key.
+4. Read the security log. Report a flaw through a private GitHub security advisory, not a public issue.

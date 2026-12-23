@@ -94,6 +94,24 @@ test('the Google engine pairs with a one-time code and then answers tool calls',
   assert.ok(!Buffer.from(stored, 'base64url').toString('latin1').includes(google.key), 'the key is encrypted at rest');
 });
 
+test('fresh code in the same script renews the connection and keeps the data', async () => {
+  await tool('memory_save', { key: 'kept', value: 'yes' });
+  const source = (await (await owner('/api/owner/engine-files', {})).json()).files[0].source;
+  const download = await (await f('/engine/code?code=' + /"pairingCode": "([\w-]{43})"/.exec(source)[1])).json();
+  const old = google.key; let paired;
+  google.route('GET', /\/engine\/code/, () => download);
+  google.route('POST', /\/engine\/pair$/, (_u, r) => { paired = JSON.parse(r.payload); google.key = paired.key; return {}; });
+  assert.match(app.open(), /connected and running/);
+  assert.equal(paired, undefined, 'opening the page again changes nothing');
+  app = google.paste(source);
+  assert.match(app.open(), /connected and running/);
+  assert.notEqual(paired.key, old);
+  assert.equal((await post('/engine/pair', paired)).status, 200);
+  google.quiet();
+  const kept = await tool('memory_read', { key: 'kept' });
+  assert.equal(kept.result?.entries?.[0]?.value ?? kept.result?.value, 'yes', JSON.stringify(kept));
+});
+
 test('API keys carry their role and stop working when removed', async () => {
   const k = await (await owner('/api/owner/identities', { name: 'Reader', role: 'reader' })).json();
   assert.equal((await tool('status', {}, k.token)).status, 200);
@@ -265,4 +283,11 @@ test('repeated wrong passphrases are slowed down', async () => {
   let last;
   for (let i = 0; i < 12; i++) last = await post('/api/auth/login', { key: 'c'.repeat(64) });
   assert.equal(last.status, 429);
+});
+
+test('the documented recovery of a lost passphrase works', async () => {
+  const sql = /```sql\n([\s\S]*?)```/.exec(readFileSync('docs/RECOVERY.md', 'utf8').replace(/^ {3}/gm, ''))[1].replace('YOUR_HASH', sha('new-code'));
+  for (const q of sql.split(';').map((x) => x.trim()).filter(Boolean)) await db.prepare(q).run();
+  assert.equal((await owner('/api/owner/overview')).status, 401, 'old sessions end');
+  assert.equal((await post('/api/auth/claim', { code: 'new-code', key: 'd'.repeat(64) })).status, 200);
 });

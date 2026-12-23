@@ -54,7 +54,7 @@ function setup(config, url) {
     if (!s.schedules['daily-report'].last) s.schedules['daily-report'].next = Math.floor(now() / 864e5) * 864e5 + 2.5 * 36e5 + (now() % 864e5 > 2.5 * 36e5 ? 864e5 : 0);
   });
   ensureTrigger();
-  if (!p.getProperty('key') && url) {
+  if (url) {
     const key = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
     const r = http('POST', config.gateway + '/engine/pair', { json: { code: config.pairingCode, key, url, version: VERSION } });
     if (r.status !== 200) throw new AppError('pairing_failed', 'The gateway answered: ' + clip((r.json && r.json.message) || r.text, 200));

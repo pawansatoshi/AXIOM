@@ -43,12 +43,14 @@ function engine_() {
 function doGet() {
   var message = 'Your workspace engine is connected and running.\nYou can close this page.';
   try {
-    if (!props_().getProperty('key')) {
+    // Pasting fresh code from the workspace page brings a new pairing code, which renews the connection.
+    if (props_().getProperty('paired') !== CONFIG.pairingCode) {
       var r = UrlFetchApp.fetch(CONFIG.gateway + '/engine/code?code=' + encodeURIComponent(CONFIG.pairingCode), { muteHttpExceptions: true });
       if (r.getResponseCode() !== 200) throw new Error('This setup code is not valid any more. Copy the code again from your workspace page.');
       var j = JSON.parse(r.getContentText());
       install_(j.code, j.sha);
       engine_().setup(CONFIG, ScriptApp.getService().getUrl());
+      props_().setProperty('paired', CONFIG.pairingCode);
     }
   } catch (e) { message = 'Setup did not finish: ' + e.message; }
   return ContentService.createTextOutput(message);

@@ -167,7 +167,7 @@ const PAGES = {
   },
   async file(id) { const f = await tool('drive_read', { id }); return [back('files/' + f.folder, f.folder), h('h1', {}, f.name), h('p', {}, h('a', { href: f.url, target: '_blank', rel: 'noopener' }, t('Open in Google Drive'))), code(f.content)]; },
   async more() {
-    const l = [['memory', 'Shared memory'], ['backups', 'Backups'], ['providers', 'AI providers'], ['connect', 'Connect AI apps'], ['services', 'GitHub, Telegram and Google Cloud'], ['log', 'Activity log'], ['security', 'Security log']];
+    const l = [['memory', 'Shared memory'], ['backups', 'Backups'], ['providers', 'AI providers'], ['connect', 'Connect AI apps'], ['services', 'GitHub, Telegram and Google Cloud'], ['reconnect', 'Reconnect Google'], ['log', 'Activity log'], ['security', 'Security log']];
     return [h('h1', {}, t('More')), h('ul', { class: 'list' }, l.map(([k, n]) => h('li', {}, h('a', { href: '#' + k }, h('b', {}, t(n)))))),
       h('div', { class: 'row' }, h('button', { class: 'quiet', type: 'button', onclick: () => { lang = lang === 'hi' ? 'en' : 'hi'; localStorage.lang = lang; frame(); route(); } }, lang === 'hi' ? 'English' : 'हिन्दी'),
         act(t('Sign out'), async () => { await api('/api/auth/logout', {}); location.hash = ''; start(); }, 'quiet'), careful(t('Sign out everywhere'), async () => { await api('/api/auth/logout', { everywhere: true }); location.hash = ''; start(); }))];
@@ -202,6 +202,7 @@ const PAGES = {
       card(h('h2', {}, t('Create an API key')), h('p', { class: 'soft' }, t('For tools without sign-in, such as command-line agents and scripts. Valid for 90 days.')), field(t('Name'), name), field(t('Access'), role), act(t('Create'), async () => { const k = await api('/api/owner/identities', { name: name.value, role: role.value }); out.replaceChildren(h('p', {}, t('Copy it now. It is not shown again.')), code(k.token)); }), out),
       card(h('h2', {}, t('Connected')), ...o.identities.filter((i) => !i.disabled).map((i) => h('div', { class: 'item' }, h('div', {}, h('b', {}, i.name), h('p', { class: 'soft' }, i.role + ' · ' + t('last used') + ' ' + when(i.last_used_at))), careful(t('Remove'), async () => { await api('/api/owner/identities/remove', { id: i.id }); refresh(); }))), !o.identities.some((i) => !i.disabled) && empty(t('No app is connected yet.')))];
   },
+  async reconnect() { overview = await api('/api/owner/overview'); return [back('more', t('More')), ...engineSetup()]; },
   async services() {
     const s = await tool('status'), c = s.connections, token = input({ type: 'password', autocomplete: 'off' }), out = h('div', {});
     const link = h('div', {});
@@ -232,7 +233,7 @@ async function route() {
   let kids;
   try { kids = await PAGES[key](...rest.filter(Boolean)); } catch (e) {
     if (e.code === 'login_required' || e.code === 'unauthorized') { body = null; return start(); }
-    kids = [h('h1', {}, t('This did not load')), h('p', { class: 'err' }, e.message), act(t('Try again'), refresh)];
+    kids = [h('h1', {}, t('This did not load')), h('p', { class: 'err' }, e.message), act(t('Try again'), refresh), h('p', {}, h('a', { href: '#reconnect' }, t('Reconnect Google')))];
   }
   // A slower answer for a page the owner already left is dropped.
   if (mine !== visit) return;
@@ -243,23 +244,25 @@ async function route() {
 window.addEventListener('hashchange', () => { if (body && overview && overview.engine) { window.scrollTo(0, 0); route(); } });
 
 function engineSetup() {
-  const step = (text, ...t) => h('li', {}, text, ...t);
-  const copy = (name) => act('Copy ' + (name === 'Code' ? 'the code' : 'the manifest'), async (b) => {
+  const again = !!(overview && overview.engine);
+  const step = (text, ...more) => h('li', {}, t(text), ...more);
+  const copy = (name, label) => act(t(label), async (b) => {
     copy.files = copy.files || (await api('/api/owner/engine-files', {})).files;
-    await navigator.clipboard.writeText(copy.files.find((f) => f.name === name).source); b.textContent = 'Copied';
+    await navigator.clipboard.writeText(copy.files.find((f) => f.name === name).source); b.textContent = t('Copied');
   });
-  show(h('h1', {}, t('Connect your Google account')),
-    h('p', {}, t('The engine runs in your own Google account. It stores everything in your Drive and keeps working when your phone is off.')),
+  return [h('h1', {}, t(again ? 'Reconnect Google' : 'Connect your Google account')),
+    h('p', {}, t(again ? 'Use the same Apps Script project as before. A new project cannot open the files of the old one.' : 'The engine runs in your own Google account. It stores everything in your Drive and keeps working when your phone is off.')),
     h('ol', { class: 'steps' },
-      step('Open ', h('a', { href: 'https://script.google.com/home/projects/create', target: '_blank', rel: 'noopener' }, 'a new Apps Script project'), ' with your Google account. If the editor looks cut off, choose “Desktop site” in the Chrome menu.'),
-      step('Copy the code. In Code.gs, select everything, paste, and save.', copy('Code')),
+      step('Open Apps Script with your Google account. If the editor looks cut off, choose “Desktop site” in the Chrome menu.', ' ', h('a', { href: again ? 'https://script.google.com/home' : 'https://script.google.com/home/projects/create', target: '_blank', rel: 'noopener' }, t(again ? 'Open my projects' : 'Open a new project'))),
+      step('Copy the code. In Code.gs, select everything, paste, and save.', copy('Code', 'Copy the code')),
       step('Open Project Settings (the gear) and tick “Show "appsscript.json" manifest file in editor”.'),
-      step('Copy the manifest. In appsscript.json, select everything, paste, and save.', copy('appsscript')),
-      step('Tap Deploy, then New deployment. Choose the type Web app. Keep “Execute as: Me” and “Anyone”. Tap Deploy and allow access.'),
+      step('Copy the manifest. In appsscript.json, select everything, paste, and save.', copy('appsscript', 'Copy the manifest')),
+      again ? step('Tap Deploy, then Manage deployments. Tap the pencil, choose “New version”, then Deploy.')
+        : step('Tap Deploy, then New deployment. Choose the type Web app. Keep “Execute as: Me” and “Anyone”. Tap Deploy and allow access.'),
       step('If Google says it has not verified the app: this is your own script. Tap Advanced, then continue to it.'),
       step('Open the Web app URL that Google shows. It says “connected and running”.')),
-    h('p', { class: 'soft' }, '“Anyone” only means that this workspace can reach the script. It refuses every request without your workspace\'s signature.'),
-    act(t('Check connection'), async () => { overview = await api('/api/owner/overview'); if (!overview.engine) throw new Error(t('Not connected yet.')); route(); }));
+    h('p', { class: 'soft' }, t('“Anyone” only means that this workspace can reach the script. It refuses every request without your workspace\'s signature.')),
+    act(t('Check connection'), async () => { const before = again && overview.engine.paired; overview = await api('/api/owner/overview'); if (!overview.engine || overview.engine.paired === before) throw new Error(t('Not connected yet.')); location.hash = ''; body = null; route(); })];
 }
 async function start() {
   try {
@@ -269,12 +272,27 @@ async function start() {
     if (!s.claimed) return show(h('h1', {}, 'AI Workspace'), h('p', {}, t('This workspace waits for its owner. Open the setup link you received.')));
     if (!s.signed_in) return passForm(s);
     overview = await api('/api/owner/overview');
-    if (!overview.engine) return engineSetup();
+    if (!overview.engine) return show(engineSetup());
     route();
   } catch (e) { show(h('h1', {}, 'AI Workspace'), h('p', { class: 'err' }, e.message), act(t('Try again'), start)); }
 }
 
 const HI = {
+  "Reconnect Google": "Google दोबारा जोड़ें",
+  "Use the same Apps Script project as before. A new project cannot open the files of the old one.": "पहले वाला ही Apps Script प्रोजेक्ट इस्तेमाल करें। नया प्रोजेक्ट पुराने की फ़ाइलें नहीं खोल सकता।",
+  "Open my projects": "मेरे प्रोजेक्ट खोलें",
+  "Open a new project": "नया प्रोजेक्ट खोलें",
+  "Copy the code": "कोड कॉपी करें",
+  "Copy the manifest": "मैनिफ़ेस्ट कॉपी करें",
+  "Open Apps Script with your Google account. If the editor looks cut off, choose “Desktop site” in the Chrome menu.": "अपने Google खाते से Apps Script खोलें। एडिटर कटा हुआ दिखे तो Chrome मेनू में “Desktop site” चुनें।",
+  "Copy the code. In Code.gs, select everything, paste, and save.": "कोड कॉपी करें। Code.gs में सब कुछ चुनें, पेस्ट करें और सेव करें।",
+  "Open Project Settings (the gear) and tick “Show \"appsscript.json\" manifest file in editor”.": "Project Settings (गियर) खोलें और “Show \"appsscript.json\" manifest file in editor” पर टिक करें।",
+  "Copy the manifest. In appsscript.json, select everything, paste, and save.": "मैनिफ़ेस्ट कॉपी करें। appsscript.json में सब कुछ चुनें, पेस्ट करें और सेव करें।",
+  "Tap Deploy, then Manage deployments. Tap the pencil, choose “New version”, then Deploy.": "Deploy दबाएँ, फिर Manage deployments। पेंसिल दबाएँ, “New version” चुनें, फिर Deploy दबाएँ।",
+  "Tap Deploy, then New deployment. Choose the type Web app. Keep “Execute as: Me” and “Anyone”. Tap Deploy and allow access.": "Deploy दबाएँ, फिर New deployment। प्रकार Web app चुनें। “Execute as: Me” और “Anyone” रहने दें। Deploy दबाएँ और अनुमति दें।",
+  "If Google says it has not verified the app: this is your own script. Tap Advanced, then continue to it.": "अगर Google कहे कि ऐप सत्यापित नहीं है: यह आपकी अपनी स्क्रिप्ट है। Advanced दबाएँ, फिर आगे बढ़ें।",
+  "Open the Web app URL that Google shows. It says “connected and running”.": "Google जो Web app URL दिखाए उसे खोलें। वहाँ “connected and running” लिखा होगा।",
+  "“Anyone” only means that this workspace can reach the script. It refuses every request without your workspace's signature.": "“Anyone” का मतलब सिर्फ़ यह है कि यह वर्कस्पेस स्क्रिप्ट तक पहुँच सके। वर्कस्पेस के हस्ताक्षर के बिना हर अनुरोध ठुकरा दिया जाता है।",
   "Create my login": "मेरा लॉगिन बनाएँ",
   "Sign in": "साइन इन करें",
   "Set up your workspace": "अपना वर्कस्पेस सेट करें",
