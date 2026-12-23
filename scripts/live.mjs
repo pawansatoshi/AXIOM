@@ -129,6 +129,14 @@ async function production() {
     assert.equal(r.connected, true);
     return { total: r.total, private: r.private, added: r.added.length, unreachable: r.unreachable.length };
   });
+  // Reads the newest daily backup. Prints counts and reasons, never the names of the owner's repositories.
+  await step('production: daily backup of the repositories', async () => {
+    const t = (await tool('task_list', { limit: 200 })).tasks.find((x) => x.kind === 'repo_backup');
+    assert.ok(t, 'no backup task yet');
+    if (t.status !== 'done') return { status: t.status, attempts: t.attempts, checkpoint: (await tool('task_get', { id: t.id })).checkpoints.at(-1)?.summary };
+    const full = (await tool('task_get', { id: t.id })).result, r = Object.values(typeof full === 'string' ? JSON.parse(full) : full);
+    return { finished: t.updated, repositories: r.length, stored: r.filter((x) => x.backup).length, empty: r.filter((x) => x.empty).length, failed: r.filter((x) => x.error).map((x) => x.error), backups: (await tool('status')).backups };
+  });
   await step('production: Drive, backup, restore rehearsal and Google Cloud, run by the schedule', async () => {
     const { id } = await tool('task_create', { kind: 'self_test', title: `Live system test ${run}`, input: status.connections.github_app ? { repo: process.env.GITHUB_REPOSITORY } : {}, max_attempts: 1 });
     for (const until = Date.now() + 9 * 60000; ;) {
