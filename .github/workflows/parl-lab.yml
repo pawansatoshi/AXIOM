@@ -1,0 +1,61 @@
+# PARL research without Claude: free AI writes solver ideas, an isolated container runs them on invented puzzles, and
+# ideas that beat one more ordinary solver run on held-out puzzles go on to the Kaggle run.
+# State: the lab-state branch. Stop it: set the repository variable PARL_BACKGROUND to off.
+name: PARL lab
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '8 1,5,9,13,17,21 * * *'
+  push:
+    paths: [compute/workers/parl/lab/**]
+permissions:
+  contents: write
+  actions: read
+  id-token: write
+concurrency:
+  group: parl-lab
+  cancel-in-progress: false
+jobs:
+  round:
+    if: vars.PARL_BACKGROUND != 'off'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Stop if this repository is not private
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = true
+      - uses: actions/checkout@v5
+      - name: Leave the free minutes to the optimizer and the backups
+        id: quota
+        run: python3 compute/engine/quota.py 1300
+      - name: Open the lab state
+        if: steps.quota.outputs.ok == 'true'
+        run: |
+          if [ -n "$(git ls-remote --heads origin lab-state)" ]; then
+            git fetch -q --depth 1 origin lab-state
+            git worktree add -q -B lab-state state FETCH_HEAD
+          else
+            git worktree add -q --orphan -b lab-state state
+          fi
+      - name: Measure waiting ideas
+        if: steps.quota.outputs.ok == 'true'
+        run: |
+          if grep -qs '"status": "ready"' state/research.json; then
+            pip install -q ortools==9.15.6755
+            docker pull -q python:3.13-slim
+            g++ -O2 -march=native -o solve compute/workers/parl/job/solve.cpp
+            python3 compute/workers/parl/lab/lab.py test state --solver ./solve
+          fi
+      - name: Ask the researchers
+        if: steps.quota.outputs.ok == 'true'
+        run: python3 compute/workers/parl/lab/lab.py think state
+      - name: Save
+        if: steps.quota.outputs.ok == 'true'
+        working-directory: state
+        run: |
+          git add research.json promoted.json scoreboard.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git diff --cached --quiet || git commit -qm "Record PARL research"
+          git push -q origin lab-state

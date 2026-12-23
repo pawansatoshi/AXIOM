@@ -15,13 +15,14 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT), str(ROOT / "workers/parl")]
-from engine import gateway, kaggle, registry, store  # noqa: E402
+sys.path[:0] = [str(ROOT), str(ROOT / "workers/parl"), str(ROOT / "workers/parl/lab")]
+from engine import gateway, kaggle, quota, registry, store  # noqa: E402
 from engine.jobs import Queue  # noqa: E402
 import campaign  # noqa: E402
 import cloud_cycle  # noqa: E402
 import drive  # noqa: E402
 import ideas  # noqa: E402
+import lab  # noqa: E402
 import recombine  # noqa: E402
 import research  # noqa: E402
 import worker  # noqa: E402
@@ -210,17 +211,28 @@ class Engine(unittest.TestCase):
 
     IDEA = "import math\ndef helpers(start, targets, limit):\n    return [math.isqrt(max(targets)) + 7, start[0]]"
 
+    PLUGIN = "def solve(start, targets, limit):\n    a = start[0]\n    return [('+', a, a), ('*', 2 * a, 2 * a), ('-', a, a)]"
+
     def test_ideas_run_limited_and_forbidden_code_does_not(self):
         puzzles = {"x": {"start": [3], "targets": [100], "limit": 1000}}
-        self.assertEqual(ideas.helpers(self.IDEA, puzzles), ({"x": [17]}, None))
+        self.assertEqual(ideas.run("helpers", self.IDEA, puzzles), ({"x": [17, 3]}, None))
+        self.assertEqual(ideas.clean([17, 3, 3000, 100], puzzles["x"]), [17])
         for bad in ("import os\n" + self.IDEA, self.IDEA.replace("start[0]", "open('/etc/passwd')"),
                     self.IDEA.replace("start[0]", "start.__class__"), "def helpers(:", "x = 1"):
-            self.assertIsNotNone(ideas.problem(bad))
-            self.assertEqual(ideas.helpers(bad, puzzles)[0], {})
+            self.assertIsNotNone(ideas.problem("helpers", bad))
+            self.assertEqual(ideas.run("helpers", bad, puzzles)[0], {})
         slow = "def helpers(start, targets, limit):\n    while True: pass"
-        self.assertIn("too slow", ideas.helpers(slow, puzzles)[1])
+        self.assertIn("too slow", ideas.run("helpers", slow, puzzles)[1])
 
-    def test_research_round_goes_from_proposals_to_measured_ideas(self):
+    def test_steps_on_values_become_a_valid_program(self):
+        puzzle = {"start": [3], "targets": [36], "limit": 1000, "registers": 4}
+        steps = [("+", 3, 3), ("*", 3, 3), ("*", 6, 6), ("+", 36, 3)]
+        prog = ideas.to_program(puzzle, steps)
+        self.assertEqual(worker.replay(puzzle, prog), 2)  # unused steps are dropped
+        for bad in ([("+", 3, 4)], [("+", 3, 3)], [("/", 3, 0)], [("**", 3, 3)]):
+            self.assertIsNone(ideas.to_program(puzzle, bad))
+
+    def test_research_round_compares_specialists_with_a_control(self):
         tasks, providers = {}, [{"id": "cloudflare", "enabled": True}]
 
         def tool(name, repeat=False, **a):
@@ -230,24 +242,59 @@ class Engine(unittest.TestCase):
                 tasks[a["idempotency_key"]] = a["input"]["prompt"]
                 return {"id": a["idempotency_key"]}
             broken = "idea-1-1" in a["id"]
-            return {"status": "done", "result": "A bug.\n```python\n" + ("def (" if broken else self.IDEA) + "\n```"}
-        state = research.load(self.root)
+            code = self.PLUGIN if "def solve" in tasks[a["id"]] or "solve(start" in tasks[a["id"]] else self.IDEA
+            return {"status": "done", "result": "A bug.\n```python\n" + ("def (" if broken else code) + "\n```"}
+        state = research.fresh()
+
+        def step():
+            return research.step(state, lab.TASKS, ideas.problem)
         with mock.patch.object(gateway, "tool", tool):
-            for expected in ("round 1", "4 reviews", "ready", "ready"):
-                self.assertIn(expected, research.step(state))
-            self.assertIn("syntax error", tasks["parl-review-1-1"])
-            self.assertEqual(len(research.for_run(state)), 4)
-            good = {"puzzles": 9, "shorter": 5, "longer": 2, "change_percent": -1.5, "error": None, "saved": 3}
-            poor = {**good, "shorter": 0, "change_percent": 4.0, "saved": 0}
-            research.record(state, {x["id"]: good if x["id"] == "1-2" else poor for x in state["ideas"]})
-            research.save(self.root, state)
-            state = research.load(self.root)
-            self.assertEqual([x["id"] for x in research.for_run(state)], ["1-2"])
+            for expected in ("round 1", "4 reviews", "waiting to be measured", "waiting to be measured"):
+                self.assertIn(expected, step())
+            self.assertEqual(state["ideas"][-1]["role"], "generalist")
+            self.assertIn("syntax error", tasks["parl-lab-review-1-1"])
+            self.assertEqual({x["status"] for x in state["ideas"]}, {"ready"})
+            for x in state["ideas"]:
+                x.update(status="tested", result={"gain_percent": 2.5 if x["id"] == "1-2" else 0.0})
+            state["ideas"][1]["promoted"] = True
+            winner = state["ideas"][1]["role"]
             providers.append({"id": "gemini", "enabled": True})
-            self.assertIn("not asking", research.step(state))
+            self.assertIn("not asking", step())
             providers.pop()
-            self.assertIn("round 2", research.step(state))
-        self.assertIn("-1.5% change", tasks["parl-idea-2-1"])
+            self.assertIn("round 2", step())
+        self.assertNotIn(state["ideas"][0]["role"], [w["role"] for w in state["waiting"]])  # untried ones go first
+        for x in state["ideas"][:]:
+            state["ideas"] += [{**x, "role": r["id"], "result": {"gain_percent": 0.0}} for r in research.ROLES
+                               if r.get("kinds") and r["id"] not in (winner, "generalist")]
+        self.assertEqual(research.specialists(state, 3)[0]["id"], winner)
+        self.assertEqual(research.scoreboard(state)["specialists"]["promoted"] > 0, True)
+
+    @unittest.skipUnless(importlib.util.find_spec("ortools"), "needs ortools")
+    def test_lab_promotes_only_what_beats_an_ordinary_run(self):
+        puzzle = {"start": [2], "targets": [16, 64], "limit": 100, "registers": 8}
+        long = [["+", 0, 0, 1], ["+", 1, 1, 2], ["+", 2, 2, 3], ["+", 3, 3, 4], ["+", 4, 4, 5]]
+        base = {"length": 5, "programs": [long]}
+        parts = {"learn": {"a-1": puzzle}, "held": {"b-1": puzzle}}
+        idea = {"kind": "solver", "code": ""}
+        good = {"a-1": [("*", 2, 2), ("*", 4, 4), ("*", 4, 16)], "b-1": [("*", 2, 2), ("*", 4, 4), ("*", 4, 16)]}
+        got = lab.measure(idea, parts, {"a-1": base, "b-1": base}, None, lambda *_: (good, None))
+        self.assertEqual((got["gain_percent"], got["held_percent"]), (40.0, 40.0))
+        none = lab.measure(idea, parts, {"a-1": base, "b-1": base}, None, lambda *_: ({"a-1": [("+", 9, 9)]}, "x"))
+        self.assertEqual((none["gain_percent"], none["error"]), (0.0, "x"))
+
+    def test_proven_lab_ideas_reach_the_kaggle_run_once(self):
+        found = [{"id": "3-1", "role": "architect", "kind": "solver", "note": "n", "code": self.PLUGIN}]
+        state = research.load(self.root)
+        self.assertEqual((research.adopt(state, found), research.adopt(state, found)), (1, 0))
+        self.assertEqual(research.for_run(state)[0]["kind"], "solver")
+        research.record(state, {"lab-3-1": {"puzzles": 9, "shorter": 0, "change_percent": 30.0, "saved": 4}})
+        self.assertEqual([x["id"] for x in research.for_run(state)], ["lab-3-1"])
+        research.record(state, {"lab-3-1": {"puzzles": 9, "shorter": 0, "change_percent": 30.0, "saved": 0}})
+        self.assertEqual(research.for_run(state), [])
+
+    def test_quota_estimate_rounds_every_run_up(self):
+        run = {"run_started_at": "2026-12-23T10:00:00Z", "updated_at": "2026-12-23T10:01:10Z"}
+        self.assertEqual(quota.estimate([run] * 3), 8)
 
     def test_drive_backup_restores_and_detects_damage(self):
         state, memory, tasks = self.root / "state", {}, {}
