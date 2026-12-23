@@ -176,36 +176,60 @@
     "error": null
    },
    "promoted": false
+  },
+  {
+   "id": "4-1",
+   "role": "simulator",
+   "kind": "helpers",
+   "note": "One\u2011sentence idea: Score each candidate by the Poisson\u2011tail probability that its observed divisor/near\u2011multiple hits could arise by chance, and keep only the most\u2011significant helpers.",
+   "code": "import math, itertools, collections\n\ndef helpers(start, targets, limit):\n    start = set(start)\n    cand = set(start)\n\n    # one\u2011step results from start values\n    for a, b in itertools.combinations_with_replacement(start, 2):\n        for v in (a + b, a - b, b - a, a * b):\n            if 1 <= v <= limit: cand.add(v)\n        if b and a % b == 0:\n            v = a // b\n            if 1 <= v <= limit: cand.add(v)\n        if a and b % a == 0:\n            v = b // a\n            if 1 <= v <= limit: cand.add(v)\n\n    # common gcds, small factors, quotients\n    for x, y in itertools.combinations(targets, 2):\n        cand.add(math.gcd(x, y))\n    for t in targets:\n        r = int(t**0.5) + 1\n        for d in range(2, min(r, 2000)):\n            if t % d == 0:\n                cand.update({d, t // d})\n        for k in range(2, 9):\n            if t % k == 0:\n                cand.add(t // k)\n\n    # divisors of target differences (up to a modest bound)\n    for x, y in itertools.combinations(targets, 2):\n        d = abs(x - y)\n        if d:\n            for f in range(2, min(int(d**0.5) + 1, 2000)):\n                if d % f == 0:\n                    cand.update({f, d // f})\n\n    # ---- significance scoring ---------------------------------\n    max_mul, off = 8, 2000                     # near\u2011multiple parameters\n    n = len(targets)\n    lam = min(1.0, max_mul * (2 * off + 1) / limit) * n  # expected hits\n    score = {}\n    for h in (c for c in cand if 1 <= c <= limit):\n        hits = 0\n        for t in targets:\n            if t % h == 0:\n                hits += 1\n                continue\n            for m in range(1, max_mul + 1):\n                if abs(t - h * m) <= off:\n                    hits += 1\n                    break\n        if hits == 0: continue\n        # Poisson tail p\u2011value P(X\u2265hits)\n        prob = 0.0\n        term = math.exp(-lam)\n        csum = term\n        for i in range(1, hits):\n            term *= lam / i\n            csum += term\n        pval = 1.0 - csum\n        if pval < 0.01:                     # keep only significant helpers\n            score[h] = pval\n\n    # keep up to 24 most significant helpers (smallest p\u2011value)\n    best = sorted(score, key=score.get)[:24]\n    return best",
+   "status": "review"
+  },
+  {
+   "id": "4-2",
+   "role": "scholar",
+   "kind": "solver",
+   "note": "Idea: Create a common pool with 1 and all needed powers of two, then perform a breadth\u2011first search that repeatedly adds (or doubles) any two numbers already in the pool; each newly produced value is ",
+   "code": "from typing import List, Tuple\n\ndef solve(start: List[int], targets: List[int], limit: int) -> List[Tuple[str, int, int]]:\n    pool = set(start)                     # known values\n    steps: List[Tuple[str, int, int]] = []  # recorded operations\n\n    def add(op: str, a: int, b: int, v: int) -> None:\n        if 1 <= v <= limit and v not in pool:\n            pool.add(v)\n            steps.append((op, a, b))\n\n    # 1 \u2192 make 1 if absent (a/a)\n    if 1 not in pool:\n        a = start[0]\n        add('/', a, a, 1)\n\n    # 2 \u2192 make 2 if absent (1+1)\n    if 2 not in pool:\n        add('+', 1, 1, 2)\n\n    # 3 \u2192 generate all powers of two up to the largest target\n    mx = max(targets)\n    p = 2\n    while p * 2 <= mx:\n        add('*', p, 2, p * 2)   # p*2 = 2p\n        p <<= 1\n\n    # 4 \u2013 breadth\u2011first expansion using addition (and doubling)\n    frontier = list(pool)                # newly added numbers each round\n    while any(t not in pool for t in targets):\n        new_frontier = []\n        for a in frontier:\n            for b in pool:\n                # addition\n                s = a + b\n                if s <= limit and s not in pool:\n                    add('+', a, b, s)\n                    new_frontier.append(s)\n                # doubling (a*2) \u2013 cheaper than generic multiplication\n                d = a << 1\n                if d <= limit and d not in pool:\n                    add('*', a, 2, d)\n                    new_frontier.append(d)\n                if all(t in pool for t in targets):\n                    break\n            if all(t in pool for t in targets):\n                break\n        frontier = new_frontier or frontier  # ensure progress\n    return steps",
+   "status": "review"
+  },
+  {
+   "id": "4-3",
+   "role": "architect",
+   "kind": "solver",
+   "note": "Idea: First create a tiny shared pool of all integers 1\u2026M (by repeatedly adding 1), then for each target look for a one\u2011step \u201c\u201d or a two\u2011step \u201c + \u201d decomposition using numbers from that pool; only if ",
+   "code": "from typing import List, Tuple\n\ndef solve(start: List[int], targets: List[int], limit: int) -> List[Tuple[str, int, int]]:\n    pool = set(start)\n    steps: List[Tuple[str, int, int]] = []\n\n    def add(op: str, a: int, b: int, v: int) -> None:\n        if 1 <= v <= limit and v not in pool:\n            pool.add(v)\n            steps.append((op, a, b))\n\n    # ensure 1 exists\n    if 1 not in pool:\n        a = start[0]\n        add('/', a, a, 1)\n\n    # build a small shared pool 1..M by repeated +1\n    M = min(limit, 2000)\n    for x in range(2, M + 1):\n        if x not in pool:\n            add('+', x - 1, 1, x)\n\n    # helper: try to express t with at most two ops using current pool\n    def finish(t: int) -> None:\n        if t in pool:\n            return\n        # one\u2011step multiplication\n        for a in pool:\n            if a > t:\n                continue\n            if t % a == 0 and t // a in pool:\n                add('*', a, t // a, t)\n                return\n        # two\u2011step a*b + c\n        for a in pool:\n            for b in pool:\n                prod = a * b\n                if prod > limit or prod >= t:\n                    continue\n                c = t - prod\n                if c in pool:\n                    if prod not in pool:\n                        add('*', a, b, prod)\n                    add('+', prod, c, t)\n                    return\n        # fallback: binary addition chain (powers of two already in pool)\n        bits = [1 << i for i in range(t.bit_length()) if (t >> i) & 1]\n        cur = bits[0]\n        for nxt in bits[1:]:\n            if cur + nxt not in pool:\n                add('+', cur, nxt, cur + nxt)\n            cur += nxt\n\n    # ensure powers of two up to max target are present (they are in 1..M if M large enough)\n    max_t = max(targets)\n    pw = 1\n    while pw * 2 <= max_t and pw * 2 <= limit:\n        pw <<= 1\n        if pw not in pool:\n            add('+', pw // 2, pw // 2, pw)\n\n    for t in targets:\n        finish(t)\n\n    return steps",
+   "status": "review"
+  },
+  {
+   "id": "4-4",
+   "role": "generalist",
+   "kind": "solver",
+   "note": "A greedy shared\u2011pool builder that first creates 1, all powers of two and all doublings of the given starts, then for each target looks for a one\u2011step expression using any two already\u2011available numbers",
+   "code": "from typing import List, Tuple\n\ndef solve(start: List[int], targets: List[int], limit: int) -> List[Tuple[str, int, int]]:\n    pool = set(start)\n    steps: List[Tuple[str, int, int]] = []\n\n    def add(op: str, a: int, b: int, v: int) -> None:\n        if 1 <= v <= limit and v not in pool:\n            pool.add(v); steps.append((op, a, b))\n\n    # 1 \u2013 make 1 if missing\n    if 1 not in pool:\n        a = start[0]\n        add('/', a, a, 1)\n\n    max_t = max(targets)\n\n    # 2 \u2013 powers of two\n    p = 1\n    while p * 2 <= max_t:\n        add('*', p, 2, p * 2)\n        p <<= 1\n\n    # 3 \u2013 doublings of each start\n    for s in start:\n        cur = s\n        while cur * 2 <= max_t:\n            add('*', cur, 2, cur * 2)\n            cur <<= 1\n\n    # 4 \u2013 try to hit each target in one step, else binary addition\n    for t in targets:\n        if t in pool: continue\n        found = False\n        pool_list = list(pool)\n        for a in pool_list:\n            if found: break\n            # addition\n            b = t - a\n            if b in pool and a + b == t:\n                add('+', a, b, t); found = True; break\n            # subtraction (a - b = t, need a > b)\n            b = a - t\n            if b in pool and a - b == t and a > b:\n                add('-', a, b, t); found = True; break\n            # multiplication\n            if a != 0 and t % a == 0:\n                b = t // a\n                if b in pool:\n                    add('*', a, b, t); found = True; break\n            # exact division a / b = t\n            if a * t <= limit:\n                b = a // t\n                if b in pool and b != 0 and a % b == 0 and a // b == t:\n                    add('/', a, b, t); found = True; break\n        if not found:                     # binary addition chain using any powers we have\n            bits = [1 << i for i in range(t.bit_length()) if (t >> i) & 1]\n            cur = bits[0]\n            for nxt in bits[1:]:\n                add('+', cur, nxt, cur + nxt)\n                cur += nxt\n    return steps",
+   "status": "review"
   }
  ],
  "waiting": [
   {
-   "what": "idea",
+   "what": "review",
    "idea": "4-1",
-   "role": "simulator",
-   "kind": "helpers",
-   "task": "task_b21c7a27c9cb446cbe66"
+   "task": "task_999387f37b314ef6ae4d"
   },
   {
-   "what": "idea",
+   "what": "review",
    "idea": "4-2",
-   "role": "scholar",
-   "kind": "solver",
-   "task": "task_a24e2fd2063e4300a41c"
+   "task": "task_ff2b5241f6324811a3f9"
   },
   {
-   "what": "idea",
+   "what": "review",
    "idea": "4-3",
-   "role": "architect",
-   "kind": "solver",
-   "task": "task_27af6bf128a84d19a5de"
+   "task": "task_a623376170dc4e55aef4"
   },
   {
-   "what": "idea",
+   "what": "review",
    "idea": "4-4",
-   "role": "generalist",
-   "kind": "solver",
-   "task": "task_35ee18a97dfd48b68a29"
+   "task": "task_845cdacea67d40448543"
   }
  ]
 }
