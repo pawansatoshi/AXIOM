@@ -1,9 +1,9 @@
 {
  "specialists": {
-  "ideas": 0,
+  "ideas": 1,
   "usable": 0,
   "promoted": 0,
-  "mean_gain_percent": null
+  "mean_gain_percent": 0.0
  },
  "generalist alone": {
   "ideas": 0,
