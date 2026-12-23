@@ -1,5 +1,5 @@
 {
- "round": 1,
+ "round": 2,
  "ideas": [
   {
    "id": "1-1",
@@ -39,9 +39,45 @@
    "kind": "helpers",
    "note": "One quick heuristic is to pick numbers that appear as common divisors or close approximations of many targets, then keep the highest\u2011scoring ones as helpers.",
    "code": "import math, itertools, collections\n\ndef helpers(start, targets, limit):\n    start = set(start)\n    cand = set(start)\n\n    # ---- one\u2011step results from start values --------------------\n    for a, b in itertools.combinations_with_replacement(start, 2):\n        # addition / subtraction\n        for v in (a + b, a - b, b - a):\n            if 1 <= v <= limit:\n                cand.add(v)\n        # multiplication\n        v = a * b\n        if 1 <= v <= limit:\n            cand.add(v)\n        # exact division (integer only)\n        if b != 0 and a % b == 0:\n            v = a // b\n            if 1 <= v <= limit:\n                cand.add(v)\n        if a != 0 and b % a == 0:\n            v = b // a\n            if 1 <= v <= limit:\n                cand.add(v)\n\n    # ---- common gcds of target pairs ---------------------------\n    for x, y in itertools.combinations(targets, 2):\n        g = math.gcd(x, y)\n        if 1 <= g <= limit:\n            cand.add(g)\n\n    # ---- small factors of each target -------------------------\n    for t in targets:\n        r = int(t**0.5) + 1\n        for d in range(2, min(r, 2000)):          # limit factor search\n            if t % d == 0:\n                if d <= limit:\n                    cand.add(d)\n                q = t // d\n                if q <= limit:\n                    cand.add(q)\n\n    # ---- quotients by tiny multipliers -------------------------\n    for t in targets:\n        for k in range(2, 9):\n            if t % k == 0:\n                q = t // k\n                if q <= limit:\n                    cand.add(q)\n\n    # ---- scoring ------------------------------------------------\n    score = collections.Counter()\n    mult_range = range(1, 9)          # multipliers to try for \u201cnear\u2011multiple\u201d\n    off_limit = 2000                  # allowed offset\n\n    for h in cand:\n        if h > limit or h < 1:\n            continue\n        for t in targets:\n            # direct divisor\n            if t % h == 0:\n                score[h] += 1\n                continue\n            # near\u2011multiple with small multiplier\n            for m in mult_range:\n                diff = t - h * m\n                if abs(diff) <= off_limit:\n                    score[h] += 1\n                    break\n\n    # ---- selection ----------------------------------------------\n    best = [h for h, _ in score.most_common(24) if score[h] > 1]\n    return best[:24] if best else []",
-   "status": "ready",
-   "review": "The function now builds candidates from one\u2011step combinations of the start values, common divisors, small factors and quotients, then scores a candidate by how often it can appear as a direct divisor "
+   "status": "tested",
+   "review": "The function now builds candidates from one\u2011step combinations of the start values, common divisors, small factors and quotients, then scores a candidate by how often it can appear as a direct divisor ",
+   "result": {
+    "gain_percent": 6.586,
+    "held_percent": 6.379,
+    "detail": "valid on 24 of 24 puzzles, alone 98% of our length, steps saved by kind {'bases': 18, 'independent': 37, 'products': 49, 'clusters': 26}",
+    "error": null
+   },
+   "promoted": true
   }
  ],
- "waiting": []
+ "waiting": [
+  {
+   "what": "idea",
+   "idea": "2-1",
+   "role": "engineer",
+   "kind": "solver",
+   "task": "task_5f2841e395f441a8bee2"
+  },
+  {
+   "what": "idea",
+   "idea": "2-2",
+   "role": "optimizer",
+   "kind": "solver",
+   "task": "task_5acb448224b241809517"
+  },
+  {
+   "what": "idea",
+   "idea": "2-3",
+   "role": "simulator",
+   "kind": "helpers",
+   "task": "task_544c1b94310347e3beba"
+  },
+  {
+   "what": "idea",
+   "idea": "2-4",
+   "role": "generalist",
+   "kind": "solver",
+   "task": "task_04b8dba59cf24bf38e25"
+  }
+ ]
 }

@@ -6,9 +6,9 @@
   "mean_gain_percent": 0.0
  },
  "generalist alone": {
-  "ideas": 0,
-  "usable": 0,
-  "promoted": 0,
-  "mean_gain_percent": null
+  "ideas": 1,
+  "usable": 1,
+  "promoted": 1,
+  "mean_gain_percent": 6.586
  }
 }
