@@ -36,11 +36,27 @@ While the app's publishing status is **Testing**, Google ends each consent after
 2. In [Audience](https://console.cloud.google.com/auth/audience), tap **Publish app**. The status must say **In production**.
 3. Reconnect YouTube and Gmail once at `https://uaiw.pawansatoshi.workers.dev/connect/google`. The page must then say **This access has no end date**.
 
-If Google asks for proof that you own the site, choose HTML tag in [Search Console](https://search.google.com/search-console/welcome) for `https://uaiw.pawansatoshi.workers.dev/`, and paste the tag on the setup page.
+This address can also be verified in [Search Console](https://search.google.com/search-console/welcome): choose URL prefix, then HTML tag, and paste the tag on the setup page. That does not help with app verification, see below.
 
 Connections made before publishing keep their old end date. This was checked here with a real renewal, so step 3 is needed. If the page still names an end date after a reconnect, wait a few hours and reconnect again: one person on Google's forum reported such a delay.
 
-Verification by Google is not needed for an app used only by you or a few people you know, but the "not verified" warning and a limit of 100 new users stay. ([source](https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification)) Applying would mean a demonstration video and, because Gmail data passes through a server, a yearly assessment whose price is set by the assessor. ([source](https://support.google.com/cloud/answer/13463817)) Do not apply unless other people will use the app. In late 2026 several people reported that the Publish button stayed off until Branding was complete.
+## Google's Verification Center
+
+It says that branding and data access are not verified. That is correct and needs no action. Google does not require verification when [you are the only user, or a few people you know](https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification) use the app. The "not verified" warning at sign-in and a limit of 100 new users stay. Access tokens and renewal are not affected.
+
+| Permission | Google's class |
+| --- | --- |
+| `youtube.readonly`, `yt-analytics.readonly` | sensitive |
+| `gmail.readonly`, `gmail.compose` | [restricted](https://developers.google.com/workspace/gmail/api/auth/scopes) |
+
+Full verification is not possible at this free address:
+
+- Google wants [every authorized domain](https://developers.google.com/identity/protocols/oauth2/production-readiness/brand-verification) verified by the project's owner, [with a DNS record](https://support.google.com/cloud/answer/13804266). Nobody but Cloudflare can add DNS records under `workers.dev`, and nobody but Anthropic can for `claude.ai`.
+- Restricted Gmail permissions also need a yearly assessment, [priced by an outside assessor](https://support.google.com/cloud/answer/13463817).
+
+It would take an own domain, a separate project for any client that returns to `claude.ai`, a demonstration video and that assessment. Consider it only if other people will use the app.
+
+Do not remove `claude.ai` from the authorized domains while an OAuth client in the project has a `claude.ai` return address. Do not upload a logo: it triggers verification.
 
 ## Renewal, checks and recovery
 
