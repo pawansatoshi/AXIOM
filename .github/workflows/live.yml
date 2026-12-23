@@ -4,7 +4,7 @@ on:
   push:
     paths: [deploy/live.txt]
   workflow_dispatch:
-  # Weekly, to save free Actions minutes. GitHub mails the owner when a run fails.
+  # Weekly, to save free Actions minutes, and then only the services. The engine's timer starts it as workflow_dispatch. GitHub mails the owner when a run fails.
   schedule: [{ cron: '37 3 * * 1' }]
 permissions:
   contents: read
@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON(github.event_name == 'schedule' && '["services"]' || '["staging", "services", "production"]') }}
+        part: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && github.actor != github.repository_owner) && '["services"]' || '["staging", "services", "production"]') }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
