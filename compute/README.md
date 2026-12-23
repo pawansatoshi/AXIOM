@@ -1,12 +1,15 @@
-# Operations
+# Compute engine
 
-Python 3.11+, standard library only. Run the tests with `python3 -m unittest discover -s tests`.
+Python 3.11+, standard library only. Run the tests with `python3 -m unittest discover -s compute/tests` from the repository root.
+
+Heavy, resumable computation in Python. It is separate from the Google engine, gateway and dashboard in pull request 1,
+and does not depend on them.
 
 ## Where things live
 
 | What | Where |
 |---|---|
-| Code | this private repository |
+| Code | `compute/` in this private repository |
 | State, checkpoints, competition data | the private workspace folder, never a repository |
 | Kaggle credential | the cloud environment's network secret; no code here reads it |
 
@@ -25,11 +28,11 @@ Each repository gets one folder with `CURRENT_STATE.json`, `TASK_QUEUE.json`, `B
 
 ```sh
 W="<workspace folder>"; S="<private santa-2026 folder with official/ and solver/>"
-python3 workers/parl/campaign.py "$W" "$S" import                        # take in verified checkpoints
-python3 workers/parl/campaign.py "$W" "$S" local --out /tmp/run --seconds 900
-python3 workers/parl/campaign.py "$W" "$S" launch --owner <kaggle user> --seconds 39600
-python3 workers/parl/campaign.py "$W" "$S" status
-python3 workers/parl/campaign.py "$W" "$S" collect
+python3 compute/workers/parl/campaign.py "$W" "$S" import                        # take in verified checkpoints
+python3 compute/workers/parl/campaign.py "$W" "$S" local --out /tmp/run --seconds 900
+python3 compute/workers/parl/campaign.py "$W" "$S" launch --owner <kaggle user> --seconds 39600
+python3 compute/workers/parl/campaign.py "$W" "$S" status
+python3 compute/workers/parl/campaign.py "$W" "$S" collect
 ```
 
 `local` resumes if the same `--out` folder is used again. `launch` pushes a private, CPU-only Kaggle notebook with

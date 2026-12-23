@@ -1,6 +1,6 @@
 # AI Autonomous Workspace
 
-Status: the execution engine in `engine/` and the first PARL worker run. See [OPERATIONS.md](OPERATIONS.md) for how to use, resume and recover them. No dashboard, remote MCP gateway or Drive sync yet.
+Status: planning and bootstrap; no live integrations or deployment yet.
 
 ## Mission
 A reusable mobile-first control plane for authorized GitHub repositories, Google Cloud, Drive backups, Google Workspace and AI clients. Scheduled jobs must run independently of the owner's phone.
