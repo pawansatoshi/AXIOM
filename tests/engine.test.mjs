@@ -113,10 +113,41 @@ test('the router falls back to another free provider and respects its own daily 
   let gemini = 0;
   g.route('POST', /generativelanguage/, () => { gemini++; return { candidates: [{ content: { parts: [{ text: 'from gemini' }] } }] }; });
   ai(g, ['from cloudflare']);
-  assert.equal(g.engine.call('ai_ask', { prompt: '1' }, AGENT).provider, 'gemini');
-  assert.equal(g.engine.call('ai_ask', { prompt: '2' }, AGENT).provider, 'cloudflare');
+  assert.equal(g.engine.call('ai_ask', { prompt: '1', privacy: 'public' }, AGENT).provider, 'gemini');
+  assert.equal(g.engine.call('ai_ask', { prompt: '2', privacy: 'public' }, AGENT).provider, 'cloudflare');
   assert.equal(gemini, 1);
   assert.equal(g.engine.call('ai_ask', { prompt: '1' }, AGENT).cached, true);
+});
+
+test('confidential prompts reach only approved providers, whatever fails', () => {
+  const g = ready();
+  g.route('GET', /generativelanguage/, () => ({}));
+  g.engine.call('connector_set', { name: 'gemini', value: { key: 'k' } }, OWNER);
+  g.engine.call('provider_set', { id: 'gemini', enabled: true, no_billing_confirmed: true }, OWNER);
+  const sent = [];
+  g.route('POST', /generativelanguage/, (_u, r) => { sent.push(r.payload); return { candidates: [{ content: { parts: [{ text: 'from gemini' }] } }] }; });
+  g.engine.call('project_save', { id: 'parl' }, OWNER);
+  g.engine.call('project_save', { id: 'open', public_ai: true }, OWNER);
+  ai(g, ['a', 'b', 'c', 'd']);
+  const by = (args) => g.engine.call('ai_ask', args, AGENT).provider;
+  assert.equal(by({ prompt: 'secret 1' }), 'cloudflare', 'confidential is the default');
+  assert.equal(by({ prompt: 'secret 2', project: 'open' }), 'cloudflare');
+  assert.equal(by({ prompt: 'secret 3', project: 'parl', privacy: 'public' }), 'cloudflare', 'the policy of the project wins');
+  assert.equal(by({ prompt: 'known', project: 'open', privacy: 'public' }), 'gemini');
+  assert.throws(() => by({ prompt: 'x', project: 'nope', privacy: 'public' }), code('not_found'));
+  assert.throws(() => g.engine.call('project_save', { id: 'parl', public_ai: true }, AGENT), code('forbidden'));
+  const secret = g.engine.call('task_create', { kind: 'ai_prompt', title: 's', project: 'parl', input: { prompt: 'secret 4', privacy: 'public' } }, AGENT);
+  const agent = g.engine.call('task_create', { kind: 'ai_agent', title: 'g', project: 'open', input: { prompt: 'secret 5', privacy: 'public' } }, AGENT);
+  const typo = g.engine.call('task_create', { kind: 'ai_prompt', title: 't', input: { prompt: 'secret 6', privacy: 'Public' } }, AGENT);
+  // Cloudflare fails from now on: confidential work must wait instead of falling back.
+  g.engine.tx((s) => { s.providers.cloudflare = { blocked: g.clock + 36e5 }; });
+  g.engine.tick('trigger', 300000);
+  const status = (t) => g.engine.call('task_get', { id: t.id }, AGENT).status;
+  assert.deepEqual([status(secret), status(agent)], ['paused', 'paused']);
+  assert.notEqual(status(typo), 'done');
+  assert.throws(() => by({ prompt: 'secret 7' }), code('quota_exhausted'));
+  assert.equal(sent.length, 1);
+  assert.ok(!sent.join().includes('secret'), 'nothing confidential left for an unapproved provider');
 });
 
 test('no code path can call a paid API or change a Google Cloud resource', () => {

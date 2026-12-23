@@ -172,7 +172,7 @@ const PAGES = {
     const p = (await tool('project_list')).projects.find((x) => x.id === id);
     if (!p) return [back('projects', t('Projects')), empty(t('No projects yet.'))];
     const rules = h('textarea', { rows: 4, maxlength: 8000 }); rules.value = p.instructions;
-    const boxes = PERMISSIONS.concat([['backup', 'Back up to Drive every day']]).map(([k, label, hint]) => { const i = h('input', { type: 'checkbox', checked: !!p[k] }); return [k, i, h('label', { class: 'pick' }, i, h('span', {}, t(label), hint && h('span', { class: 'soft' }, t(hint))))]; });
+    const boxes = PERMISSIONS.concat([['public_ai', 'Public AI questions', 'Questions marked public may go to free providers that keep or train on them.'], ['backup', 'Back up to Drive every day']]).map(([k, label, hint]) => { const i = h('input', { type: 'checkbox', checked: !!p[k] }); return [k, i, h('label', { class: 'pick' }, i, h('span', {}, t(label), hint && h('span', { class: 'soft' }, t(hint))))]; });
     return [back('projects', t('Projects')), h('h1', {}, p.name), p.description && h('p', {}, p.description), p.unreachable && h('p', { class: 'err' }, t('GitHub no longer shows this repository to the workspace. It was deleted, or access was removed.')),
       p.repo && card(fact(t('Repository'), p.repo), fact(t('Visibility'), t(p.private ? 'Private' : 'Public')), p.language && fact(t('Language'), p.language), p.pushed && fact(t('Last change'), when(p.pushed)), !p.hidden && !p.unreachable && h('a', { class: 'button', href: '#repo/' + p.repo }, t('Open the repository'))),
       p.hidden ? act(t('Add back'), async () => { await tool('project_bulk', { ids: [id], hidden: false }); refresh(); })
@@ -220,7 +220,7 @@ const PAGES = {
     const r = await tool('provider_list');
     return [back('more', t('More')), h('h1', {}, t('AI providers')), h('p', {}, t('Only free quota is used. When it runs out, work pauses and continues after the reset.')), ...r.providers.map((p) => {
       const key = input({ type: 'password', autocomplete: 'off' }), ok = h('input', { type: 'checkbox' });
-      return card(h('h2', {}, p.label), h('p', {}, p.free_terms + ' ', h('a', { href: p.source, target: '_blank', rel: 'noopener' }, t('Source'))), fact(t('Today'), p.used_today.requests + ' / ' + p.daily_requests), p.last_error && h('p', { class: 'err' }, p.last_error),
+      return card(h('h2', {}, p.label), h('p', {}, p.free_terms + ' ', h('a', { href: p.source, target: '_blank', rel: 'noopener' }, t('Source'))), h('p', {}, t(p.confidential ? 'Approved for confidential work' : 'Only for public questions') + '. ' + p.privacy + ' ', h('a', { href: p.privacy_terms, target: '_blank', rel: 'noopener' }, t('Source'))), fact(t('Today'), p.used_today.requests + ' / ' + p.daily_requests), p.last_error && h('p', { class: 'err' }, p.last_error),
         p.connected ? act(p.enabled ? t('Turn off') : t('Turn on'), async () => { await tool('provider_set', { id: p.id, enabled: !p.enabled }); refresh(); }, 'quiet')
           : h('details', {}, h('summary', {}, t('Add a key')), field(t('API key'), key), h('label', { class: 'pick' }, ok, h('span', {}, t('This key belongs to an account without billing, so it can never cost money.'))), act(t('Save'), async () => {
             if (!ok.checked) throw new Error(t('Please confirm that no billing is linked.'));
@@ -433,6 +433,10 @@ const HI = {
   "Last backup": "पिछला बैकअप",
   "Free AI quota today": "आज का मुफ़्त AI कोटा",
   "Returns": "वापस मिलेगा",
+  "Public AI questions": "सार्वजनिक AI सवाल",
+  "Questions marked public may go to free providers that keep or train on them.": "सार्वजनिक बताए गए सवाल ऐसे मुफ़्त प्रोवाइडर को जा सकते हैं जो उन्हें रखते हैं या उनसे ट्रेनिंग करते हैं।",
+  "Approved for confidential work": "गोपनीय काम के लिए मंज़ूर",
+  "Only for public questions": "सिर्फ़ सार्वजनिक सवालों के लिए",
   "Manage providers": "प्रोवाइडर सँभालें",
   "The last check of the Google engine failed": "Google इंजन की पिछली जाँच असफल रही",
   "Emergency stop": "आपातकालीन रोक",

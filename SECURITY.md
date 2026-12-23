@@ -38,6 +38,7 @@ These wait for the owner's approval when an agent asks: sending mail, calendar e
 - **Sending mail:** the owner sees recipient, subject, text and attachment names. The approval covers the exact draft, works once, and is void if the draft changes.
 - **Network:** both parts can only call hosts on a list in the code. Google Cloud can only be read.
 - **Money:** OpenAI and Anthropic APIs cannot be switched on. Other keyed providers need the owner's confirmation that no billing is linked. When free quota ends, work pauses.
+- **Confidential prompts:** every AI prompt is confidential unless the caller marks it public. Confidential prompts go only to providers whose terms rule out training, now only Cloudflare Workers AI, and wait when it is used up. In a project, public prompts also need the owner's setting "Public AI questions", which is off by default. The background agent is always confidential, because it can read private files. The router cannot see whether a prompt marked public really is.
 - **Untrusted text:** repository files, documents and web answers are given to the background AI as data. Its tool list is short and the approval rules above apply regardless of what a text says.
 - **GitHub:** the App has no permission to change workflow files. The default branch is not written directly. Unsafe paths are refused.
 - **Emergency stop:** any agent can stop all work, only the owner can resume it.

@@ -21,7 +21,9 @@ const LEASE = str('Lease token returned by task_claim', { maxLength: 100 });
 const t = (name, description, scope, properties, required, flags) => ({ name, description, scope, properties: properties || {}, required: required || [], ...flags });
 const PERMISSIONS = { can_code: bool('The background AI may use the permissions below by itself'), can_branch: bool('Create branches and commit to them. Never to the default branch.'),
   can_pr: bool('Open and review pull requests. Merging also needs the owner\'s approval each time.'), can_deploy: bool('Start workflows such as deployments, with the owner\'s approval each time'),
+  public_ai: bool('Let prompts marked public in this project go to free AI providers that may keep or train on them. Off: every prompt stays with approved no-training providers.'),
   backup: bool('Back up the repository to Drive every day'), hidden: bool('Remove it from the workspace. No agent can use it, and the import leaves it out.') };
+const PRIVACY = str('public allows every free provider, including those that may train on prompts. Default confidential: only approved no-training providers. In a project the owner must also have allowed public prompts.', { enum: ['confidential', 'public'] });
 const W = { write: true };
 const A = { write: true, approval: true };
 const O = { write: true, owner: true };
@@ -57,7 +59,7 @@ export const TOOLS = [
   // Tasks, checkpoints, handover
   t('task_create', 'Queue background work. It runs in Google Apps Script even when every client is offline. Use kind "external" for work that another connected agent will claim.', 'tasks', {
     kind: str('Kind of work', { enum: FOLLOW_UP_KINDS }), title: str('Short title', { minLength: 1, maxLength: 200 }),
-    input: obj('Input for the kind. ai_agent and ai_prompt: {prompt}. repo_backup: {repo}. http_check: {url}. self_test: {repo} or nothing. external: anything.'),
+    input: obj('Input for the kind. ai_agent and ai_prompt: {prompt}. ai_prompt also takes privacy: "public" or "confidential" (default). ai_agent is always confidential. repo_backup: {repo}. http_check: {url}. self_test: {repo} or nothing. external: anything.'),
     project: PROJECT, priority: int('Higher runs first', -10, 10), idempotency_key: str('The same key never creates a second task', { maxLength: 200 }),
     delay_seconds: int('Wait before the first run', 0, 2592000), max_attempts: int('Attempts before it fails', 1, 10) }, ['kind', 'title'], W),
   t('task_list', 'List tasks, newest first.', 'read', { status: str('Only this status', { enum: ['queued', 'running', 'paused', 'waiting_approval', 'done', 'failed', 'cancelled'] }), project: PROJECT, limit: int('How many', 1, 200) }),
@@ -122,7 +124,7 @@ export const TOOLS = [
   t('github_dispatch', 'Start a GitHub Actions workflow, for example a deployment.', 'repo:write', { repo: REPO, workflow: str('Workflow file name', { maxLength: 200, pattern: '^[A-Za-z0-9_.-]+$' }), ref: BRANCH, inputs: obj('Workflow inputs') }, ['repo', 'workflow'], { ...A, needs: 'can_deploy' }),
 
   // AI providers, approvals, connections
-  t('ai_ask', 'Ask a model through the free-quota router. Falls back between free providers and never to a paid one.', 'ai', { prompt: str('Prompt', { minLength: 1, maxLength: 60000 }), tier: str('small is cheaper, large reasons better', { enum: ['small', 'large'] }) }, ['prompt'], W),
+  t('ai_ask', 'Ask a model through the free-quota router. Falls back between free providers and never to a paid one.', 'ai', { prompt: str('Prompt', { minLength: 1, maxLength: 60000 }), tier: str('small is cheaper, large reasons better', { enum: ['small', 'large'] }), privacy: PRIVACY, project: PROJECT }, ['prompt'], W),
   t('provider_list', 'AI providers with verified free limits, usage today and reset times.', 'read'),
   t('provider_set', 'Turn a provider on or off, or lower its daily caps. A provider with a key works only after the owner confirms that its account has no billing.', 'admin', { id: str('Provider', { enum: ['cloudflare', 'gemini', 'groq', 'openrouter'] }), enabled: bool('On or off'), no_billing_confirmed: bool('The owner confirms that this key belongs to an account without billing'), daily_requests: int('Daily request cap', 0, 100000) }, ['id'], O),
   t('approval_list', 'Actions waiting for the owner.', 'read', { all: bool('Include decided ones') }),

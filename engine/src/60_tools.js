@@ -92,7 +92,7 @@ const TOOL = {
       words.every((w) => [p.id, p.name, p.repo, p.description].join(' ').toLowerCase().includes(w)));
     // Agents get short rows, so that a long list fits into a model's context.
     return { count: found.length, projects: owner ? found : found.map((p) => {
-      const o = { id: p.id, repo: p.repo, private: !!p.private, allowed: ['read'].concat(RIGHTS.filter((k) => p[k]).map((k) => k.slice(4))).join(' '), backup: !!p.backup };
+      const o = { id: p.id, repo: p.repo, private: !!p.private, allowed: ['read'].concat(RIGHTS.filter((k) => p[k]).map((k) => k.slice(4))).join(' '), public_ai: !!p.public_ai, backup: !!p.backup };
       if (p.name !== p.id && (!p.repo || p.name !== p.repo.split('/')[1])) o.name = p.name;
       if (p.instructions) o.instructions = p.instructions;
       if (p.archived) o.archived = true;
@@ -116,7 +116,7 @@ const TOOL = {
     return tx((s) => {
       const old = s.projects[a.id];
       if (a.repo && Object.values(s.projects).some((p) => p.id !== a.id && p.repo && p.repo.toLowerCase() === a.repo.toLowerCase())) throw new AppError('conflict', 'Another project already uses ' + a.repo);
-      const p = s.projects[a.id] = Object.assign({ name: a.id, repo: null, instructions: '', can_code: false, can_branch: false, can_pr: false, can_deploy: false, backup: false, created: iso() }, old, a, { updated: iso() });
+      const p = s.projects[a.id] = Object.assign({ name: a.id, repo: null, instructions: '', can_code: false, can_branch: false, can_pr: false, can_deploy: false, public_ai: false, backup: false, created: iso() }, old, a, { updated: iso() });
       // Permission belongs to the repository it was given for.
       if (old && a.repo && old.repo && a.repo !== old.repo) { delete p.github_id; RIGHTS.forEach((k) => { if (a[k] === undefined) p[k] = false; }); }
       return p;
@@ -302,8 +302,8 @@ const TOOL = {
   },
   github_dispatch(a) { gh('POST', a.repo, '/actions/workflows/' + a.workflow + '/dispatches', { json: { ref: a.ref || defaultBranch(a.repo), inputs: a.inputs || {} } }); return { started: a.workflow }; },
 
-  ai_ask: (a) => askAI([{ role: 'user', content: a.prompt }], { tier: a.tier, cache: true, maxTokens: 3000 }),
-  provider_list() { const s = readState(); return { providers: Object.keys(PROVIDERS).map((id) => providerState(s, id)), never_available: PAID_ONLY }; },
+  ai_ask: (a) => askAI([{ role: 'user', content: a.prompt }], { tier: a.tier, cache: true, maxTokens: 3000, privacy: promptPrivacy(a.privacy, a.project) }),
+  provider_list() { const s = readState(); return { providers: Object.keys(PROVIDERS).map((id) => providerState(s, id)), never_available: PAID_ONLY, privacy_routing: true }; },
   provider_set(a) {
     return tx((s) => {
       const c = s.providers[a.id] = Object.assign({}, s.providers[a.id]);
