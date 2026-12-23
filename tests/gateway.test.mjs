@@ -98,6 +98,8 @@ test('fresh code in the same script renews the connection and keeps the data', a
   await tool('memory_save', { key: 'kept', value: 'yes' });
   const source = (await (await owner('/api/owner/engine-files', {})).json()).files[0].source;
   const download = await (await f('/engine/code?code=' + /"pairingCode": "([\w-]{43})"/.exec(source)[1])).json();
+  const later = (await (await owner('/api/owner/engine-files', {})).json()).files[0].source;
+  assert.notEqual(later, source, 'copying again, as after a page reload, must not break the code pasted before');
   const old = google.key; let paired;
   google.route('GET', /\/engine\/code/, () => download);
   google.route('POST', /\/engine\/pair$/, (_u, r) => { paired = JSON.parse(r.payload); google.key = paired.key; return {}; });
@@ -107,6 +109,7 @@ test('fresh code in the same script renews the connection and keeps the data', a
   assert.match(app.open(), /connected and running/);
   assert.notEqual(paired.key, old);
   assert.equal((await post('/engine/pair', paired)).status, 200);
+  assert.equal((await f('/engine/code?code=' + /"pairingCode": "([\w-]{43})"/.exec(later)[1])).status, 403, 'using one code ends all of them');
   google.quiet();
   const kept = await tool('memory_read', { key: 'kept' });
   assert.equal(kept.result?.entries?.[0]?.value ?? kept.result?.value, 'yes', JSON.stringify(kept));
