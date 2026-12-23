@@ -1,7 +1,7 @@
 // Queue with leases, retries, checkpoints and handover. Every change goes through tx(), so two
 // executions can never claim the same task.
 const ACTIVE = ['queued', 'running', 'paused', 'waiting_approval'];
-const INTERNAL_KINDS = ['ai_agent', 'ai_prompt', 'repo_backup', 'state_backup', 'cloud_monitor', 'daily_report', 'http_check', 'repo_sync', 'self_test', 'tool_call'];
+const INTERNAL_KINDS = ['ai_agent', 'ai_team', 'ai_prompt', 'project_memory', 'repo_schedules', 'repo_backup', 'state_backup', 'cloud_monitor', 'daily_report', 'http_check', 'repo_sync', 'self_test', 'tool_call'];
 const MAX_RUNNING = 3;
 
 /** Work never has more rights than whoever asked for it: role and repositories travel with the task. */
@@ -58,6 +58,8 @@ function recoverLeases(s) {
 }
 const DEFAULT_SCHEDULES = [
   ['state-backup', 'state_backup', 'Back up workspace state', 1440],
+  ['project-memory', 'project_memory', 'Save project memory as files', 180],
+  ['repo-schedules', 'repo_schedules', 'Start scheduled GitHub workflows', 30],
   ['repo-sync', 'repo_sync', 'Import new repositories from GitHub', 60],
   ['repo-backup', 'repo_backup', 'Back up project repositories', 1440],
   ['cloud-monitor', 'cloud_monitor', 'Check Google Cloud billing and services', 720],
@@ -98,13 +100,14 @@ function archiveOld() {
 const readCheckpoints = (id) => Docs_.read('checkpoints/' + id, []);
 /** The checkpoint reaches Drive before the task moves on, so a crash can only repeat a step, never lose one.
  * Attempts count failures in a row, so saved progress starts the count again. */
-function saveCheckpoint(id, lease, actor, summary, state) {
+function saveCheckpoint(id, lease, actor, summary, state, tokens) {
   return tx((s) => {
     const t = mustLease(s, id, lease);
     const all = readCheckpoints(id);
     const seq = (all.length ? all[all.length - 1].seq : 0) + 1;
     all.push({ seq, ts: iso(), actor, summary: redact(summary), state: state || {} });
     Docs_.write('checkpoints/' + id, all.length > 40 ? all.slice(0, 1).concat(all.slice(-39)) : all);
+    if (tokens) t.tokens = tokens;
     t.seq = seq; t.attempts = 1; t.updated = now(); t.lease.until = now() + t.lease.seconds * 1000;
     return { seq, lease_until: iso(t.lease.until) };
   });
@@ -127,7 +130,7 @@ function runTask(task, deadline) {
     last: () => lastCheckpoint(task.id),
     save: (summary, state) => {
       if (props().getProperty('estop')) throw new AppError('stopped', 'Emergency stop');
-      const saved = saveCheckpoint(task.id, lease, actor, summary, state);
+      const saved = saveCheckpoint(task.id, lease, actor, summary, state, task.tokens);
       task.attempts = 1;
       return saved;
     },
@@ -136,7 +139,7 @@ function runTask(task, deadline) {
     const result = KINDS[task.kind](task.input, ctx);
     const done = settle(task.id, lease, { status: 'done', result: clip(result === undefined ? 'ok' : result, 20000), error: null });
     log(actor, 'task_done', task.id, 'ok', task.title);
-    if (task.kind === 'ai_agent' || task.kind === 'ai_prompt') tell('✅ ' + task.title + '\n' + clip(done.result, 700));
+    if (['ai_agent', 'ai_team', 'ai_prompt'].includes(task.kind)) tell('✅ ' + task.title + '\n' + clip(done.result, 700));
   } catch (e) {
     if (e.code === 'lease_lost') return log(actor, 'task_lease_lost', task.id, 'skipped');
     if (e instanceof Yield) settle(task.id, lease, { status: 'queued', attempts: task.attempts - 1, after: Math.max(now(), e.after || deadline - 50000) }); // in the next run
@@ -147,7 +150,7 @@ function runTask(task, deadline) {
       log(actor, 'task_paused', task.id, 'quota', e.message);
       tell('⏸ ' + task.title + '\nFree quota is used up. It resumes at ' + iso(e.resumeAt) + '.', 'quota:' + task.id);
     } else {
-      const final = task.attempts >= task.max || ['zero_cost_policy', 'not_connected', 'forbidden', 'invalid_arguments', 'not_found'].includes(e.code);
+      const final = task.attempts >= task.max || ['zero_cost_policy', 'not_connected', 'forbidden', 'invalid_arguments', 'not_found', 'not_verified'].includes(e.code);
       const wait = Math.min(3600, 30 * Math.pow(2, task.attempts)) * 1000;
       settle(task.id, lease, { status: final ? 'failed' : 'queued', after: now() + wait, error: redact(clip(e.message || String(e), 800)) });
       log(actor, final ? 'task_failed' : 'task_retry', task.id, 'error', e.message);

@@ -15,7 +15,7 @@ test('setup creates the Drive folders, one trigger and the default schedules, an
   assert.equal(g.triggers[0].every, 5);
   assert.equal([...g.files.values()].filter((f) => f.name === 'AI Autonomous Workspace').length, 1);
   assert.equal([...g.files.values()].filter((f) => f.mimeType.endsWith('folder')).length, 11);
-  assert.deepEqual(Object.keys(g.engine.readState().schedules).sort(), ['cloud-monitor', 'daily-report', 'repo-backup', 'repo-sync', 'self-test', 'state-backup']);
+  assert.deepEqual(Object.keys(g.engine.readState().schedules).sort(), ['cloud-monitor', 'daily-report', 'project-memory', 'repo-backup', 'repo-schedules', 'repo-sync', 'self-test', 'state-backup']);
   assert.match(g.key, /^[0-9a-f]{64}$/);
 });
 
@@ -444,8 +444,8 @@ test('the system test uses Drive and GitHub, notices damage, and leaves nothing 
   const spare = () => [...g.files.values()].filter((f) => !f.trashed && /system-test\.txt|rehearsal/.test(f.name)).length;
   let r = JSON.parse(run(AGENT).result);
   assert.deepEqual(r.steps.filter((x) => !x.ok), []);
-  assert.equal(r.steps.length, 7);
-  assert.equal(r.steps[4].detail.project, 'default of Apps Script');
+  assert.equal(r.steps.length, 8);
+  assert.equal(r.steps[5].detail.project, 'default of Apps Script');
   assert.deepEqual(Object.keys(refs), ['main']);
   assert.equal(refs.main, 'c0');
   assert.equal(pulls[7].open, false);
@@ -458,12 +458,12 @@ test('the system test uses Drive and GitHub, notices damage, and leaves nothing 
   g.route('GET', /cloudbilling/, () => [403, { error: { message: 'Request had insufficient authentication scopes.' } }]);
   r = JSON.parse(run(AGENT).result);
   assert.equal(r.ok, true, 'the billing permission is optional');
-  assert.equal(r.steps[3].detail[0].billing_enabled, 'not permitted');
+  assert.equal(r.steps[4].detail[0].billing_enabled, 'not permitted');
   g.route('GET', /cloudbilling/, () => ({ billingEnabled: false }));
   g.zip[0].data = 'damaged';
   r = JSON.parse(run(AGENT).result);
   assert.equal(r.ok, false);
-  assert.match(r.steps[6].detail, /restored repository does not match/);
+  assert.match(r.steps[7].detail, /restored repository does not match/);
   assert.deepEqual(Object.keys(refs), ['main']);
 });
 

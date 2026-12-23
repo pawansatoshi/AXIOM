@@ -156,7 +156,7 @@ async function production() {
   });
   await step('production: Drive, backup, restore rehearsal and Google Cloud, run by the schedule', async () => {
     const { id } = await tool('task_create', { kind: 'self_test', title: `Live system test ${run}`, input: status.connections.github_app ? { repo: process.env.GITHUB_REPOSITORY } : {}, max_attempts: 1 });
-    for (const until = Date.now() + 9 * 60000; ;) {
+    for (const until = Date.now() + 15 * 60000; ;) {
       const v = await tool('task_get', { id });
       if (v.status === 'done') { const r = typeof v.result === 'string' ? JSON.parse(v.result) : v.result; assert.ok(r.ok, JSON.stringify(r.steps)); return r.steps; }
       assert.ok(Date.now() < until && v.status !== 'failed', `${v.status} ${v.error ?? ''}`);
@@ -182,6 +182,8 @@ async function production() {
     const { id } = await tool('task_create', { kind: 'ai_agent', title: `Live AI goal ${run}`, input: { prompt: `Find out how many projects this workspace has. Save the number, digits only, with memory_save under the key "${key}". Then finish.` }, max_attempts: 2 });
     for (const until = Date.now() + 11 * 60000; ;) {
       const v = await tool('task_get', { id });
+      // An empty free quota is a normal state. It proves nothing about the AI, so it is reported as not checked.
+      if (v.status === 'paused') return `SKIP not proven, waits for free AI quota until ${v.next_run}`;
       if (v.status === 'done') { const saved = (await tool('memory_read', { key })).value; const n = (await tool('project_list')).projects.length; assert.equal(Number(saved), n); return { projects: n, steps: v.checkpoints.length }; }
       assert.ok(Date.now() < until && v.status !== 'failed', `${v.status} ${v.error ?? ''} | ${v.checkpoints.map((c) => c.summary).join(' | ')}`);
       await new Promise((r) => setTimeout(r, 20000));
@@ -192,6 +194,7 @@ async function production() {
     const until = Date.now() + 8 * 60000;
     for (;;) {
       const v = await tool('task_get', { id: t.id });
+      if (v.status === 'paused') return `SKIP not proven, waits for free AI quota until ${v.next_run}`;
       if (v.status === 'done') return { result: v.result, last_trigger_run: (await tool('status')).scheduler.last_trigger_run };
       assert.ok(Date.now() < until && v.status !== 'failed', `${v.status} ${v.error ?? ''}`);
       await new Promise((r) => setTimeout(r, 20000));

@@ -35,7 +35,7 @@ const PERIOD = { days: int('Length of the period in days', 1, 3650), start: str(
 const VIDEO = str('Only this video id', { pattern: '^[A-Za-z0-9_-]{11}$' });
 const MAIL = { maxLength: 200, pattern: '^[^\\s@,;<>"]+@[^\\s@,;<>"]+$' };
 
-export const FOLLOW_UP_KINDS = ['ai_agent', 'ai_prompt', 'repo_backup', 'state_backup', 'cloud_monitor', 'daily_report', 'http_check', 'repo_sync', 'self_test', 'external'];
+export const FOLLOW_UP_KINDS = ['ai_agent', 'ai_team', 'ai_prompt', 'project_memory', 'repo_backup', 'state_backup', 'cloud_monitor', 'daily_report', 'http_check', 'repo_sync', 'self_test', 'external'];
 
 export const TOOLS = [
   // Workspace
@@ -59,7 +59,7 @@ export const TOOLS = [
   // Tasks, checkpoints, handover
   t('task_create', 'Queue background work. It runs in Google Apps Script even when every client is offline. Use kind "external" for work that another connected agent will claim.', 'tasks', {
     kind: str('Kind of work', { enum: FOLLOW_UP_KINDS }), title: str('Short title', { minLength: 1, maxLength: 200 }),
-    input: obj('Input for the kind. ai_agent and ai_prompt: {prompt}. ai_prompt also takes privacy: "public" or "confidential" (default). ai_agent is always confidential. max_tokens for ai_prompt is 1500 unless set, at most 4000. repo_backup: {repo}. http_check: {url}. self_test: {repo} or nothing. external: anything.'),
+    input: obj('Input for the kind. ai_agent, ai_team and ai_prompt: {prompt}. ai_team plans the goal, uses only the specialists it needs and checks the result independently. ai_prompt also takes privacy: "public" or "confidential" (default). ai_agent and ai_team are always confidential. max_tokens for ai_prompt is 1500 unless set, at most 4000. repo_backup: {repo}. http_check: {url}. self_test: {repo} or nothing. external: anything.'),
     project: PROJECT, priority: int('Higher runs first', -10, 10), idempotency_key: str('The same key never creates a second task', { maxLength: 200 }),
     delay_seconds: int('Wait before the first run', 0, 2592000), max_attempts: int('Attempts before it fails', 1, 10) }, ['kind', 'title'], W),
   t('task_list', 'List tasks, newest first.', 'read', { status: str('Only this status', { enum: ['queued', 'running', 'paused', 'waiting_approval', 'done', 'failed', 'cancelled'] }), project: PROJECT, limit: int('How many', 1, 200) }),
