@@ -67,3 +67,7 @@ the control group. The state is on the `lab-state` branch.
 Prompts are marked confidential, and AXIOM sends them only to providers approved for that, now Cloudflare. The lab asks
 nothing if the running engine cannot promise it (`privacy_routing` in `provider_list`) and another provider is enabled.
 It also pauses when this month's estimated GitHub minutes reach the limit in the workflow.
+
+## FrontierOR
+
+See [workers/frontieror/README.md](workers/frontieror/README.md). `optkit/` is the solver kit and can be used by any campaign.

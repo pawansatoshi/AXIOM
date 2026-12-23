@@ -1,7 +1,7 @@
 name: Compute tests
 on:
   pull_request:
-    paths: ['compute/**', '.github/workflows/compute-tests.yml', '.github/workflows/parl-background.yml']
+    paths: ['compute/**', '.github/workflows/**']
 permissions:
   contents: read
 jobs:
