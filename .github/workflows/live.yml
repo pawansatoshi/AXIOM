@@ -4,8 +4,8 @@ on:
   push:
     paths: [deploy/live.txt]
   workflow_dispatch:
-  # Daily, once this file is on the default branch. GitHub mails the owner when a run fails.
-  schedule: [{ cron: '37 3 * * *' }]
+  # Weekly, to save free Actions minutes. GitHub mails the owner when a run fails.
+  schedule: [{ cron: '37 3 * * 1' }]
 permissions:
   contents: read
   id-token: write

@@ -114,7 +114,7 @@ export function makeGoogle(opts = {}) {
   const context = vm.createContext(globals);
   // The engine reads time through Date, so tests can move the clock.
   vm.runInContext('(function(f){const D=Date;Date=class extends D{constructor(...a){super(...(a.length?a:[f()]))}static now(){return f()}};})', context)(() => g.clock);
-  vm.runInContext(engineSource().replace('return { setup: setup', 'return { call: call, askAI: askAI, readState: readState, tx: tx, http: http, redact: redact, firstJson: firstJson, runApproved: runApproved, setup: setup'), context);
+  vm.runInContext(engineSource().replace('return { setup: setup', 'return { cronMatches: cronMatches, cronDue: cronDue, call: call, askAI: askAI, readState: readState, tx: tx, http: http, redact: redact, firstJson: firstJson, runApproved: runApproved, setup: setup'), context);
   g.engine = vm.runInContext('Engine', context);
   /** Installs the real Main.gs, as the owner would paste it. */
   g.paste = (source) => { vm.runInContext(source ?? 'var CONFIG = ' + JSON.stringify(g.config) + ';\n' + readFileSync(new URL('../engine/Main.gs', import.meta.url), 'utf8'), context); return { open: () => vm.runInContext('doGet()', context).text, post: (raw) => { context.__e = { postData: { contents: raw } }; return vm.runInContext('doPost(__e)', context).text; }, schedule: () => vm.runInContext('onSchedule()', context), engine: () => vm.runInContext('engine_()', context) }; };
