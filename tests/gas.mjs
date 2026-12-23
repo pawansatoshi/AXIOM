@@ -6,7 +6,7 @@ import { crc32 } from 'node:zlib';
 import { readFileSync } from 'node:fs';
 import { engineSource } from '../scripts/build.mjs';
 
-const bytes = (v) => (Buffer.isBuffer(v) ? v : Array.isArray(v) ? Buffer.from(v.map((x) => x & 255)) : Buffer.from(String(v ?? ''), 'utf8'));
+const bytes = (v) => (Buffer.isBuffer(v) ? v : v && v._b ? v._b : Array.isArray(v) ? Buffer.from(v.map((x) => x & 255)) : Buffer.from(String(v ?? ''), 'utf8'));
 const signed = (b) => [...b].map((x) => (x > 127 ? x - 256 : x));
 
 /** A plain ZIP without compression. */
@@ -29,7 +29,7 @@ export function makeGoogle(opts = {}) {
   const blob = (b, type) => ({ getBytes: () => signed(b), getDataAsString: () => b.toString('utf8'), setContentType() { return this; }, getContentType: () => type, _b: b });
 
   // ---- Drive ----
-  const view = (f) => ({ id: f.id, name: f.name, mimeType: f.mimeType, parents: f.parents, size: String(f.data.length), trashed: f.trashed, modifiedTime: new Date(f.modified).toISOString(), webViewLink: 'https://drive.google.com/file/d/' + f.id });
+  const view = (f) => ({ id: f.id, name: f.name, mimeType: f.mimeType, parents: f.parents, size: String(f.data.length), sha256Checksum: crypto.createHash('sha256').update(f.data).digest('hex'), trashed: f.trashed, modifiedTime: new Date(f.modified).toISOString(), webViewLink: 'https://drive.google.com/file/d/' + f.id });
   const drive = (method, u, req) => {
     const up = u.pathname.startsWith('/upload/');
     const [, id, sub, rev] = /\/drive\/v3\/files(?:\/([^/]+))?(?:\/([^/]+))?(?:\/([^/]+))?$/.exec(u.pathname);

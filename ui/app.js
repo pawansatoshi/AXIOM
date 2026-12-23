@@ -151,10 +151,12 @@ const PAGES = {
       list.replaceChildren(...rows.map((p) => h('li', { class: 'choose' }, h('input', { type: 'checkbox', checked: chosen.has(p.id), 'aria-label': p.name, onchange: (e) => { if (e.target.checked) chosen.add(p.id); else chosen.delete(p.id); draw(); } }),
         h('a', { href: '#project/' + p.id }, h('b', {}, p.name), h('span', { class: 'soft' }, [p.repo && t(p.private ? 'Private' : 'Public'), rights(p), p.backup && t('Backed up'), p.archived && t('Archived'), p.unreachable && t('No longer reachable')].filter(Boolean).join(' · '))))));
       bar.hidden = !chosen.size;
+      picked.textContent = t('This changes') + ': ' + projects.filter((p) => chosen.has(p.id)).slice(0, 3).map((p) => p.name).join(', ') + (chosen.size > 3 ? ' + ' + (chosen.size - 3) : '');
     };
     find.addEventListener('input', draw); view.addEventListener('change', () => { chosen.clear(); draw(); });
-    const change = select([['can_code:1', t('Allow') + ': ' + t('Autonomous coding')], ['can_branch:1', t('Allow') + ': ' + t('Branches and commits')], ['can_pr:1', t('Allow') + ': ' + t('Pull requests')], ['can_deploy:1', t('Allow') + ': ' + t('Deployments')], ['read', t('Make read-only')], ['backup:1', t('Back up to Drive every day')], ['backup:0', t('Stop backups')], ['hidden:1', t('Remove from workspace')], ['hidden:0', t('Add back')]], { 'aria-label': t('Change') });
-    bar.append(card(h('h2', {}, t('Change the selected repositories')), change, careful(t('Apply'), async () => {
+    const change = select([['can_code:1', t('Allow') + ': ' + t('Autonomous coding')], ['can_branch:1', t('Allow') + ': ' + t('Branches and commits')], ['can_pr:1', t('Allow') + ': ' + t('Pull requests')], ['can_deploy:1', t('Allow') + ': ' + t('Deployments')], ['can_code:0', t('Stop') + ': ' + t('Autonomous coding')], ['can_branch:0', t('Stop') + ': ' + t('Branches and commits')], ['can_pr:0', t('Stop') + ': ' + t('Pull requests')], ['can_deploy:0', t('Stop') + ': ' + t('Deployments')], ['read', t('Make read-only')], ['backup:1', t('Back up to Drive every day')], ['backup:0', t('Stop backups')], ['hidden:1', t('Remove from workspace')], ['hidden:0', t('Add back')]], { 'aria-label': t('Change') });
+    const picked = h('p', { class: 'soft' });
+    bar.append(card(h('h2', {}, t('Change the selected repositories')), picked, change, careful(t('Apply'), async () => {
       const [k, v] = change.value.split(':');
       await tool('project_bulk', Object.assign({ ids: [...chosen] }, k === 'read' ? Object.fromEntries(PERMISSIONS.map(([x]) => [x, false])) : { [k]: v === '1' })); refresh();
     })));
@@ -345,6 +347,8 @@ const HI = {
   "Branches and commits": "ब्रांच और कमिट",
   "Pull requests": "पुल रिक्वेस्ट",
   "Deployments": "डिप्लॉयमेंट",
+  "Stop": "बंद करें",
+  "This changes": "यह बदलेगा",
   "Make read-only": "सिर्फ़ पढ़ने योग्य बनाएँ",
   "Stop backups": "बैकअप बंद करें",
   "Remove from workspace": "वर्कस्पेस से हटाएँ",
