@@ -64,12 +64,29 @@ def archive(folder):
     return buf.getvalue()
 
 
+def fetch(ref):
+    """Have the image in Docker: from the cache, else from the registry, which sometimes refuses shared addresses."""
+    if not subprocess.run(["docker", "image", "inspect", ref], capture_output=True).returncode:
+        return
+    saved = CACHE / f"image-{hashlib.sha256(ref.encode()).hexdigest()[:12]}.tar"
+    if saved.exists() and not subprocess.run(["docker", "load", "-q", "-i", saved], stdout=subprocess.DEVNULL).returncode:
+        return
+    for wait in (0, 15, 45, 90):
+        time.sleep(wait)
+        if not subprocess.run(["docker", "pull", "-q", ref], stdout=subprocess.DEVNULL).returncode:
+            break
+    else:
+        raise RuntimeError("the challenge's image cannot be downloaded now")
+    if os.environ.get("CI"):  # the workflow keeps this folder between runs
+        CACHE.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["docker", "save", "-o", saved, ref], check=True)
+
+
 def environment(data):
     """(image, folder with our extra packages), built inside the image as the site does. Kept for the next time."""
     image = next(i for i in json.loads((Path(data) / "images.json").read_text())["images"] if i["id"] == IMAGE)
     ref, extra = image["pull"], requirements()
-    if subprocess.run(["docker", "image", "inspect", ref], capture_output=True).returncode:
-        subprocess.run(["docker", "pull", "-q", ref], check=True, stdout=subprocess.DEVNULL)
+    fetch(ref)
     home = CACHE / hashlib.sha256("\n".join([image["lock"], *extra]).encode()).hexdigest()[:12]
     if (home / "ready").exists():
         return ref, home / "env"
