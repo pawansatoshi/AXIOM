@@ -97,5 +97,53 @@ def hoffman1993(size, rng):
                                                                "lower_bounds_d1": [total * 0.15] * 3, "upper_bounds_d2": [total * 0.5] * 3}}
 
 
+<<<<<<< HEAD
+def crews(size, rng):
+    """hoffman1993 as airlines have it: rotations are chains of connecting flights that start and end at a base."""
+    airports, bases, legs, hidden = 5 + size, 3, [], []
+    while len(legs) < 100 * size:  # hidden rotations make the flights, so a partition exists
+        at = home = int(rng.integers(bases))
+        t, chain = int(rng.integers(0, 1500)), []
+        for k in range(int(rng.integers(2, 7)), 0, -1):
+            to = home if k == 1 else int(rng.integers(airports))
+            if to != at:
+                chain.append(len(legs))
+                legs.append((at, to, t, t + int(rng.integers(50, 200))))
+                at, t = to, legs[-1][3] + int(rng.integers(30, 240))
+        if at != home:
+            chain.append(len(legs))
+            legs.append((at, home, t, t + 90))
+        hidden.append(chain)
+    out = {tuple(c) for c in hidden if c}
+    leave = [sorted((i for i, f in enumerate(legs) if f[0] == a), key=lambda i: legs[i][2]) for a in range(airports)]
+    want, tries = 9000 * size ** 2, 0
+    while len(out) < want and tries < 5 * want:
+        tries += 1
+        home = int(rng.integers(bases))
+        chain, at, t = [], home, -30
+        while len(chain) < 9:
+            open_ = [i for i in leave[at] if t + 30 <= legs[i][2] and (not chain or legs[i][2] <= t + 700)]
+            if not open_:
+                break
+            chain.append(open_[int(rng.integers(len(open_) if not chain else min(len(open_), 6)))])
+            at, t = legs[chain[-1]][1], legs[chain[-1]][3]
+            if at == home and rng.random() < 0.6:
+                break
+        if chain and at == home:
+            out.add(tuple(chain))
+    out = [out_ for out_ in sorted(out)]
+    hours = [round((legs[c[-1]][3] - legs[c[0]][2]) / 60, 2) for c in out]
+    cost = [int(150 + 60 * h - 0.7 * sum(legs[i][3] - legs[i][2] for i in c) + 40 * len(c)) for h, c in zip(hours, out)]
+    home = [legs[c[0]][0] for c in out]
+    chosen = [sum((legs[c[-1]][3] - legs[c[0]][2]) / 60 for c in hidden if c and legs[c[0]][0] == b) for b in range(bases)]
+    return {"dimensions": {"num_rows": len(legs), "num_cols": len(out)}, "cost_vector": cost,
+            "constraint_matrix_A": {"columns": [sorted(c) for c in out]}, "has_base_constraints": True,
+            "base_constraints": {"num_bases": bases, "num_constraints": bases,
+                                 "D_matrix": {"rows": [[h if b == k else 0.0 for b, h in zip(home, hours)] for k in range(bases)]},
+                                 "lower_bounds_d1": [round(0.7 * x, 2) for x in chosen], "upper_bounds_d2": [round(1.05 * x, 2) for x in chosen]}}
+
+
+=======
+>>>>>>> d8e3149ccf9bcf23261bc5e5592a797b8e7f33ec
 if __name__ == "__main__":
     print(json.dumps(globals()[sys.argv[1]](int(sys.argv[2]), np.random.default_rng(int(sys.argv[3])))))
