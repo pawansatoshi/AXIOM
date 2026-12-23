@@ -83,7 +83,7 @@ const TOOL = {
     });
   },
 
-  task_create(a, ctx) { const r = tx((s) => addTask(s, ctx.who.name, a)); return Object.assign(taskView(r.task), { created: r.created }); },
+  task_create(a, ctx) { const r = tx((s) => addTask(s, ctx.who, a)); return Object.assign(taskView(r.task), { created: r.created }); },
   task_list(a) { return { tasks: Object.values(readState().tasks).filter((t) => (!a.status || t.status === a.status) && (!a.project || t.project === a.project)).sort((x, y) => y.created - x.created).slice(0, a.limit || 50).map(taskView) }; },
   task_get(a) {
     let t = readState().tasks[a.id];
@@ -128,13 +128,14 @@ const TOOL = {
     }));
   },
   schedule_list: () => ({ schedules: Object.entries(readState().schedules).map(([id, c]) => ({ id, kind: c.kind, title: c.title, project: c.project, every_minutes: c.every, enabled: c.enabled, next_run: iso(c.next), last_run: c.last ? iso(c.last) : null })) }),
-  schedule_save(a) {
+  schedule_save(a, ctx) {
     return tx((s) => {
       const old = s.schedules[a.id];
       if (!old && (!a.kind || !a.every_minutes)) throw new AppError('invalid_arguments', 'A new schedule needs kind and every_minutes');
       if (a.project && !s.projects[a.project]) throw new AppError('not_found', 'No project "' + a.project + '"');
       const c = s.schedules[a.id] = Object.assign({ title: a.id, input: {}, project: null, enabled: true, last: null, next: now() }, old);
       ['kind', 'title', 'input', 'project', 'enabled'].forEach((k) => { if (a[k] !== undefined) c[k] = a[k]; });
+      if (!old || ctx.who.role !== 'owner') Object.assign(c, { role: ctx.who.role, repos: ctx.who.repos });
       if (a.every_minutes) { c.every = a.every_minutes; if (old) c.next = Math.min(c.next, now() + c.every * 60000); }
       return { id: a.id, every_minutes: c.every, enabled: c.enabled, next_run: iso(c.next) };
     });
@@ -250,7 +251,7 @@ const TOOL = {
     return { files: files.slice(0, 1500).map((x) => ({ path: x.path, size: x.size })), total: files.length, truncated: r.truncated || files.length > 1500 };
   },
   github_read(a) {
-    const r = gh('GET', a.repo, '/contents/' + ghPath(a.path) + (a.ref ? '?ref=' + encodeURIComponent(a.ref) : '')).json;
+    const r = gh('GET', a.repo, '/contents/' + (a.path === '.' ? '' : ghPath(a.path)) + (a.ref ? '?ref=' + encodeURIComponent(a.ref) : '')).json;
     if (Array.isArray(r)) return { path: a.path, entries: r.map((x) => ({ path: x.path, type: x.type, size: x.size })) };
     if (r.encoding !== 'base64') throw new AppError('too_large', 'The file is larger than 1 MB');
     return { path: r.path, sha: r.sha, size: r.size, content: clip(Utilities.newBlob(Utilities.base64Decode(r.content.replace(/\s/g, ''))).getDataAsString('UTF-8'), 200000) };
@@ -346,7 +347,7 @@ function decide(id, approve, via) {
     Object.assign(x, { status: approve ? 'approved' : 'denied', decided: iso(), via });
     const t = x.task && s.tasks[x.task];
     if (t) { if (t.status === 'waiting_approval') Object.assign(t, { status: 'queued', after: now(), updated: now() }); }
-    else if (approve) x.run = addTask(s, 'owner', { kind: 'tool_call', title: x.tool + ' (approved)', input: { approval: id }, idempotency_key: 'approval:' + id, max_attempts: 1, priority: 10 }).task.id;
+    else if (approve) x.run = addTask(s, { name: 'owner', role: 'owner', repos: ['*'] }, { kind: 'tool_call', title: x.tool + ' (approved)', input: { approval: id }, idempotency_key: 'approval:' + id, max_attempts: 1, priority: 10 }).task.id;
     return JSON.parse(JSON.stringify(x));
   });
   log('owner', approve ? 'approved' : 'denied', id, 'ok', a.tool + ' via ' + via);

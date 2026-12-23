@@ -1,5 +1,6 @@
 // What the engine can run by itself.
-const ENGINE_AGENT = { id: 'engine-agent', name: 'Workspace agent', role: 'agent', repos: ['*'] };
+/** The background agent acts with the rights of whoever created the task, and never as the owner. */
+const actorOf = (task) => ({ id: 'engine-agent', name: 'Workspace agent', role: task.role === 'owner' ? 'agent' : task.role, repos: task.repos });
 const AGENT_TOOLS = ['search', 'fetch', 'project_list', 'memory_save', 'memory_read', 'drive_list', 'drive_read', 'drive_save', 'doc_create', 'cloud_overview',
   'github_repos', 'github_tree', 'github_read', 'github_search', 'github_commit', 'github_pr_open', 'github_prs', 'github_runs', 'github_merge', 'github_dispatch', 'gmail_send', 'notify'];
 const MAX_STEPS = 25;
@@ -71,7 +72,7 @@ const KINDS = {
       if (act && act.done) { const summary = redact(clip(act.summary || 'Done', 8000)); ctx.save('Finished: ' + summary, st); return summary; }
       if (!act) { st.messages.push({ role: 'user', content: 'That was not one valid JSON object. Answer again in the required format.' }); ctx.save('Step ' + st.step + ': invalid answer from ' + ans.model, st); continue; }
       const allowedTool = AGENT_TOOLS.includes(act.tool) && (!input.tools || input.tools.includes(act.tool));
-      const out = allowedTool ? attempt(() => call(act.tool, act.args || {}, ENGINE_AGENT, { task: ctx.task.id })) : { error: 'There is no tool "' + clip(act.tool, 60) + '"' };
+      const out = allowedTool ? attempt(() => call(act.tool, act.args || {}, actorOf(ctx.task), { task: ctx.task.id })) : { error: 'There is no tool "' + clip(act.tool, 60) + '"' };
       if (out && out.approval_required) st.pending = { approval: out.approval_id, tool: act.tool };
       else st.messages.push({ role: 'user', content: untrusted(act.tool, out) });
       ctx.save('Step ' + st.step + ': ' + act.tool + (act.why ? ', ' + clip(act.why, 200) : ''), st);
@@ -94,7 +95,8 @@ const KINDS = {
     return out;
   },
   state_backup() { archiveOld(); return backupState('scheduled'); },
-  repo_backup(input) {
+  repo_backup(input, ctx) {
+    if (input.repo) requireRepo(input.repo, false, ctx.task);
     const repos = input.repo ? [input.repo] : Object.values(readState().projects).filter((p) => p.backup && p.repo).map((p) => p.repo);
     return repos.map((r) => backupRepo(r));
   },

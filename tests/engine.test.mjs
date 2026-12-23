@@ -175,6 +175,22 @@ test('text inside tool results reaches the model only as marked data, without cr
   assert.match(g.asked[2].messages.at(-1).content, /There is no tool/, 'owner tools are out of reach for the agent');
 });
 
+test('a background task has no more rights than the identity that created it', () => {
+  const g = ready();
+  g.engine.call('project_save', { id: 'app', repo: 'me/app', can_write: true }, OWNER);
+  const limited = { id: 'l', name: 'Limited', role: 'agent', repos: ['me/other'] };
+  ai(g, [{ tool: 'github_read', args: { repo: 'me/app', path: 'a' } }, { done: true, summary: 'x' }]);
+  g.engine.call('task_create', { kind: 'ai_agent', title: 'x', input: { prompt: 'x' } }, limited);
+  const b = g.engine.call('task_create', { kind: 'repo_backup', title: 'x', input: { repo: 'me/app' } }, limited);
+  g.engine.tick('trigger', 300000);
+  assert.match(g.asked[1].messages.at(-1).content, /no access to me\/app/);
+  assert.match(g.engine.call('task_get', { id: b.id }, limited).error, /no access/);
+  ai(g, [{ tool: 'github_commit', args: { repo: 'me/app', branch: 'b', message: 'm', files: [] } }, { done: true, summary: 'x' }]);
+  g.engine.call('task_create', { kind: 'ai_agent', title: 'y', input: { prompt: 'x' } }, { id: 'c', name: 'CI', role: 'ci', repos: ['me/app'] });
+  g.engine.tick('trigger', 300000);
+  assert.match(g.asked[1].messages.at(-1).content, /may not use github_commit/);
+});
+
 test('emergency stop halts work, blocks writes, and only the owner can resume', () => {
   const g = ready();
   ai(g, ['never']);

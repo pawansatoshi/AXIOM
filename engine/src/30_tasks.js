@@ -4,7 +4,8 @@ const ACTIVE = ['queued', 'running', 'paused', 'waiting_approval'];
 const INTERNAL_KINDS = ['ai_agent', 'ai_prompt', 'repo_backup', 'state_backup', 'cloud_monitor', 'daily_report', 'http_check', 'tool_call'];
 const MAX_RUNNING = 3;
 
-function addTask(s, by, t) {
+/** Work never has more rights than whoever asked for it: role and repositories travel with the task. */
+function addTask(s, who, t) {
   if (t.idempotency_key) {
     const same = Object.values(s.tasks).find((x) => x.idem === t.idempotency_key);
     if (same) return { task: same, created: false };
@@ -13,7 +14,7 @@ function addTask(s, by, t) {
   if (t.project && !s.projects[t.project]) throw new AppError('not_found', 'No project "' + t.project + '"');
   const task = {
     id: newId('task'), kind: t.kind, title: t.title, input: t.input || {}, project: t.project || null, status: 'queued', priority: t.priority || 0,
-    by, idem: t.idempotency_key || null, attempts: 0, max: t.max_attempts || 4, after: now() + (t.delay_seconds || 0) * 1000,
+    by: who.name, role: who.role, repos: who.repos, idem: t.idempotency_key || null, attempts: 0, max: t.max_attempts || 4, after: now() + (t.delay_seconds || 0) * 1000,
     lease: null, seq: 0, result: null, error: null, created: now(), updated: now(),
   };
   s.tasks[task.id] = task;
@@ -53,7 +54,7 @@ function runSchedules(s) {
     // After downtime, run once and move to the next future slot instead of replaying every missed run.
     c.next = slot + Math.ceil((now() - slot + 1) / (c.every * 60000)) * c.every * 60000;
     c.last = now();
-    addTask(s, 'schedule:' + id, { kind: c.kind, title: c.title, input: c.input, project: c.project, idempotency_key: 'schedule:' + id + ':' + slot });
+    addTask(s, { name: 'schedule:' + id, role: c.role || 'agent', repos: c.repos || ['*'] }, { kind: c.kind, title: c.title, input: c.input, project: c.project, idempotency_key: 'schedule:' + id + ':' + slot });
   }
 }
 /** Moves tasks finished more than 14 days ago out of the live state, into archive/tasks-<month>.json. */
