@@ -55,7 +55,7 @@
    "kind": "solver",
    "note": "One short sentence: Use the already\u2011generated numbers as a shared pool and, for each target, first look for a one\u2011step expression, otherwise build it by binary addition of multiples of the start value",
    "code": "import math, itertools, collections\n\ndef solve(start, targets, limit):\n    pool = {start: None}          # value \u2192 (op,a,b) that created it\n    steps = []                    # list of (op,a,b) in creation order\n\n    def add(v, op, a, b):\n        if 1 <= v <= limit and v not in pool:\n            pool[v] = (op, a, b)\n            steps.append((op, a, b))\n\n    # pre\u2011compute powers of two multiples of start (start*2^i)\n    pw = [start]\n    while pw[-1] * 2 <= limit:\n        pw.append(pw[-1] * 2)\n        add(pw[-1], '+', pw[-2], pw[-2])\n\n    def ensure(v):\n        \"\"\"create v using binary addition of already known multiples.\"\"\"\n        if v in pool: return\n        # try to build from powers of two multiples of start\n        bits = []\n        cur = v\n        i = 0\n        while cur:\n            if cur & 1:\n                bits.append(pw[i])\n            cur >>= 1\n            i += 1\n        # combine the selected powers\n        while len(bits) > 1:\n            a = bits.pop()\n            b = bits.pop()\n            add(a + b, '+', a, b)\n            bits.append(a + b)\n        # the result is now in pool\n    # main loop\n    for t in targets:\n        if t in pool: continue\n        # 1\u2011step search\n        found = False\n        for a in list(pool):\n            for op, func in (('+', lambda x,y:x+y), ('-', lambda x,y:x-y),\n                             ('*', lambda x,y:x*y), ('/', lambda x,y:x//y if y and x%y==0 else None)):\n                if op == '/' and (a == 0 or t * a > limit): continue\n                b = None\n                if op == '+': b = t - a\n                elif op == '-': b = a - t\n                elif op == '*':\n                    if a != 0 and t % a == 0:\n                        b = t // a\n                elif op == '/':\n                    if a != 0 and t * a <= limit and t * a % a == 0:\n                        b = t * a // a  # dummy, will be ignored\n                if b is not None and b in pool:\n                    if op == '+': add(t, '+', a, b)\n                    elif op == '-': add(t, '-', a, b) if a - b == t else add(t, '-', b, a)\n                    elif op == '*': add(t, '*', a, b)\n                    elif op == '/': add(t, '/', a, b) if a // b == t else add(t, '/', b, a)\n                    found = True\n                    break\n            if found: break\n        if found: continue\n        # factor search (a * b)\n        for a in list(pool):\n            if a and t % a == 0:\n                b = t // a\n                if b <= limit:\n                    add(t, '*', a, b)\n                    found = True\n                    break\n        if found: continue\n        # fallback: build by binary multiples of start\n        ensure(t)\n    return steps",
-   "status": "proposed"
+   "status": "review"
   },
   {
    "id": "2-2",
@@ -63,7 +63,7 @@
    "kind": "solver",
    "note": "Idea: start with a na\u00efve construction (binary\u2011expansion for each target) and then repeatedly try to replace any step by a shorter one found by a depth\u2011limited BFS on the current value\u2011set; accept the ",
    "code": "import time, math, itertools, collections, heapq\nfrom fractions import Fraction\n\ndef solve(start, targets, limit):\n    # ---------- naive construction (binary method) ----------\n    vals = {start}\n    steps = []\n    def add_step(op,a,b):\n        steps.append((op,a,b))\n        if op=='+': v=a+b\n        elif op=='-': v=a-b\n        elif op=='*': v=a*b\n        else: v=a//b\n        vals.add(v)\n        return v\n\n    for t in targets:\n        # build t by binary multiplication/addition from start\n        cur = start\n        while cur*2 <= t and cur*2<=limit: cur = add_step('*',cur,2)\n        diff = t-cur\n        while diff:\n            p = 1<< (diff.bit_length()-1)\n            cur = add_step('+',cur,p)\n            diff -= p\n        # now cur == t (or adjust with subtraction if overshoot)\n        if cur!=t:\n            cur = add_step('-',cur,cur-t)   # cheap fix\n    # ---------- local improvement ----------\n    end = time.time()+4.8\n    while time.time()<end:\n        # pick a random step to try to improve\n        i = int(time.time()*1000)%len(steps)\n        op,a,b = steps[i]\n        # recompute value of this step from current vals\n        if op=='+': val=a+b\n        elif op=='-': val=a-b\n        elif op=='*': val=a*b\n        else: \n            if b==0 or a% b: continue\n            val=a//b\n        # try to find a shorter expression for val (depth<=2)\n        best = None\n        for x in vals:\n            for y in vals:\n                for o in '+-*/':\n                    if o=='/' and (y==0 or x%y): continue\n                    if o=='+': r=x+y\n                    elif o=='-': r=x-y\n                    elif o=='*': r=x*y\n                    else: r=x//y\n                    if r==val and (x,y)!=(a,b):\n                        best=(o,x,y); break\n                if best: break\n            if best: break\n        if best:\n            # replace step and rebuild dependent values\n            steps[i]=best\n            # recompute reachable set from scratch\n            vals={start}\n            for op,a,b in steps:\n                if op=='+': v=a+b\n                elif op=='-': v=a-b\n                elif op=='*': v=a*b\n                else: v=a//b\n                if 1<=v<=limit: vals.add(v)\n    return steps",
-   "status": "proposed"
+   "status": "review"
   },
   {
    "id": "2-3",
@@ -71,16 +71,37 @@
    "kind": "helpers",
    "note": "One short sentence: Use a Poisson\u2011based significance test on \u201cdirect\u2011divisor + near\u2011multiple\u2019\u2019 matches to keep only helpers whose hit count is unlikely by chance.",
    "code": "import math, itertools, collections\n\ndef helpers(start, targets, limit):\n    start = set(start)\n    cand = set(start)\n\n    # one\u2011step results from start values\n    for a, b in itertools.combinations_with_replacement(start, 2):\n        for v in (a + b, a - b, b - a, a * b):\n            if 1 <= v <= limit: cand.add(v)\n        if b and a % b == 0:\n            v = a // b\n            if 1 <= v <= limit: cand.add(v)\n        if a and b % a == 0:\n            v = b // a\n            if 1 <= v <= limit: cand.add(v)\n\n    # common gcds of target pairs\n    for x, y in itertools.combinations(targets, 2):\n        g = math.gcd(x, y)\n        if 1 <= g <= limit: cand.add(g)\n\n    # small factors and quotients by tiny multipliers\n    for t in targets:\n        r = int(t**0.5) + 1\n        for d in range(2, min(r, 2000)):\n            if t % d == 0:\n                if d <= limit: cand.add(d)\n                q = t // d\n                if q <= limit: cand.add(q)\n        for k in range(2, 9):\n            if t % k == 0:\n                q = t // k\n                if q <= limit: cand.add(q)\n\n    mult_range = range(1, 9)\n    off = 2000                     # allowed offset for \u201cnear\u2011multiple\u2019\u2019\n    # expected hit probability for a random target\n    p_hit = (2*off+1)/limit * len(mult_range) + 1/limit\n\n    # count matches for each candidate\n    hits = collections.Counter()\n    for h in cand:\n        if not (1 <= h <= limit): continue\n        for t in targets:\n            if t % h == 0:\n                hits[h] += 1\n                continue\n            for m in mult_range:\n                if abs(t - h*m) <= off:\n                    hits[h] += 1\n                    break\n\n    # Poisson tail probability (p\u2011value) for each candidate\n    max_hits = max(hits.values(), default=0)\n    fact = [1.0]\n    for i in range(1, max_hits+1):\n        fact.append(fact[-1]*i)\n\n    def poisson_p(k, lam):\n        # P(X \u2265 k) for X~Poisson(lam)\n        s = 0.0\n        for i in range(k):\n            s += lam**i / fact[i]\n        return 1.0 - math.exp(-lam) * s\n\n    sig = []\n    lam = len(targets) * p_hit\n    for h, c in hits.items():\n        if c < 2:                     # need at least two hits\n            continue\n        p = poisson_p(c, lam)\n        if p < 0.05:                  # statistically significant\n            sig.append((p, h))\n\n    sig.sort()                        # lowest p\u2011value first\n    return [h for _, h in sig[:24]]",
-   "status": "proposed"
+   "status": "review"
+  },
+  {
+   "id": "2-4",
+   "role": "generalist",
+   "kind": "solver",
+   "note": "A simple binary\u2011construction solver that first creates 1 (by dividing a start value by itself) and then builds any needed power of two by repeated doubling, finally adding the required powers to obtai",
+   "code": "def solve(start, targets, limit):\n    # start: iterable of ints, targets: iterable of ints, limit: int\n    steps = []\n    have = set(start)\n\n    # obtain 1 if not present (a/a = 1)\n    if 1 not in have:\n        a = next(iter(start))\n        steps.append(('/', a, a))\n        have.add(1)\n\n    # ensure 0 is available (1-1)\n    if 0 not in have:\n        steps.append(('-', 1, 1))\n        have.add(0)\n\n    # pre\u2011compute powers of two up to limit (shared across targets)\n    pow2 = [1]\n    while pow2[-1] * 2 <= limit:\n        nxt = pow2[-1] * 2\n        if nxt not in have:\n            steps.append(('+', pow2[-1], pow2[-1]))\n            have.add(nxt)\n        pow2.append(nxt)\n\n    # map power value -> its index in pow2 for fast lookup\n    pow_set = set(pow2)\n\n    for t in targets:\n        if t in have:\n            continue\n        # collect needed powers (binary decomposition)\n        needed = []\n        bit = 0\n        v = t\n        while v:\n            if v & 1:\n                needed.append(pow2[bit])\n            v >>= 1\n            bit += 1\n        # ensure each needed power exists (they do by construction)\n        # sum them using accumulator\n        acc = 0\n        for p in needed:\n            if acc == 0:\n                acc = p\n                continue\n            steps.append(('+', acc, p))\n            acc += p\n            have.add(acc)\n        # now acc == t\n        have.add(t)\n\n    return steps",
+   "status": "review"
   }
  ],
  "waiting": [
   {
-   "what": "idea",
+   "what": "review",
+   "idea": "2-1",
+   "task": "task_c47a4b8c93e84edebf15"
+  },
+  {
+   "what": "review",
+   "idea": "2-2",
+   "task": "task_0edf7328c66d4816996a"
+  },
+  {
+   "what": "review",
+   "idea": "2-3",
+   "task": "task_b00624d97ae84e7fa7e7"
+  },
+  {
+   "what": "review",
    "idea": "2-4",
-   "role": "generalist",
-   "kind": "solver",
-   "task": "task_04b8dba59cf24bf38e25"
+   "task": "task_5f723dc90f13447b9db0"
   }
  ]
 }
