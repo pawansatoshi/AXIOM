@@ -28,6 +28,15 @@ async function claudeCode(url, token) {
   return version + await run('mcp', 'list');
 }
 
+/** Google's free command-line agent. It needs no Google account to connect to a server. Its messages go to stderr. */
+async function geminiCli(url, token) {
+  const home = mkdtempSync(join(tmpdir(), 'gemini-')), env = { PATH: process.env.PATH, HOME: home, GEMINI_CLI_TRUST_WORKSPACE: 'true' };
+  const run = async (...a) => { const r = await promisify(execFile)('npx', ['-y', '--ignore-scripts', '@google/gemini-cli@latest', ...a], { env, cwd: home, timeout: 120000 }); return r.stdout + r.stderr; };
+  const version = await run('--version');
+  await run('mcp', 'add', '-s', 'user', '--transport', 'http', '--header', `Authorization: Bearer ${token}`, 'axiom', url);
+  return version + await run('mcp', 'list');
+}
+
 async function staging() {
   const ci = { authorization: 'Bearer ' + (await oidc(STAGING)) };
   const key = crypto.randomBytes(32).toString('hex');
@@ -80,6 +89,12 @@ async function staging() {
     assert.match(out, /axiom.*Connected/);
     return { version: out.split('\n')[0] };
   });
+  await step('staging: the real Gemini CLI connects', async () => {
+    const { token } = await (await post(STAGING + '/api/owner/identities', { name: 'Gemini CLI', role: 'reader', days: 1 }, owner)).json();
+    const out = await geminiCli(STAGING + '/mcp', token);
+    assert.match(out, /axiom.*- Connected/);
+    return { version: out.trim().split('\n')[0] };
+  });
   await step('staging: Google setup page, wrong client refused by the real Google', async () => {
     const page = await (await fetch(STAGING + '/connect/google', { headers: { cookie } })).text();
     assert.match(page, /uaiw-staging[^<]*\/connect\/google\/callback/);
@@ -97,7 +112,7 @@ async function production() {
     assert.equal((await (await fetch(PROD + '/.well-known/oauth-authorization-server')).json()).issuer, PROD);
     assert.equal((await post(PROD + '/mcp', {})).status, 401);
     assert.equal((await post(PROD + '/api/auth/staging-claim', {}, { authorization: 'Bearer ' + (await oidc(PROD)) })).status, 404);
-    return { version: h.version };
+    return { version: h.version, build: h.build };
   });
   // GitHub's identity tokens end after about five minutes, and these checks take longer.
   const ci = async () => ({ authorization: 'Bearer ' + (await oidc(PROD)) });
