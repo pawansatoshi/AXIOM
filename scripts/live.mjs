@@ -3,6 +3,11 @@
 // production: read-only checks, plus the engine once it is connected.
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
 import * as v1 from '@modelcontextprotocol/sdk/client/index.js';
 import * as v1http from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import * as v2 from '@modelcontextprotocol/client';
@@ -13,6 +18,15 @@ let failed = 0;
 const step = async (name, fn) => { const t = Date.now(); try { const d = await fn(); console.log(`PASS ${name} (${Date.now() - t} ms)${d ? ' ' + JSON.stringify(d) : ''}`); return d; } catch (e) { failed++; console.log(`FAIL ${name}: ${e.message}`); } };
 const oidc = async (aud) => (await (await fetch(`${process.env.ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${encodeURIComponent(aud)}`, { headers: { authorization: `bearer ${process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN}` } })).json()).value;
 const post = (url, body, headers = {}) => fetch(url, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+
+/** Runs Anthropic's own client with an empty home folder. It needs no Claude account to connect to a server. */
+async function claudeCode(url, token) {
+  const home = mkdtempSync(join(tmpdir(), 'claude-')), env = { PATH: process.env.PATH, HOME: home, DISABLE_AUTOUPDATER: '1' };
+  const run = async (...a) => (await promisify(execFile)('npx', ['-y', '@anthropic-ai/claude-code@latest', ...a], { env, cwd: home, timeout: 120000 })).stdout;
+  const version = await run('--version');
+  await run('mcp', 'add', '--scope', 'user', '--transport', 'http', 'axiom', url, '--header', `Authorization: Bearer ${token}`);
+  return version + await run('mcp', 'list');
+}
 
 async function staging() {
   const ci = { authorization: 'Bearer ' + (await oidc(STAGING)) };
@@ -60,6 +74,19 @@ async function staging() {
     out.usage = (await (await fetch(STAGING + '/api/owner/overview', { headers: { cookie } })).json()).workers_ai;
     return out;
   });
+  await step('staging: the real Claude Code client connects', async () => {
+    const { token } = await (await post(STAGING + '/api/owner/identities', { name: 'Claude Code', role: 'reader', days: 1 }, owner)).json();
+    const out = await claudeCode(STAGING + '/mcp', token);
+    assert.match(out, /axiom.*Connected/);
+    return { version: out.split('\n')[0] };
+  });
+  await step('staging: Google setup page, wrong client refused by the real Google', async () => {
+    const page = await (await fetch(STAGING + '/connect/google', { headers: { cookie } })).text();
+    assert.match(page, /uaiw-staging[^<]*\/connect\/google\/callback/);
+    const r = await fetch(STAGING + '/connect/google/client', { method: 'POST', redirect: 'manual', headers: { cookie }, body: new URLSearchParams({ csrf, client_id: '1-a.apps.googleusercontent.com', client_secret: 'x'.repeat(30) }) });
+    assert.equal(r.status, 400);
+    assert.match(await r.text(), /did not accept/);
+  });
   await post(STAGING + '/api/auth/logout', { everywhere: true }, owner);
 }
 
@@ -96,6 +123,15 @@ async function production() {
     await assert.rejects(tool('task_finish', { id: t.id, lease: a.lease, ok: true }), (e) => e.code === 'lease_lost');
     return { finished: (await tool('task_finish', { id: t.id, lease: b.lease, ok: true, result: 'handover verified' })).status };
   });
+  await step('production: Drive, backup, restore rehearsal and Google Cloud, run by the schedule', async () => {
+    const { id } = await tool('task_create', { kind: 'self_test', title: `Live system test ${run}`, max_attempts: 1 });
+    for (const until = Date.now() + 9 * 60000; ;) {
+      const v = await tool('task_get', { id });
+      if (v.status === 'done') { const r = typeof v.result === 'string' ? JSON.parse(v.result) : v.result; assert.ok(r.ok, JSON.stringify(r.steps)); return r.steps; }
+      assert.ok(Date.now() < until && v.status !== 'failed', `${v.status} ${v.error ?? ''}`);
+      await new Promise((r) => setTimeout(r, 20000));
+    }
+  });
   await step('production: work done by Google\'s own schedule', async () => {
     const t = await tool('task_create', { kind: 'ai_prompt', title: `Live schedule check ${run}`, input: { prompt: 'Reply with the single word: ready' } });
     const until = Date.now() + 8 * 60000;
@@ -107,5 +143,27 @@ async function production() {
     }
   });
 }
-await Promise.all([staging(), production()]);
+/** YouTube, Gmail and the public pages. These run in the gateway and do not need the engine. */
+async function services() {
+  const ci = { authorization: 'Bearer ' + (await oidc(PROD)) };
+  const tool = async (name, args = {}) => { const r = await post(`${PROD}/api/v1/tools/${name}`, args, ci); const j = await r.json(); assert.ok(r.ok, j.message); return j.result; };
+  await step('production: public pages and closed Google setup', async () => {
+    assert.match(await (await fetch(PROD + '/privacy')).text(), /Limited Use/);
+    assert.match((await fetch(PROD + '/connect/google', { redirect: 'manual' })).headers.get('location'), /^\/login/);
+  });
+  // Real requests to YouTube and Gmail once the owner has connected them. Prints counts, never content.
+  await step('production: connected services', async () => {
+    const { services } = await tool('connection_status', { check: true });
+    for (const s of services.filter((x) => x.connected)) assert.equal(s.live_check.ok, true, `${s.service}: ${s.live_check.message}`);
+    return services.map((s) => (s.connected ? { [s.service]: s.live_check } : `SKIP ${s.service}: not connected`));
+  });
+  await step('production: Gmail draft, approval view and cleanup, nothing sent', async () => {
+    const r = await post(PROD + '/api/v1/drill', {}, ci), j = await r.json();
+    assert.equal(r.status, 200, j.message);
+    if (typeof j.result.gmail === 'object') assert.ok(Object.values(j.result.gmail).every((x) => x === true), JSON.stringify(j.result));
+    return j.result;
+  });
+}
+const PARTS = { staging, services, production };
+await Promise.all((process.argv[2] ? [process.argv[2]] : Object.keys(PARTS)).map((k) => PARTS[k]()));
 process.exit(failed ? 1 : 0);

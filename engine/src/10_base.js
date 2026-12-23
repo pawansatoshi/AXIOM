@@ -60,7 +60,7 @@ function http(method, url, opt) {
   const r = UrlFetchApp.fetch(url, req);
   const out = { status: r.getResponseCode(), headers: r.getHeaders() };
   if (opt.binary) out.blob = r.getBlob(); else {
-    out.text = r.getContentText();
+    out.text = r.getContentText('UTF-8'); // Drive sends text without a charset
     try { out.json = JSON.parse(out.text); } catch (e) { out.json = null; }
   }
   return out;

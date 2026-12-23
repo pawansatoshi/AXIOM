@@ -28,7 +28,7 @@ const TOOL = {
     const hb = JSON.parse(props().getProperty('heartbeat') || 'null');
     const trigger = Number(props().getProperty('trigger_at') || 0);
     return { ok: true, engine: VERSION, time: iso(), emergency_stop: s.estop, storage: 'Google Drive', compute: 'Google Apps Script',
-      scheduler: { last_run: hb && iso(hb.at), last_run_by: hb && hb.source, last_ms: hb && hb.ms, last_trigger_run: trigger ? iso(trigger) : null, healthy: trigger > now() - 15 * 60000, runtime_today_min: Math.round(Number(props().getProperty('runtime:' + today()) || 0) / 6000) / 10, runtime_limit_min: 90 },
+      scheduler: { last_run: hb && iso(hb.at), last_run_by: hb && hb.source, last_ms: hb && hb.ms, last_trigger_run: trigger ? iso(trigger) : null, healthy: trigger > now() - 15 * 60000, waiting_for_first_run: !trigger, runtime_today_min: Math.round(Number(props().getProperty('runtime:' + today()) || 0) / 6000) / 10, runtime_limit_min: 90 },
       tasks, approvals_waiting: Object.values(s.approvals).filter((a) => a.status === 'pending').length,
       projects: Object.keys(s.projects).length, backups: s.backups.length, last_backup: s.backups.length ? s.backups[s.backups.length - 1].created : null,
       connections: { google_drive: true, github_app: connected('github_app'), telegram: connected('telegram') && !!credential('telegram').chat, gemini: connected('gemini'), groq: connected('groq'), openrouter: connected('openrouter') } };

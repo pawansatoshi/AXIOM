@@ -87,7 +87,7 @@ const PAGES = {
     const w = o.watchdog;
     return [
       s.emergency_stop ? card(h('h2', {}, t('Everything is stopped')), h('p', {}, when(s.emergency_stop.at) + ' · ' + s.emergency_stop.by), act(t('Resume work'), async () => { await tool('emergency_resume'); refresh(); }))
-        : h('p', { class: 'state ' + (s.scheduler.healthy ? 'good' : 'warn') }, s.scheduler.healthy ? t('Running on Google, even when your phone is off') : t('Google has not run the schedule in the last 15 minutes')),
+        : h('p', { class: 'state ' + (s.scheduler.healthy || s.scheduler.waiting_for_first_run ? 'good' : 'warn') }, s.scheduler.waiting_for_first_run ? t('Connected. Google starts the first run within 5 minutes.') : s.scheduler.healthy ? t('Running on Google, even when your phone is off') : t('Google has not run the schedule in the last 15 minutes')),
       s.approvals_waiting > 0 && h('a', { class: 'button wide', href: '#approvals' }, t('Decide now') + ' (' + s.approvals_waiting + ')'),
       card(h('h2', {}, t('Give the AI a task')), goal, act(t('Start'), async () => {
         if (!goal.value.trim()) throw new Error(t('Write what should be done.'));
@@ -167,7 +167,7 @@ const PAGES = {
   },
   async file(id) { const f = await tool('drive_read', { id }); return [back('files/' + f.folder, f.folder), h('h1', {}, f.name), h('p', {}, h('a', { href: f.url, target: '_blank', rel: 'noopener' }, t('Open in Google Drive'))), code(f.content)]; },
   async more() {
-    const l = [['memory', 'Shared memory'], ['backups', 'Backups'], ['providers', 'AI providers'], ['connect', 'Connect AI apps'], ['services', 'GitHub, Telegram and Google Cloud'], ['reconnect', 'Reconnect Google'], ['log', 'Activity log'], ['security', 'Security log']];
+    const l = [['memory', 'Shared memory'], ['backups', 'Backups'], ['providers', 'AI providers'], ['connect', 'Connect AI apps'], ['services', 'GitHub, Telegram and Google Cloud'], ['check', 'System test'], ['reconnect', 'Reconnect Google'], ['log', 'Activity log'], ['security', 'Security log']];
     return [h('h1', {}, t('More')), h('ul', { class: 'list' }, l.map(([k, n]) => h('li', {}, h('a', { href: '#' + k }, h('b', {}, t(n)))))),
       h('div', { class: 'row' }, h('button', { class: 'quiet', type: 'button', onclick: () => { lang = lang === 'hi' ? 'en' : 'hi'; localStorage.lang = lang; frame(); route(); } }, lang === 'hi' ? 'English' : 'हिन्दी'),
         act(t('Sign out'), async () => { await api('/api/auth/logout', {}); location.hash = ''; start(); }, 'quiet'), careful(t('Sign out everywhere'), async () => { await api('/api/auth/logout', { everywhere: true }); location.hash = ''; start(); }))];
@@ -201,6 +201,13 @@ const PAGES = {
     return [back('more', t('More')), h('h1', {}, t('Connect AI apps')), card(h('p', {}, t('Add this address as a remote MCP server or custom connector in Claude, ChatGPT or another MCP app. Then sign in and allow it.')), code(o.mcp_url), act(t('Copy address'), async (b) => { await navigator.clipboard.writeText(o.mcp_url); b.textContent = t('Copied'); }, 'quiet')),
       card(h('h2', {}, t('Create an API key')), h('p', { class: 'soft' }, t('For tools without sign-in, such as command-line agents and scripts. Valid for 90 days.')), field(t('Name'), name), field(t('Access'), role), act(t('Create'), async () => { const k = await api('/api/owner/identities', { name: name.value, role: role.value }); out.replaceChildren(h('p', {}, t('Copy it now. It is not shown again.')), code(k.token)); }), out),
       card(h('h2', {}, t('Connected')), ...o.identities.filter((i) => !i.disabled).map((i) => h('div', { class: 'item' }, h('div', {}, h('b', {}, i.name), h('p', { class: 'soft' }, i.role + ' · ' + t('last used') + ' ' + when(i.last_used_at))), careful(t('Remove'), async () => { await api('/api/owner/identities/remove', { id: i.id }); refresh(); }))), !o.identities.some((i) => !i.disabled) && empty(t('No app is connected yet.')))];
+  },
+  async check() {
+    const { projects } = await tool('project_list');
+    const repo = select([['', t('Without GitHub')]].concat(projects.filter((p) => p.repo && p.can_write).map((p) => [p.repo, p.repo])));
+    return [back('more', t('More')), h('h1', {}, t('System test')), h('p', {}, t('Tests Drive, backup and restore, and Google Cloud with your real account. It also runs by itself every week.')),
+      card(field(t('Repository'), repo), h('p', { class: 'soft' }, t('With a repository it makes a test branch and a pull request, then closes and deletes them. Your default branch is not touched.')),
+        act(t('Start'), async () => { const r = await tool('task_create', { kind: 'self_test', title: 'System test', input: repo.value ? { repo: repo.value } : {}, max_attempts: 1 }); location.hash = 'task/' + r.id; }))];
   },
   async reconnect() { overview = await api('/api/owner/overview'); return [back('more', t('More')), ...engineSetup()]; },
   async services() {
@@ -278,6 +285,11 @@ async function start() {
 }
 
 const HI = {
+  "System test": "सिस्टम जाँच",
+  "Without GitHub": "GitHub के बिना",
+  "Tests Drive, backup and restore, and Google Cloud with your real account. It also runs by itself every week.": "आपके असली खाते से Drive, बैकअप, रीस्टोर और Google Cloud की जाँच करता है। यह हर हफ़्ते अपने आप भी चलता है।",
+  "With a repository it makes a test branch and a pull request, then closes and deletes them. Your default branch is not touched.": "रिपॉज़िटरी चुनने पर यह एक टेस्ट ब्रांच और पुल रिक्वेस्ट बनाता है, फिर उन्हें बंद करके हटा देता है। आपकी मुख्य ब्रांच नहीं बदलती।",
+  "Connected. Google starts the first run within 5 minutes.": "जुड़ गया। Google 5 मिनट के अंदर पहली बार चलाएगा।",
   "Reconnect Google": "Google दोबारा जोड़ें",
   "Use the same Apps Script project as before. A new project cannot open the files of the old one.": "पहले वाला ही Apps Script प्रोजेक्ट इस्तेमाल करें। नया प्रोजेक्ट पुराने की फ़ाइलें नहीं खोल सकता।",
   "Open my projects": "मेरे प्रोजेक्ट खोलें",
