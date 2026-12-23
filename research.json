@@ -7,8 +7,15 @@
    "kind": "helpers",
    "note": "Hypothesis: All targets are generated as k\u00b7(B\u2081\u00b7B\u2082 + e\u2081) + e\u2082 with the same hidden bases B\u2081 and B\u2082 (17\u201321 bits) for every target.",
    "code": "import math, itertools, functools\n\ndef helpers(start, targets, limit):\n    # 1. GCD of all pairwise differences \u2013 common factor B1*B2 if hypothesis holds\n    diffs = (abs(a - b) for a, b in itertools.combinations(targets, 2))\n    g = functools.reduce(math.gcd, diffs, 0)\n    if g == 0:\n        return []\n\n    # 2. Scan only the 17\u201121\u2011bit window for divisors of g\n    lo, hi = 1 << 16, (1 << 21) - 1          # 2^16 \u2026 2^21\u20111\n    cand = []\n    for d in range(lo, hi + 1):\n        if g % d == 0:\n            cand.append(d)\n            if len(cand) >= 24:\n                break\n\n    # 3. Add small multipliers that often appear as k or e (k \u2264 1000, e \u2264 2^12)\n    if len(cand) < 24:\n        small = set()\n        for t in targets:\n            for s in start:\n                if s and t % s == 0:\n                    small.add(t // s)\n        for v in sorted(small):\n            if v < 1000 and v not in cand:\n                cand.append(v)\n                if len(cand) >= 24:\n                    break\n\n    return cand",
-   "status": "ready",
-   "review": "One\u2011line summary: the original code over\u2011searches divisors (wrong bit\u2011range and too many loops) and shadows the function name; the fixed version limits the divisor scan to the proper 17\u201121\u2011bit window,"
+   "status": "tested",
+   "review": "One\u2011line summary: the original code over\u2011searches divisors (wrong bit\u2011range and too many loops) and shadows the function name; the fixed version limits the divisor scan to the proper 17\u201121\u2011bit window,",
+   "result": {
+    "gain_percent": 0.0,
+    "held_percent": 0.0,
+    "detail": "valid on 0 of 24 puzzles",
+    "error": null
+   },
+   "promoted": false
   },
   {
    "id": "1-2",
@@ -22,29 +29,19 @@
    "id": "1-3",
    "role": "strategist",
    "kind": "solver",
-   "note": "Pick the target that shares the largest total GCD with the other targets \u2013 it is most likely to provide reusable factors for the rest.",
+   "note": "imports only bisect, collections, fractions, functools, heapq, itertools, math, random",
    "code": "import math\nfrom typing import List, Tuple\n\ndef order_targets(start: int, targets: List[int]) -> List[int]:\n    \"\"\"\n    Return a target ordering that favours numbers sharing large common\n    divisors with many others.  The score of a target t is the sum of\n    gcd(t, x) for all other x in targets (excluding t itself).  Targets\n    are sorted by decreasing score; ties are broken by smaller value.\n    \"\"\"\n    # Pre\u2011compute pairwise gcds (symmetric matrix)\n    n = len(targets)\n    gcd_matrix = [[0] * n for _ in range(n)]\n    for i in range(n):\n        for j in range(i + 1, n):\n            g = math.gcd(targets[i], targets[j])\n            gcd_matrix[i][j] = gcd_matrix[j][i] = g\n\n    # Compute scores\n    scores = []\n    for i, t in enumerate(targets):\n        score = sum(gcd_matrix[i][j] for j in range(n) if j != i)\n        scores.append(( -score, t, i))   # negative for descending sort\n\n    # Sort by score, then by value to keep deterministic order\n    scores.sort()\n    # Return the targets in the chosen order\n    return [targets[i] for _, _, i in scores]\n\n# Example usage (the solver will call this to decide order):\n# ordered = order_targets(3, [36, 84, 126, 210])",
-   "status": "review"
+   "status": "rejected"
   },
   {
    "id": "1-4",
    "role": "generalist",
    "kind": "helpers",
    "note": "One quick heuristic is to pick numbers that appear as common divisors or close approximations of many targets, then keep the highest\u2011scoring ones as helpers.",
-   "code": "import math, itertools, collections\n\ndef helpers(start, targets, limit):\n    # ---- candidate generation ---------------------------------\n    cand = set(start)\n\n    # common gcds of target pairs\n    for a, b in itertools.combinations(targets, 2):\n        g = math.gcd(a, b)\n        if 1 <= g <= limit:\n            cand.add(g)\n\n    # small factors of each target (up to sqrt)\n    for t in targets:\n        r = int(t**0.5) + 1\n        for d in range(2, r):\n            if t % d == 0:\n                if d <= limit:\n                    cand.add(d)\n                q = t // d\n                if q <= limit:\n                    cand.add(q)\n\n    # quotients of targets by tiny multipliers (k = 2..9)\n    for t in targets:\n        for k in range(2, 10):\n            if t % k == 0:\n                q = t // k\n                if q <= limit:\n                    cand.add(q)\n\n    # ---- scoring ------------------------------------------------\n    score = collections.Counter()\n    for h in cand:\n        for t in targets:\n            if t % h == 0:                     # exact multiple\n                score[h] += 1\n            elif abs(t - h) <= 1_000:          # close enough to be a useful offset\n                score[h] += 1\n\n    # ---- selection ----------------------------------------------\n    # keep at most 24 helpers that help at least two targets,\n    # otherwise return empty list\n    best = [h for h, _ in score.most_common(24) if score[h] > 1]\n    return best[:24] if best else []",
-   "status": "review"
+   "code": "import math, itertools, collections\n\ndef helpers(start, targets, limit):\n    start = set(start)\n    cand = set(start)\n\n    # ---- one\u2011step results from start values --------------------\n    for a, b in itertools.combinations_with_replacement(start, 2):\n        # addition / subtraction\n        for v in (a + b, a - b, b - a):\n            if 1 <= v <= limit:\n                cand.add(v)\n        # multiplication\n        v = a * b\n        if 1 <= v <= limit:\n            cand.add(v)\n        # exact division (integer only)\n        if b != 0 and a % b == 0:\n            v = a // b\n            if 1 <= v <= limit:\n                cand.add(v)\n        if a != 0 and b % a == 0:\n            v = b // a\n            if 1 <= v <= limit:\n                cand.add(v)\n\n    # ---- common gcds of target pairs ---------------------------\n    for x, y in itertools.combinations(targets, 2):\n        g = math.gcd(x, y)\n        if 1 <= g <= limit:\n            cand.add(g)\n\n    # ---- small factors of each target -------------------------\n    for t in targets:\n        r = int(t**0.5) + 1\n        for d in range(2, min(r, 2000)):          # limit factor search\n            if t % d == 0:\n                if d <= limit:\n                    cand.add(d)\n                q = t // d\n                if q <= limit:\n                    cand.add(q)\n\n    # ---- quotients by tiny multipliers -------------------------\n    for t in targets:\n        for k in range(2, 9):\n            if t % k == 0:\n                q = t // k\n                if q <= limit:\n                    cand.add(q)\n\n    # ---- scoring ------------------------------------------------\n    score = collections.Counter()\n    mult_range = range(1, 9)          # multipliers to try for \u201cnear\u2011multiple\u201d\n    off_limit = 2000                  # allowed offset\n\n    for h in cand:\n        if h > limit or h < 1:\n            continue\n        for t in targets:\n            # direct divisor\n            if t % h == 0:\n                score[h] += 1\n                continue\n            # near\u2011multiple with small multiplier\n            for m in mult_range:\n                diff = t - h * m\n                if abs(diff) <= off_limit:\n                    score[h] += 1\n                    break\n\n    # ---- selection ----------------------------------------------\n    best = [h for h, _ in score.most_common(24) if score[h] > 1]\n    return best[:24] if best else []",
+   "status": "ready",
+   "review": "The function now builds candidates from one\u2011step combinations of the start values, common divisors, small factors and quotients, then scores a candidate by how often it can appear as a direct divisor "
   }
  ],
- "waiting": [
-  {
-   "what": "review",
-   "idea": "1-3",
-   "task": "task_81966b9fdaad45028a24"
-  },
-  {
-   "what": "review",
-   "idea": "1-4",
-   "task": "task_5ee4480b23bb424a9425"
-  }
- ]
+ "waiting": []
 }
