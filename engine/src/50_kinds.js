@@ -302,8 +302,8 @@ function backupRepo(repo, problem) {
   const newest = s.backups.filter((b) => b.kind === 'repo' && b.source === repo).pop();
   const p = Object.values(s.projects).find((x) => x.repo === repo) || {};
   if (newest && p.pushed && Date.parse(p.pushed) < Date.parse(newest.created)) return { repo, unchanged: true, backup: newest.id };
-  // Apps Script can download 50 MB at once.
-  if (p.size > 100000) throw new AppError('too_large', Math.round(p.size / 1000) + ' MB is too large for a Drive backup');
+  // GitHub's size counts the whole history, so only the download itself shows whether it fits.
+  if (p.size > 500000) throw new AppError('too_large', Math.round(p.size / 1000) + ' MB is too large for a Drive backup');
   const branch = defaultBranch(repo);
   const ref = gh('GET', repo, '/git/ref/heads/' + ghPath(branch), { allow: [404, 409] });
   if (ref.status !== 200) return { repo, empty: true };
@@ -315,15 +315,23 @@ function backupRepo(repo, problem) {
   const redirect = gh('GET', repo, '/zipball/' + head, { follow: false });
   const to = redirect.headers.Location || redirect.headers.location;
   if (hostOf(to || '') !== 'codeload.github.com') throw new AppError('github_error', 'GitHub did not offer a download');
-  const bytes = UrlFetchApp.fetch(to).getBlob().getBytes();
-  const file = Drive_.create('backups', repo.replace('/', '__') + '-' + today() + '-' + head.slice(0, 7) + '.zip', bytes, 'application/zip');
-  return recordBackup({ kind: 'repo', source: repo, file, size: bytes.length, sha256: sha256(bytes), commit: head });
+  // The download stays a blob: turned into a list of bytes, a large one makes Google stop the run.
+  const zip = UrlFetchApp.fetch(to).getBlob();
+  const file = Drive_.create('backups', repo.replace('/', '__') + '-' + today() + '-' + head.slice(0, 7) + '.zip', zip, 'application/zip');
+  const stored = Drive_.meta(file);
+  const size = Number(stored.size);
+  // Google's own SHA-256 of the stored file. A download at the 50 MB limit of Apps Script may be cut off.
+  if (!stored.sha256Checksum || size > 52000000) {
+    google('DELETE', DRIVE + '/' + file, { allow: [404] });
+    throw new AppError('too_large', size > 52000000 ? 'Its files are larger than the 50 MB Google can fetch at once' : 'Google gave no checksum for the stored file');
+  }
+  return recordBackup({ kind: 'repo', source: repo, file, size, sha256: stored.sha256Checksum, commit: head });
 }
 function readBackup(id) {
   const b = readState().backups.find((x) => x.id === id);
   if (!b) throw new AppError('not_found', 'No backup ' + id);
   const blob = Drive_.readBlob(b.file);
-  const digest = b.kind === 'state' ? sha256(blob.getDataAsString('UTF-8')) : sha256(blob.getBytes());
+  const digest = b.kind === 'state' ? sha256(blob.getDataAsString('UTF-8')) : Drive_.meta(b.file).sha256Checksum;
   if (digest !== b.sha256) throw new AppError('backup_damaged', 'The backup does not match its recorded SHA-256');
   tx((s) => { const x = s.backups.find((y) => y.id === id); if (x) x.verified = iso(); });
   return { b, blob };
