@@ -22,13 +22,14 @@ export async function runModel(env: Env, b: Json) {
   if (!Array.isArray(messages) || !messages.length || messages.some((x: any) => typeof x?.content !== "string" || !["system", "user", "assistant"].includes(x.role))) throw new AppError(400, "invalid_arguments", "messages is required");
   const max = Math.min(4000, Math.max(16, Number(b.max_tokens) || 1000));
   const chars = messages.reduce((n: number, x: any) => n + x.content.length, 0);
+  // Without JSON mode, gpt-oss answers a prompt about tools with a native tool call, which Workers AI drops as an empty text.
   // Reserve the worst case first, then give back what was not used.
   const reserve = neurons(m, chars / 2.5, max);
   const total = (await add(env, reserve, 1)) ?? 0;
   const pause = () => new AppError(429, "quota_exhausted", "The free Workers AI allocation for today is used up", { resume_at: nextUtcMidnight() });
   if (total > DAILY_NEURONS) { await add(env, -reserve, 0); throw pause(); }
   let r: any;
-  try { r = await env.AI.run(m.id as any, { messages, max_tokens: max } as any); }
+  try { r = await env.AI.run(m.id as any, { messages, max_tokens: max, ...(b.json ? { response_format: { type: "json_object" } } : {}) } as any); }
   catch (e) {
     await add(env, -reserve, 0);
     const msg = String((e as Error).message ?? e);

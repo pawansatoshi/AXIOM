@@ -254,6 +254,7 @@ test('the background agent can wait, for example for tests, without keeping a ru
   t = g.engine.readState().tasks[id];
   assert.equal(t.status, 'done');
   assert.match(g.asked[1].messages.at(-1).content, /waited 7 minutes/);
+  assert.equal(g.asked[1].json, true, 'without JSON mode the free model answers with an empty text');
 });
 
 test('emergency stop halts work, blocks writes, and only the owner can resume', () => {

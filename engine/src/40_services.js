@@ -197,9 +197,9 @@ function providerState(s, id) {
     available: enabled && !blocked && used.requests < cap, resume_at: blocked || (used.requests >= cap ? nextMidnight() : null) };
 }
 
-function callProvider(id, messages, tier, maxTokens) {
+function callProvider(id, messages, tier, maxTokens, json) {
   const d = PROVIDERS[id];
-  if (id === 'cloudflare') return gatewayCall('/engine/ai', { messages, tier, max_tokens: maxTokens });
+  if (id === 'cloudflare') return gatewayCall('/engine/ai', { messages, tier, max_tokens: maxTokens, json: !!json });
   const key = credential(id).key;
   let r;
   if (id === 'gemini') {
@@ -256,7 +256,7 @@ function askAI(messages, opt) {
     });
     if (!reserved) continue;
     try {
-      const r = callProvider(p.id, messagesSafe, tier, opt.maxTokens || 1500);
+      const r = callProvider(p.id, messagesSafe, tier, opt.maxTokens || 1500, opt.json);
       if (!r.text || !r.text.trim()) throw new AppError('empty_answer', 'The model returned no text');
       tx((s) => { const u = s.usage[today()] && s.usage[today()][p.id]; if (u) { u.tokens_in += r.tokens_in; u.tokens_out += r.tokens_out; } if (s.providers[p.id]) delete s.providers[p.id].error; });
       const out = { text: r.text, provider: p.id, model: r.model };
