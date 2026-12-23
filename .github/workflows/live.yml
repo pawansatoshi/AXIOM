@@ -1,0 +1,21 @@
+name: Live checks
+# Runs against the deployed gateway. Change deploy/live.txt to start it from a branch.
+on:
+  push:
+    paths: [deploy/live.txt]
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: node scripts/live.mjs

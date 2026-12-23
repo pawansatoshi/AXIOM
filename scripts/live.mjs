@@ -1,0 +1,110 @@
+// Live checks against the deployed gateway, run by GitHub Actions with its keyless identity.
+// staging: a throwaway instance, taken through the full owner setup, OAuth and MCP with real SDK clients.
+// production: read-only checks, plus the engine once it is connected.
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import * as v1 from '@modelcontextprotocol/sdk/client/index.js';
+import * as v1http from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import * as v2 from '@modelcontextprotocol/client';
+
+const STAGING = 'https://uaiw-staging.pawansatoshi.workers.dev';
+const PROD = 'https://uaiw.pawansatoshi.workers.dev';
+let failed = 0;
+const step = async (name, fn) => { const t = Date.now(); try { const d = await fn(); console.log(`PASS ${name} (${Date.now() - t} ms)${d ? ' ' + JSON.stringify(d) : ''}`); return d; } catch (e) { failed++; console.log(`FAIL ${name}: ${e.message}`); } };
+const oidc = async (aud) => (await (await fetch(`${process.env.ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${encodeURIComponent(aud)}`, { headers: { authorization: `bearer ${process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN}` } })).json()).value;
+const post = (url, body, headers = {}) => fetch(url, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+
+async function staging() {
+  const ci = { authorization: 'Bearer ' + (await oidc(STAGING)) };
+  const key = crypto.randomBytes(32).toString('hex');
+  let cookie, csrf;
+  await step('staging: owner setup link', async () => {
+    const { code } = await (await post(STAGING + '/api/auth/staging-claim', {}, ci)).json();
+    const r = await post(STAGING + '/api/auth/claim', { code, key });
+    assert.equal(r.status, 200);
+    cookie = r.headers.get('set-cookie').split(';')[0]; csrf = (await r.json()).csrf;
+    assert.equal((await post(STAGING + '/api/auth/claim', { code, key })).status, 403);
+  });
+  const owner = { cookie, 'x-csrf': csrf };
+  for (const [label, C, T, opt] of [['SDK 1.x', v1.Client, v1http.StreamableHTTPClientTransport, {}], ['SDK 2.x, protocol 2026-07-28', v2.Client, v2.StreamableHTTPClientTransport, { versionNegotiation: { mode: { pin: '2026-07-28' } } }]])
+    await step(`staging: MCP with OAuth, ${label}`, async () => {
+      const s = {}, redirect = 'http://localhost:9/cb';
+      const p = { redirectUrl: redirect, clientMetadata: { client_name: label, redirect_uris: [redirect], token_endpoint_auth_method: 'none' }, state: () => 'x', clientInformation: () => s.c, saveClientInformation: (c) => { s.c = c; }, tokens: () => s.t, saveTokens: (t) => { s.t = t; }, redirectToAuthorization: (u) => { s.u = u; }, saveCodeVerifier: (v) => { s.v = v; }, codeVerifier: () => s.v };
+      const url = new URL(STAGING + '/mcp'), t = new T(url, { authProvider: p });
+      await assert.rejects(new C({ name: 'live', version: '1' }).connect(t));
+      const html = await (await fetch(s.u, { headers: { cookie } })).text();
+      const form = new URLSearchParams([...s.u.searchParams, ['csrf', /name="csrf" value="([^"]+)"/.exec(html)[1]], ['decision', 'allow'], ['role', 'agent']]);
+      const back = new URL((await fetch(STAGING + '/oauth/authorize', { method: 'POST', redirect: 'manual', headers: { cookie }, body: form })).headers.get('location')).searchParams;
+      await (label.startsWith('SDK 2') ? t.finishAuth(back) : t.finishAuth(back.get('code')));
+      const client = new C({ name: 'live', version: '1' }, opt);
+      await client.connect(new T(url, { authProvider: p }));
+      const { tools } = await client.listTools();
+      const r = await client.callTool({ name: 'status', arguments: {} });
+      await client.close();
+      return { tools: tools.length, status: r.structuredContent ? 'engine answered' : JSON.parse(r.content[0].text).error };
+    });
+  await step('staging: signed engine channel and free Workers AI', async () => {
+    const files = (await (await post(STAGING + '/api/owner/engine-files', {}, owner)).json()).files;
+    const code = /"pairingCode": "([\w-]+)"/.exec(files[0].source)[1], k = crypto.randomBytes(32).toString('hex');
+    assert.equal((await post(STAGING + '/engine/pair', { code, key: k, url: 'https://script.google.com/macros/s/' + 'x'.repeat(30) + '/exec' })).status, 200);
+    const out = {};
+    for (const tier of ['small', 'large']) {
+      const body = JSON.stringify({ tier, max_tokens: 400, messages: [{ role: 'user', content: 'Answer with exactly one JSON object and nothing else: {"done":true,"summary":"ok"}' }] });
+      const ts = String(Date.now()), nonce = crypto.randomUUID();
+      const r = await fetch(STAGING + '/engine/ai', { method: 'POST', body, headers: { 'x-ts': ts, 'x-nonce': nonce, 'x-sig': crypto.createHmac('sha256', k).update(['engine', '/engine/ai', ts, nonce, body].join('\n')).digest('hex') } });
+      const j = await r.json();
+      assert.equal(r.status, 200, JSON.stringify(j));
+      assert.match(j.text, /"done"/);
+      out[tier] = `${j.model}: ${j.tokens_in}+${j.tokens_out} tokens`;
+    }
+    out.usage = (await (await fetch(STAGING + '/api/owner/overview', { headers: { cookie } })).json()).workers_ai;
+    return out;
+  });
+  await post(STAGING + '/api/auth/logout', { everywhere: true }, owner);
+}
+
+async function production() {
+  await step('production: health, metadata and closed doors', async () => {
+    const h = await (await fetch(PROD + '/health')).json();
+    assert.equal(h.ok, true);
+    assert.equal((await (await fetch(PROD + '/.well-known/oauth-authorization-server')).json()).issuer, PROD);
+    assert.equal((await post(PROD + '/mcp', {})).status, 401);
+    assert.equal((await post(PROD + '/api/auth/staging-claim', {}, { authorization: 'Bearer ' + (await oidc(PROD)) })).status, 403);
+    return { version: h.version };
+  });
+  const ci = { authorization: 'Bearer ' + (await oidc(PROD)) };
+  const tool = async (name, args = {}) => { const r = await post(`${PROD}/api/v1/tools/${name}`, args, ci); const j = await r.json(); if (!r.ok) { const e = new Error(j.message); e.code = j.error; throw e; } return j.result; };
+  await step('production: keyless REST identity', async () => (await (await fetch(PROD + '/api/v1/whoami', { headers: ci })).json()).result.role);
+  let status;
+  try { status = await tool('status'); } catch (e) { console.log(`SKIP production engine checks: ${e.code}`); return; }
+  await step('production: Google engine status', async () => ({ scheduler: status.scheduler, tasks: status.tasks, last_backup: status.last_backup }));
+  const run = process.env.GITHUB_RUN_ID;
+  await step('production: shared memory in Google Drive', async () => {
+    const { version } = await tool('memory_save', { key: 'live-check', value: `run ${run}` });
+    assert.equal((await tool('memory_read', { key: 'live-check' })).value, `run ${run}`);
+    return { version };
+  });
+  await step('production: checkpoint and handover', async () => {
+    const t = await tool('task_create', { kind: 'external', title: `Live handover check ${run}`, idempotency_key: `live-${run}` });
+    assert.equal((await tool('task_create', { kind: 'external', title: 'again', idempotency_key: `live-${run}` })).created, false);
+    const a = await tool('task_claim', { id: t.id });
+    await tool('task_checkpoint', { id: t.id, lease: a.lease, summary: 'first half', state: { half: 1 } });
+    await tool('task_handover', { id: t.id, lease: a.lease, note: 'continue' });
+    const b = await tool('task_claim', { id: t.id });
+    assert.equal(b.checkpoint.state.half, 1);
+    await assert.rejects(tool('task_finish', { id: t.id, lease: a.lease, ok: true }), (e) => e.code === 'lease_lost');
+    return { finished: (await tool('task_finish', { id: t.id, lease: b.lease, ok: true, result: 'handover verified' })).status };
+  });
+  await step('production: work done by Google\'s own schedule', async () => {
+    const t = await tool('task_create', { kind: 'ai_prompt', title: `Live schedule check ${run}`, input: { prompt: 'Reply with the single word: ready' } });
+    const until = Date.now() + 8 * 60000;
+    for (;;) {
+      const v = await tool('task_get', { id: t.id });
+      if (v.status === 'done') return { result: v.result, last_trigger_run: (await tool('status')).scheduler.last_trigger_run };
+      assert.ok(Date.now() < until && v.status !== 'failed', `${v.status} ${v.error ?? ''}`);
+      await new Promise((r) => setTimeout(r, 20000));
+    }
+  });
+}
+await Promise.all([staging(), production()]);
+process.exit(failed ? 1 : 0);
