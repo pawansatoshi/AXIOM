@@ -18,7 +18,7 @@ on:
       note:
         description: What changed in this submission
   schedule:
-    - cron: '23 6 * * *'
+    - cron: '23 */4 * * *'
 permissions:
   contents: write
   actions: read

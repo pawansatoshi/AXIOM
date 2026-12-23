@@ -11,7 +11,7 @@ from numba import njit
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 
-from mip import INF, Mip, lns
+from intmodel import INF, Mip, lns
 from optkit import main, spare
 
 

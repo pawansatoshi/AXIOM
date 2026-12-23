@@ -15,7 +15,7 @@ from collections import Counter
 import numpy as np
 from numba import njit
 
-from mip import Mip, lns
+from intmodel import Mip, lns
 from optkit import main, spare
 
 TRACE = os.environ.get("TRACE")
