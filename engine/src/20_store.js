@@ -47,6 +47,11 @@ const Drive_ = {
       q: q(Drive_.folder(folder)) + ' in parents and trashed=false' + (namePart ? ' and name contains ' + q(namePart) : ''),
       fields: 'files(id,name,mimeType,size,modifiedTime,webViewLink)', orderBy: 'modifiedTime desc', pageSize: limit || 50 })).json.files;
   },
+  /** Used share of the owner's whole Google storage, or null when Google does not say. */
+  used() {
+    const q = google('GET', 'https://www.googleapis.com/drive/v3/about?fields=storageQuota').json.storageQuota || {};
+    return Number(q.limit) ? Number(q.usage) / Number(q.limit) : null;
+  },
   trash(id) { google('PATCH', DRIVE + '/' + id, { json: { trashed: true }, allow: [404] }); },
 };
 
@@ -94,7 +99,7 @@ function withLock(fn) {
   if (!lock.tryLock(28000)) throw new AppError('busy', 'The workspace is busy, try again');
   try { return fn(); } finally { lock.releaseLock(); }
 }
-const emptyState = () => ({ v: 1, estop: null, tasks: {}, schedules: {}, approvals: {}, projects: {}, providers: {}, usage: {}, backups: [] });
+const emptyState = () => ({ v: 2, estop: null, tasks: {}, schedules: {}, approvals: {}, projects: {}, providers: {}, usage: {}, backups: [] });
 const readState = () => Object.assign(emptyState(), Docs_.read('state/state', {}));
 /** Runs fn(state) under the script lock and saves the result in one write. Keep slow calls outside. */
 function tx(fn) {

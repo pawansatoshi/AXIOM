@@ -11,7 +11,7 @@
 
 Every app has its own identity, which can be limited to chosen repositories and removed at any time. A background task keeps the role and repository limits of whoever created it, and never acts as the owner.
 
-Every repository the owner grants to the GitHub App is imported read-only. The owner then decides for each one:
+Every repository the owner grants to the GitHub App is imported read-only, with a daily backup to Drive. The owner then decides for each one:
 
 | Permission | Allows |
 | --- | --- |

@@ -414,7 +414,7 @@ test('every repository is imported read-only, and new, renamed and removed ones 
   const all = () => g.engine.call('project_list', {}, OWNER).projects;
   const by = (n) => all().find((p) => p.github_id === n);
   assert.equal(all().length, 130);
-  assert.ok(all().every((p) => !p.can_code && !p.can_branch && !p.can_pr && !p.can_deploy && !p.backup));
+  assert.ok(all().every((p) => !p.can_code && !p.can_branch && !p.can_pr && !p.can_deploy && p.backup));
   assert.equal(by(1).private, true);
   assert.equal(g.engine.call('project_list', { query: 'repo.12' }, OWNER).projects.length, 11);
   assert.equal(g.engine.call('project_list', {}, { ...AGENT, repos: ['me/Repo.3'] }).projects.length, 1, 'a limited app does not learn the names of the others');
@@ -440,6 +440,46 @@ test('every repository is imported read-only, and new, renamed and removed ones 
   g.route('GET', /installation\/repositories/, () => [500, {}]);
   assert.throws(() => g.engine.call('github_sync', {}, AGENT));
   assert.equal(all().filter((p) => p.unreachable).length, 1);
+});
+
+test('repository backups continue in the next run, skip what did not change, and stop before Drive is full', () => {
+  const g = ready();
+  const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  g.route('GET', /\/app$/, () => ({ slug: 'ws' }));
+  g.engine.call('connector_set', { name: 'github_app', value: { id: '1', slug: 'ws', pem: privateKey.export({ type: 'pkcs1', format: 'pem' }) } }, OWNER);
+  g.route('GET', /\/installation$/, () => ({ id: 5 }));
+  g.route('POST', /access_tokens$/, () => ({ token: 'ghs_x' }));
+  g.route('GET', /repos\/me\/r\d+$/, () => ({ default_branch: 'main' }));
+  g.route('GET', /git\/ref\/heads\/main/, (u) => (u.pathname.includes('/r7/') ? [409, { message: 'Git Repository is empty.' }] : { object: { sha: 'd'.repeat(40) } }));
+  g.route('GET', /zipball/, () => [302, {}, { Location: 'https://codeload.github.com/x' }]);
+  let downloads = 0;
+  g.route('GET', /codeload/, () => { downloads++; g.pass(20000); return Buffer.from('zip'); });
+  // As stored by the version before: imported, but without backups.
+  g.engine.tx((s) => { s.v = 1; for (let i = 0; i < 20; i++) s.projects['r' + i] = { id: 'r' + i, name: 'r' + i, repo: 'me/r' + i, github_id: i + 1, backup: false, size: i === 3 ? 900000 : 10, pushed: new Date(g.clock - 1000).toISOString() }; s.schedules['repo-backup'].enabled = true; s.schedules['repo-backup'].next = g.clock + 864e5; });
+  g.props.delete('due');
+  const job = () => Object.values(g.engine.readState().tasks).filter((t) => t.kind === 'repo_backup').pop();
+  const began = g.clock;
+  g.engine.tick('trigger', 300000);
+  assert.ok(g.clock - began < 300000, 'one run stays below the limit');
+  assert.equal(job().status, 'queued');
+  g.pass(60000); g.engine.tick('trigger', 300000);
+  assert.equal(job().status, 'done');
+  assert.equal(job().attempts, 1);
+  assert.equal(downloads, 18);
+  const r = JSON.parse(job().result);
+  assert.match(r['me/r3'].error, /900 MB is too large/);
+  assert.equal(r['me/r7'].empty, true);
+  g.pass(864e5); g.engine.tick('trigger', 300000);
+  assert.equal(downloads, 18, 'nothing changed, nothing is stored again');
+  g.storage = 900;
+  g.route('GET', /me\/r1\/git\/ref\/heads\/main/, () => ({ object: { sha: 'e'.repeat(40) } }));
+  g.engine.tx((s) => { s.projects.r1.pushed = new Date(g.clock).toISOString(); });
+  g.pass(864e5); g.engine.tick('trigger', 300000);
+  assert.match(JSON.parse(job().result)['me/r1'].error, /90% full/);
+  assert.equal(JSON.parse(job().result)['me/r2'].unchanged, true);
+  g.engine.call('project_bulk', { ids: ['r1'], backup: false }, OWNER);
+  g.pass(864e5); g.engine.tick('trigger', 300000);
+  assert.equal(g.engine.readState().projects.r1.backup, false, 'the choice of the owner stays');
 });
 
 test('the old single write switch is carried over', () => {

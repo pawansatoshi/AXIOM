@@ -60,6 +60,7 @@ export function makeGoogle(opts = {}) {
     let out;
     const custom = g.routes.find((r) => r.method === method && r.re.test(url));
     if (custom) out = custom.fn(u, req);
+    else if (u.pathname === '/drive/v3/about') out = { storageQuota: { limit: '1000', usage: String(g.storage ?? 100) } };
     else if (u.hostname === 'www.googleapis.com' && u.pathname.includes('/drive/v3/files')) out = drive(method, u, req);
     else throw new Error('Unexpected request in test: ' + method + ' ' + url);
     let status = 200, headers = {};
