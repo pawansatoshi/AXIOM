@@ -72,7 +72,8 @@ export const TOOLS = [
   t('drive_read', 'Read a text file from the workspace in Google Drive.', 'google:read', { id: str('File id', ID), max_chars: int('Limit', 100, 200000) }, ['id']),
   t('drive_save', 'Save a text file (dataset, research, report) to the workspace in Google Drive. Pass id to replace a file.', 'google:write', { folder: WRITABLE, name: str('File name', { minLength: 1, maxLength: 200 }), content: str('Text content', { maxLength: 900000 }), type: str('MIME type. Default text/plain.', { maxLength: 100 }), id: str('Existing file to replace', ID) }, ['folder', 'name', 'content'], W),
   t('drive_trash', 'Move a workspace file to the Drive trash.', 'google:write', { id: str('File id', ID) }, ['id'], A),
-  t('doc_create', 'Create a Google Doc or Google Sheet in the workspace from text, HTML or CSV.', 'google:write', { kind: str('What to create', { enum: ['document', 'spreadsheet'] }), name: str('Title', { minLength: 1, maxLength: 200 }), content: str('Text or HTML for a document, CSV for a spreadsheet', { maxLength: 500000 }), folder: WRITABLE }, ['kind', 'name', 'content'], W),
+  t('doc_create', 'Create a Google Doc, Sheet or Slides file in the workspace, or replace the content of one with id.', 'google:write', { kind: str('What to create', { enum: ['document', 'spreadsheet', 'presentation'] }), name: str('Title', { minLength: 1, maxLength: 200 }),
+    content: str('Text or HTML for a document, CSV for a spreadsheet. For a presentation, slides separated by a line with ---, each with its title on the first line and one point on each further line.', { maxLength: 500000 }), folder: WRITABLE, id: str('Existing file of the same kind to replace', ID) }, ['kind', 'name', 'content'], W),
 
   // Backups
   t('backup_list', 'List backups in Google Drive.', 'read'),

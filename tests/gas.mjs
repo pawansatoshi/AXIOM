@@ -2,11 +2,26 @@
 // GitHub behind UrlFetchApp. Used by tests only. Nothing here ships.
 import crypto from 'node:crypto';
 import vm from 'node:vm';
+import { crc32 } from 'node:zlib';
 import { readFileSync } from 'node:fs';
 import { engineSource } from '../scripts/build.mjs';
 
 const bytes = (v) => (Buffer.isBuffer(v) ? v : Array.isArray(v) ? Buffer.from(v.map((x) => x & 255)) : Buffer.from(String(v ?? ''), 'utf8'));
 const signed = (b) => [...b].map((x) => (x > 127 ? x - 256 : x));
+
+/** A plain ZIP without compression. */
+function zip(files) {
+  const parts = [], index = []; let at = 0;
+  for (const [name, data] of files) {
+    const n = Buffer.from(name), h = Buffer.alloc(30), c = Buffer.alloc(46), crc = crc32(data);
+    h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt32LE(crc, 14); h.writeUInt32LE(data.length, 18); h.writeUInt32LE(data.length, 22); h.writeUInt16LE(n.length, 26);
+    c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt32LE(crc, 16); c.writeUInt32LE(data.length, 20); c.writeUInt32LE(data.length, 24); c.writeUInt16LE(n.length, 28); c.writeUInt32LE(at, 42);
+    parts.push(h, n, data); index.push(c, n); at += 30 + n.length + data.length;
+  }
+  const dir = Buffer.concat(index), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10); end.writeUInt32LE(dir.length, 12); end.writeUInt32LE(at, 16);
+  return Buffer.concat([...parts, dir, end]);
+}
 
 export function makeGoogle(opts = {}) {
   const g = { clock: Date.now(), props: new Map(), cache: new Map(), files: new Map(), triggers: [], requests: [], routes: [], n: 0, failNext: null };
@@ -44,7 +59,7 @@ export function makeGoogle(opts = {}) {
     if (!f) return [404, { error: { message: 'File not found: ' + id } }];
     if (sub === 'revisions' && !rev) return { revisions: f.revs.map((r, i) => ({ id: String(i), modifiedTime: new Date(r.at).toISOString() })) };
     if (sub === 'revisions') return f.revs[Number(rev)].data;
-    if (sub === 'export') return f.data;
+    if (sub === 'export') return f.data.subarray(0, 2).equals(Buffer.from('PK')) ? f.data.toString('utf8').replace(/<[^>]*>/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&') : f.data;
     if (method === 'GET') return u.searchParams.get('alt') === 'media' ? f.data : view(f);
     if (method === 'DELETE') { g.files.delete(id); return [204, {}]; }
     if (method === 'PATCH' && up) { f.data = bytes(req.payload); f.revs.push({ at: g.clock, data: f.data }); f.modified = g.clock; return view(f); }
@@ -90,7 +105,7 @@ export function makeGoogle(opts = {}) {
       computeRsaSha256Signature: (v, pem) => signed(crypto.sign('sha256', Buffer.from(v), pem)),
       base64Encode: (v) => bytes(v).toString('base64'), base64Decode: (s) => signed(Buffer.from(s, 'base64')),
       base64EncodeWebSafe: (v) => bytes(v).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
-      newBlob: (b) => blob(bytes(b)), unzip: () => g.zip.map((f) => ({ getName: () => f.name, getBytes: () => signed(Buffer.from(f.data)) })),
+      newBlob: (b, type, name) => Object.assign(blob(bytes(b), type), { name }), zip: (blobs) => blob(zip(blobs.map((b) => [b.name, b._b]))), unzip: () => g.zip.map((f) => ({ getName: () => f.name, getBytes: () => signed(Buffer.from(f.data)) })),
     },
     UrlFetchApp: { fetch },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (t) => ({ text: t, setMimeType() { return this; } }) },

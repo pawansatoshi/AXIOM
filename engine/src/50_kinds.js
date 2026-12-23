@@ -147,6 +147,7 @@ const KINDS = {
       ctx.save((steps[steps.length - 1].ok ? 'Passed: ' : 'Failed: ') + name, { steps });
     };
     step('Drive: write, read, change and remove a file', testDrive);
+    step('Docs, Sheets and Slides: create and read back', testDocuments);
     step('Backup: create, verify and rehearse a restore', rehearseRestore);
     step('Google Cloud: read project, services and billing', () => {
       const p = cloudOverview().projects;
@@ -183,6 +184,18 @@ function testDrive() {
   } finally { Drive_.trash(id); }
   same(Drive_.meta(id).trashed, true, 'The removed file');
   return 'ok';
+}
+function testDocuments() {
+  const out = {};
+  [['document', '<h1>System test</h1><p>नमस्ते</p>', 'नमस्ते'], ['spreadsheet', 'name,value\nनमस्ते,42', 'नमस्ते,42'], ['presentation', 'First\nनमस्ते\n---\nSecond\nA & B <c>', 'A & B <c>']].forEach(([kind, content, expected]) => {
+    const f = TOOL.doc_create({ kind, name: 'System test', content });
+    try {
+      const text = TOOL.drive_read({ id: f.id }).content;
+      if (!text.includes(expected) || !text.includes('नमस्ते')) throw new AppError('test_failed', 'The ' + kind + ' does not contain its text');
+      out[kind] = 'ok';
+    } finally { Drive_.trash(f.id); }
+  });
+  return out;
 }
 /** Restores the newest state backup into spare files, compares every document, and leaves the live state alone. */
 function rehearseRestore() {

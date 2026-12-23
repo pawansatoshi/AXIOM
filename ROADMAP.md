@@ -11,7 +11,8 @@
 | 5. Google: Drive, Cloud monitoring | yes | yes, except billing status |
 | 5b. YouTube, YouTube Analytics, Gmail, in the gateway | yes | reading and drafts yes, sending no ([docs/GOOGLE.md](docs/GOOGLE.md)) |
 | 5c. Calendar, Tasks, Contacts, in the engine | code only | no, extra Google permissions are needed |
-| 5d. Slides, managing other Apps Script projects | no | no |
+| 5d. Docs, Sheets and Slides: create, replace, read | yes | in the system test |
+| 5e. Managing other Apps Script projects | no | no |
 | 6. AI routing, quotas, memory, handover | yes | Workers AI, memory and handover yes, switching between providers no |
 | 7. Schedules, retries, recovery | yes | schedules yes, recovery partly |
 | 8. Dashboard and Telegram | yes | dashboard used by the owner, Telegram not connected |
