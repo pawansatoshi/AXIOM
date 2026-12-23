@@ -40,11 +40,14 @@ jobs:
           fi
       - name: Measure waiting ideas
         if: steps.quota.outputs.ok == 'true'
+        env:
+          REHEARSE: ${{ github.event_name == 'push' }}
         run: |
-          if grep -qs '"status": "ready"' state/research.json; then
+          if [ "$REHEARSE" = true ] || grep -qs '"status": "ready"' state/research.json; then
             pip install -q ortools==9.15.6755
             docker pull -q python:3.13-slim
             g++ -O2 -march=native -o solve compute/workers/parl/job/solve.cpp
+            if [ "$REHEARSE" = true ]; then python3 compute/workers/parl/lab/lab.py rehearse --solver ./solve; fi
             python3 compute/workers/parl/lab/lab.py test state --solver ./solve
           fi
       - name: Ask the researchers

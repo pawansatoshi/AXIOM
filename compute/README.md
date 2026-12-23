@@ -56,3 +56,13 @@ ones, saves them on the `parl-state` branch and starts the next 11-hour run. The
 
 Kaggle CPU notebooks, about 240 GitHub Actions minutes a month, and this container. Google Cloud is not used: its
 billing state has not been verified, and its free machine is far smaller than a Kaggle session.
+
+## PARL lab
+
+`parl-lab.yml` runs every four hours. Free AI writes helper ideas or whole solvers for invented puzzles, and an
+isolated container without network or secrets measures them. An idea goes on to the Kaggle run only if, on held-out
+puzzles, it adds more than one more ordinary solver run. `team.json` holds the roles. One generalist working alone is
+the control group. The state is on the `lab-state` branch.
+
+The lab asks nothing while AXIOM has a provider enabled that may keep or train on prompts, because a task cannot be
+held to one provider. It also pauses when this month's estimated GitHub minutes reach the limit in the workflow.

@@ -2,6 +2,7 @@
 
 lab.py test STATE --solver ./solve   measure waiting ideas in an isolated container
 lab.py think STATE                   take the next research step with free AI
+lab.py rehearse --solver ./solve     run example.py through the real container
 lab.py baseline --solver ./solve     recompute baseline.json, after a change of puzzles or solver
 
 An idea is worth what it adds: its program joins our two baseline programs, CP-SAT looks for the shortest mix, and the
@@ -160,14 +161,29 @@ def promoted(state):
     return [{k: x[k] for k in ("id", "role", "kind", "note", "code", "result")} for x in good[:8]]
 
 
+def rehearse(solver, runner=isolated):
+    """The example idea through the real container. It must be valid on every puzzle."""
+    code = (HERE / "example.py").read_text()
+    base = json.loads((HERE / "baseline.json").read_text())
+    parts = problems.load()
+    result = measure({"kind": "solver", "code": code}, parts, base["puzzles"], solver, runner)
+    count = sum(map(len, parts.values()))
+    if result["error"] or not result["detail"].startswith(f"valid on {count} of {count} "):
+        raise SystemExit(f"rehearsal failed: {result}")
+    return f"rehearsal passed: {result}"
+
+
 def main():
     a = argparse.ArgumentParser()
-    a.add_argument("cmd", choices=["test", "think", "baseline"])
+    a.add_argument("cmd", choices=["test", "think", "baseline", "rehearse"])
     a.add_argument("state", type=Path, nargs="?")
     a.add_argument("--solver")
     a = a.parse_args()
     if a.cmd == "baseline":
         print(make_baseline(a.solver))
+        return
+    if a.cmd == "rehearse":
+        print(rehearse(a.solver))
         return
     file = a.state / "research.json"
     state = json.loads(file.read_text()) if file.exists() else research.fresh()
