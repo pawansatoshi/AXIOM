@@ -378,7 +378,7 @@ test('the system test uses Drive and GitHub, notices damage, and leaves nothing 
   const spare = () => [...g.files.values()].filter((f) => !f.trashed && /system-test\.txt|rehearsal/.test(f.name)).length;
   let r = JSON.parse(run(AGENT).result);
   assert.deepEqual(r.steps.filter((x) => !x.ok), []);
-  assert.equal(r.steps.length, 5);
+  assert.equal(r.steps.length, 6);
   assert.deepEqual(Object.keys(refs), ['main']);
   assert.equal(refs.main, 'c0');
   assert.equal(pulls[7].open, false);
@@ -391,12 +391,12 @@ test('the system test uses Drive and GitHub, notices damage, and leaves nothing 
   g.route('GET', /cloudbilling/, () => [403, { error: { message: 'Request had insufficient authentication scopes.' } }]);
   r = JSON.parse(run(AGENT).result);
   assert.equal(r.ok, true, 'the billing permission is optional');
-  assert.equal(r.steps[2].detail[0].billing_enabled, 'not permitted');
+  assert.equal(r.steps[3].detail[0].billing_enabled, 'not permitted');
   g.route('GET', /cloudbilling/, () => ({ billingEnabled: false }));
   g.zip[0].data = 'damaged';
   r = JSON.parse(run(AGENT).result);
   assert.equal(r.ok, false);
-  assert.match(r.steps[4].detail, /restored repository does not match/);
+  assert.match(r.steps[5].detail, /restored repository does not match/);
   assert.deepEqual(Object.keys(refs), ['main']);
 });
 
@@ -419,6 +419,9 @@ test('every repository is imported read-only, and new, renamed and removed ones 
   assert.equal(g.engine.call('project_list', { query: 'repo.12' }, OWNER).projects.length, 11);
   assert.equal(g.engine.call('project_list', {}, { ...AGENT, repos: ['me/Repo.3'] }).projects.length, 1, 'a limited app does not learn the names of the others');
 
+  const short = g.engine.call('project_list', {}, AGENT);
+  assert.equal(short.count, 130);
+  assert.ok(JSON.stringify(short).length < 130 * 110, 'short enough for a model');
   assert.throws(() => g.engine.call('project_bulk', { ids: ['repo-1'], can_branch: true }, AGENT), code('forbidden'));
   assert.equal(g.engine.call('project_bulk', { ids: ['repo-1', 'repo-2', 'nope'], can_branch: true, can_pr: true }, OWNER).changed, 2);
   g.engine.call('project_bulk', { ids: ['repo-9'], hidden: true }, OWNER);

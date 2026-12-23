@@ -87,8 +87,19 @@ const TOOL = {
 
   project_list(a, ctx) {
     const words = (a.query || '').toLowerCase().split(/\s+/).filter(Boolean);
-    return { projects: Object.values(readState().projects).filter((p) => (ctx.who.role === 'owner' || !p.hidden) && (!p.repo || mayUse(ctx.who, p.repo)) &&
-      words.every((w) => [p.id, p.name, p.repo, p.description].join(' ').toLowerCase().includes(w))) };
+    const owner = ctx.who.role === 'owner';
+    const found = Object.values(readState().projects).filter((p) => (owner || !p.hidden) && (!p.repo || mayUse(ctx.who, p.repo)) &&
+      words.every((w) => [p.id, p.name, p.repo, p.description].join(' ').toLowerCase().includes(w)));
+    // Agents get short rows, so that a long list fits into a model's context.
+    return { count: found.length, projects: owner ? found : found.map((p) => {
+      const o = { id: p.id, repo: p.repo, private: !!p.private, allowed: ['read'].concat(RIGHTS.filter((k) => p[k]).map((k) => k.slice(4))).join(' '), backup: !!p.backup };
+      if (p.name !== p.id && (!p.repo || p.name !== p.repo.split('/')[1])) o.name = p.name;
+      if (p.instructions) o.instructions = p.instructions;
+      if (p.archived) o.archived = true;
+      if (p.unreachable) o.unreachable = true;
+      if (words.length && p.description) o.description = p.description;
+      return o;
+    }) };
   },
   project_bulk(a) {
     return tx((s) => {
@@ -194,7 +205,7 @@ const TOOL = {
   drive_read(a) {
     const m = workspaceFile(a.id, FOLDERS);
     const base = DRIVE + '/' + a.id;
-    const text = m.mimeType === 'application/vnd.google-apps.document' ? google('GET', base + '/export?mimeType=text/plain').text
+    const text = /^application\/vnd\.google-apps\.(document|presentation)$/.test(m.mimeType) ? google('GET', base + '/export?mimeType=text/plain').text
       : m.mimeType === 'application/vnd.google-apps.spreadsheet' ? google('GET', base + '/export?mimeType=text/csv').text
       : Number(m.size) > 5e6 ? null : Drive_.read(a.id);
     if (text === null) throw new AppError('too_large', 'The file is larger than 5 MB. Open it in Drive: ' + m.webViewLink);
@@ -214,10 +225,12 @@ const TOOL = {
   },
   drive_trash(a) { const m = workspaceFile(a.id, ['datasets', 'research', 'reports', 'projects']); Drive_.trash(a.id); return { trashed: m.name }; },
   doc_create(a) {
-    const isDoc = a.kind === 'document';
-    const type = isDoc ? (/^\s*</.test(a.content) ? 'text/html' : 'text/plain') : 'text/csv';
-    const id = google('POST', DRIVE + '?fields=id', { json: { name: a.name, mimeType: 'application/vnd.google-apps.' + a.kind, parents: [Drive_.folder(a.folder || 'reports')] } }).json.id;
-    Drive_.write(id, a.content, type);
+    const type = 'application/vnd.google-apps.' + a.kind;
+    if (a.id && workspaceFile(a.id, ['datasets', 'research', 'reports', 'projects']).mimeType !== type) throw new AppError('invalid_arguments', 'That file is not a ' + a.kind);
+    const [body, from] = a.kind === 'document' ? [a.content, /^\s*</.test(a.content) ? 'text/html' : 'text/plain'] : a.kind === 'spreadsheet' ? [a.content, 'text/csv'] : [slidesFile(a.content), PPTX];
+    const id = a.id || google('POST', DRIVE + '?fields=id', { json: { name: a.name, mimeType: type, parents: [Drive_.folder(a.folder || 'reports')] } }).json.id;
+    try { Drive_.write(id, body, from); } catch (e) { if (!a.id) Drive_.trash(id); throw e; }
+    if (a.id) google('PATCH', DRIVE + '/' + id, { json: { name: a.name } });
     return { id, url: Drive_.meta(id).webViewLink };
   },
 

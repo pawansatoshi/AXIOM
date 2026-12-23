@@ -129,11 +129,43 @@ async function production() {
     assert.equal(r.connected, true);
     return { total: r.total, private: r.private, added: r.added.length, unreachable: r.unreachable.length };
   });
+  // Reads the newest daily backup. Prints counts and reasons, never the names of the owner's repositories.
+  await step('production: daily backup of the repositories', async () => {
+    const t = (await tool('task_list', { limit: 200 })).tasks.find((x) => x.kind === 'repo_backup');
+    assert.ok(t, 'no backup task yet');
+    if (t.status !== 'done') return { status: t.status, attempts: t.attempts, checkpoint: (await tool('task_get', { id: t.id })).checkpoints.at(-1)?.summary };
+    const full = (await tool('task_get', { id: t.id })).result, r = Object.values(typeof full === 'string' ? JSON.parse(full) : full);
+    return { finished: t.updated, repositories: r.length, stored: r.filter((x) => x.backup).length, empty: r.filter((x) => x.empty).length, failed: r.filter((x) => x.error).map((x) => x.error), backups: (await tool('status')).backups };
+  });
   await step('production: Drive, backup, restore rehearsal and Google Cloud, run by the schedule', async () => {
     const { id } = await tool('task_create', { kind: 'self_test', title: `Live system test ${run}`, input: status.connections.github_app ? { repo: process.env.GITHUB_REPOSITORY } : {}, max_attempts: 1 });
     for (const until = Date.now() + 9 * 60000; ;) {
       const v = await tool('task_get', { id });
       if (v.status === 'done') { const r = typeof v.result === 'string' ? JSON.parse(v.result) : v.result; assert.ok(r.ok, JSON.stringify(r.steps)); return r.steps; }
+      assert.ok(Date.now() < until && v.status !== 'failed', `${v.status} ${v.error ?? ''}`);
+      await new Promise((r) => setTimeout(r, 20000));
+    }
+  });
+  await step('production: tool lists for the OpenAI, Anthropic and Gemini formats', async () => {
+    const out = {};
+    for (const a of ['openai', 'openai-responses', 'anthropic', 'gemini']) { const r = await fetch(`${PROD}/api/v1/adapters/${a}?tools=status,task_list`, { headers: ci }); assert.equal(r.status, 200); const t = JSON.stringify(await r.json()); assert.ok(t.includes('"status"') && t.includes('"task_list"')); out[a] = t.length; }
+    return out;
+  });
+  await step('production: work of a lost worker is taken over from its checkpoint', async () => {
+    const t = await tool('task_create', { kind: 'external', title: `Live lost worker check ${run}` });
+    const a = await tool('task_claim', { id: t.id, lease_seconds: 60 });
+    await tool('task_checkpoint', { id: t.id, lease: a.lease, summary: 'then silence', state: { page: 7 } });
+    await new Promise((r) => setTimeout(r, 65000));
+    const b = await tool('task_claim', { id: t.id });
+    assert.equal(b.checkpoint.state.page, 7);
+    return { finished: (await tool('task_finish', { id: t.id, lease: b.lease, ok: true, result: 'taken over' })).status };
+  });
+  await step('production: a goal carried out by the background AI', async () => {
+    const key = `live-agent-${run}`;
+    const { id } = await tool('task_create', { kind: 'ai_agent', title: `Live AI goal ${run}`, input: { prompt: `Find out how many projects this workspace has. Save the number, digits only, with memory_save under the key "${key}". Then finish.` }, max_attempts: 2 });
+    for (const until = Date.now() + 11 * 60000; ;) {
+      const v = await tool('task_get', { id });
+      if (v.status === 'done') { const saved = (await tool('memory_read', { key })).value; const n = (await tool('project_list')).projects.length; assert.equal(Number(saved), n); return { projects: n, steps: v.checkpoints.length }; }
       assert.ok(Date.now() < until && v.status !== 'failed', `${v.status} ${v.error ?? ''}`);
       await new Promise((r) => setTimeout(r, 20000));
     }

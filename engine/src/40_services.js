@@ -257,3 +257,42 @@ function askAI(messages, opt) {
   if (!resume.length) throw new AppError('not_connected', 'No free AI provider is enabled');
   throw new QuotaPause('No free AI provider is available right now. ' + errors.join('; '), Math.min.apply(null, resume));
 }
+
+// ---- Google Slides, through Drive's own conversion, so that no further permission is needed ----
+const PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+function slidesFile(content) {
+  const slides = content.replace(/\r/g, '').split(/\n\s*---+\s*\n/).map((s) => s.split('\n').map((l) => l.trim()).filter(Boolean)).filter((s) => s.length);
+  if (!slides.length || slides.length > 100) throw new AppError('invalid_arguments', 'A presentation needs 1 to 100 slides, separated by a line with ---');
+  const esc = (t) => t.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
+  const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/', CT = 'application/vnd.openxmlformats-officedocument.';
+  const files = {};
+  const put = (path, xml) => { files[path] = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' + xml; };
+  const rels = (path, list) => put(path, '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + list.map(([id, type, target]) => '<Relationship Id="' + id + '" Type="' + REL + type + '" Target="' + target + '"/>').join('') + '</Relationships>');
+  const tree = (shapes) => '<p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>' + shapes + '</p:spTree></p:cSld>';
+  const shape = (id, kind, box, text) => '<p:sp><p:nvSpPr><p:cNvPr id="' + id + '" name="' + kind + '"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="' + kind + '"' + (kind === 'body' ? ' idx="1"' : '') + '/></p:nvPr></p:nvSpPr><p:spPr>' +
+    (box ? '<a:xfrm><a:off x="' + box[0] + '" y="' + box[1] + '"/><a:ext cx="' + box[2] + '" cy="' + box[3] + '"/></a:xfrm>' + (box[4] ? '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>' : '') : '') + '</p:spPr><p:txBody><a:bodyPr><a:normAutofit/></a:bodyPr><a:lstStyle/>' + text + '</p:txBody></p:sp>';
+  const para = (t) => '<a:p><a:r><a:rPr lang="en-US"/><a:t>' + esc(t) + '</a:t></a:r></a:p>';
+  const TITLE = [609600, 457200, 10972800, 1143000, 1], BODY = [609600, 1752600, 10972800, 4419600, 1], blank = '<a:p><a:endParaRPr lang="en-US"/></a:p>';
+  const frame = tree(shape(2, 'title', TITLE, blank) + shape(3, 'body', BODY, blank));
+  const level = (size, extra) => '<a:lvl1pPr ' + extra + '<a:defRPr sz="' + size + '"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl1pPr>';
+  put('[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' +
+    [['presentation', 'presentationml.presentation.main+xml'], ['slideMasters/slideMaster1', 'presentationml.slideMaster+xml'], ['slideLayouts/slideLayout1', 'presentationml.slideLayout+xml'], ['theme/theme1', 'theme+xml']]
+      .concat(slides.map((_s, i) => ['slides/slide' + (i + 1), 'presentationml.slide+xml'])).map(([p, t]) => '<Override PartName="/ppt/' + p + '.xml" ContentType="' + CT + t + '"/>').join('') + '</Types>');
+  rels('_rels/.rels', [['rId1', 'officeDocument', 'ppt/presentation.xml']]);
+  put('ppt/presentation.xml', '<p:presentation ' + NS + '><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>' + slides.map((_s, i) => '<p:sldId id="' + (256 + i) + '" r:id="rId' + (i + 3) + '"/>').join('') + '</p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>');
+  rels('ppt/_rels/presentation.xml.rels', [['rId1', 'slideMaster', 'slideMasters/slideMaster1.xml'], ['rId2', 'theme', 'theme/theme1.xml']].concat(slides.map((_s, i) => ['rId' + (i + 3), 'slide', 'slides/slide' + (i + 1) + '.xml'])));
+  put('ppt/slideMasters/slideMaster1.xml', '<p:sldMaster ' + NS + '>' + frame.replace('<p:cSld>', '<p:cSld><p:bg><p:bgPr><a:solidFill><a:schemeClr val="bg1"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>') + '<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst><p:txStyles><p:titleStyle>' +
+    level(3600, 'algn="l">') + '</p:titleStyle><p:bodyStyle>' + level(2000, 'marL="342900" indent="-342900" algn="l"><a:spcBef><a:spcPts val="800"/></a:spcBef><a:buFont typeface="Arial"/><a:buChar char="•"/>') + '</p:bodyStyle><p:otherStyle/></p:txStyles></p:sldMaster>');
+  rels('ppt/slideMasters/_rels/slideMaster1.xml.rels', [['rId1', 'slideLayout', '../slideLayouts/slideLayout1.xml'], ['rId2', 'theme', '../theme/theme1.xml']]);
+  put('ppt/slideLayouts/slideLayout1.xml', '<p:sldLayout ' + NS + ' type="obj" preserve="1">' + frame.replace('<p:cSld>', '<p:cSld name="Title and points">') + '<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>');
+  rels('ppt/slideLayouts/_rels/slideLayout1.xml.rels', [['rId1', 'slideMaster', '../slideMasters/slideMaster1.xml']]);
+  const colour = (n, v) => '<a:' + n + '><a:srgbClr val="' + v + '"/></a:' + n + '>', fill = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>', line = '<a:ln w="9525">' + fill + '</a:ln>', effect = '<a:effectStyle><a:effectLst/></a:effectStyle>', font = '<a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface=""/>';
+  put('ppt/theme/theme1.xml', '<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Workspace"><a:themeElements><a:clrScheme name="Workspace">' + [['dk1', '15211C'], ['lt1', 'FFFFFF'], ['dk2', '0B6E4F'], ['lt2', 'F6F7F5'], ['accent1', '0B6E4F'], ['accent2', '2F6FB0'], ['accent3', 'B7791F'], ['accent4', 'B3261E'], ['accent5', '6B4FA0'], ['accent6', '4F5D57'], ['hlink', '0B6E4F'], ['folHlink', '4F5D57']].map(([n, v]) => colour(n, v)).join('') +
+    '</a:clrScheme><a:fontScheme name="Workspace"><a:majorFont>' + font + '</a:majorFont><a:minorFont>' + font + '</a:minorFont></a:fontScheme><a:fmtScheme name="Workspace"><a:fillStyleLst>' + fill + fill + fill + '</a:fillStyleLst><a:lnStyleLst>' + line + line + line + '</a:lnStyleLst><a:effectStyleLst>' + effect + effect + effect + '</a:effectStyleLst><a:bgFillStyleLst>' + fill + fill + fill + '</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>');
+  slides.forEach((s, i) => {
+    put('ppt/slides/slide' + (i + 1) + '.xml', '<p:sld ' + NS + '>' + tree(shape(2, 'title', null, para(s[0].replace(/^#+\s*/, ''))) + shape(3, 'body', null, s.slice(1).map((l) => para(l.replace(/^[-*•]\s+/, ''))).join('') || blank)) + '<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>');
+    rels('ppt/slides/_rels/slide' + (i + 1) + '.xml.rels', [['rId1', 'slideLayout', '../slideLayouts/slideLayout1.xml']]);
+  });
+  return Utilities.zip(Object.keys(files).map((path) => Utilities.newBlob(files[path], 'application/xml', path)), 'slides.pptx').getBytes();
+}
