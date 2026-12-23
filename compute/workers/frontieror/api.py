@@ -1,7 +1,7 @@
 """Client for the official FrontierOR API. Reads the token from FRONTIEROR_TOKEN and never prints it.
 
 api.py whoami            team, track, stage, round and submissions left; no personal details
-api.py sync FOLDER       problems, public instances and checkers of the open round
+api.py sync FOLDER       problems, public instances and checkers of the open round, and the sandbox images
 """
 import io
 import json
@@ -67,6 +67,8 @@ def whoami():
 def sync(folder):
     """Save every problem as folder/<slug>/{problem.json, instances/*.json, checker/}. Returns what is there."""
     folder, found = Path(folder), {}
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "images.json").write_text(json.dumps(get("/images"), indent=1))
     for p in get("/problems"):
         slug = p["slug"]
         if Path(slug).name != slug or slug in (".", ".."):
