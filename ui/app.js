@@ -79,6 +79,9 @@ function careful(label, fn) {
 }
 const refresh = () => route();
 
+const PERMISSIONS = [['can_code', 'Autonomous coding', 'The background AI may use the permissions below by itself.'], ['can_branch', 'Branches and commits', 'Never on the default branch.'], ['can_pr', 'Pull requests', 'Open and review them.'], ['can_deploy', 'Deployments', 'Start GitHub workflows.']];
+const rights = (p) => PERMISSIONS.filter(([k]) => p[k]).map(([, n]) => t(n)).join(', ') || t('Read-only');
+
 const PAGES = {
   async home() {
     const [s, p, o] = await Promise.all([tool('status'), tool('provider_list'), api('/api/owner/overview')]);
@@ -135,18 +138,46 @@ const PAGES = {
     })];
   },
   async projects() {
-    const r = await tool('project_list');
-    const s = await tool('status');
-    const repo = input({ placeholder: 'owner/name', autocapitalize: 'off' });
-    return [h('h1', {}, t('Projects')), ...r.projects.map((p) => {
-      const rules = h('textarea', { rows: 3 }); rules.value = p.instructions;
-      const box = (label, on) => { const i = h('input', { type: 'checkbox', checked: on }); return [i, h('label', { class: 'pick' }, i, h('span', {}, label))]; };
-      const [cw, cwEl] = box(t('Agents may create branches and pull requests'), p.can_write), [bk, bkEl] = box(t('Back up to Drive every day'), p.backup);
-      return card(h('h2', {}, p.name), p.repo && h('p', {}, h('a', { href: '#repo/' + p.repo }, p.repo)), h('details', {}, h('summary', {}, t('Settings')), cwEl, bkEl, field(t('Rules for every agent'), rules), act(t('Save'), async (b) => { await tool('project_save', { id: p.id, can_write: cw.checked, backup: bk.checked, instructions: rules.value }); b.textContent = t('Saved'); })));
-    }), !r.projects.length && empty(t('No projects yet.')),
-      !s.connections.github_app ? card(h('h2', {}, 'GitHub'), h('p', {}, t('GitHub creates a private app for you. You choose which repositories it sees.')), h('a', { class: 'button', href: '/connect/github' }, t('Connect GitHub')))
-        : card(h('h2', {}, t('Add a repository')), field(t('Repository'), repo), h('p', { class: 'soft' }, t('New projects are read-only until you allow changes.')), h('div', { class: 'row' }, act(t('Add'), async () => { await tool('project_save', { id: repo.value.split('/').pop().toLowerCase().replace(/[^a-z0-9-]+/g, '-'), name: repo.value.split('/').pop(), repo: repo.value.trim() }); refresh(); }),
-          act(t('Show my repositories'), async (b) => { const l = await tool('github_repos'); b.closest('.card').append(h('ul', { class: 'list' }, l.repositories.filter((x) => !x.project).map((x) => h('li', {}, h('button', { class: 'quiet', type: 'button', onclick: () => { repo.value = x.repo; repo.focus(); } }, x.repo))))); }, 'quiet')))];
+    const [{ projects }, s] = await Promise.all([tool('project_list'), tool('status')]);
+    if (!s.connections.github_app && !projects.length) return [h('h1', {}, t('Projects')), card(h('h2', {}, 'GitHub'), h('p', {}, t('GitHub creates a private app for you. You choose which repositories it sees.')), h('a', { class: 'button', href: '/connect/github' }, t('Connect GitHub')))];
+    const chosen = new Set(), list = h('ul', { class: 'list' }), count = h('p', { class: 'soft', 'aria-live': 'polite' }), bar = h('div', {}), note = h('p', { 'aria-live': 'polite' });
+    const find = input({ type: 'search', placeholder: t('Search repositories'), 'aria-label': t('Search repositories'), autocapitalize: 'off' });
+    const views = { all: (p) => !p.hidden, private: (p) => !p.hidden && p.private, changeable: (p) => !p.hidden && PERMISSIONS.some(([k]) => p[k]), backup: (p) => !p.hidden && p.backup, unreachable: (p) => !p.hidden && p.unreachable, hidden: (p) => p.hidden };
+    const view = select([['all', t('All')], ['private', t('Private')], ['changeable', t('Agents may change')], ['backup', t('Backed up')], ['unreachable', t('No longer reachable')], ['hidden', t('Removed')]], { 'aria-label': t('Show') });
+    const shown = () => { const words = find.value.toLowerCase().split(/\s+/).filter(Boolean); return projects.filter((p) => views[view.value](p) && words.every((w) => [p.name, p.repo, p.description, p.language].join(' ').toLowerCase().includes(w))).sort((x, y) => String(y.pushed || '').localeCompare(String(x.pushed || ''))); };
+    const draw = () => {
+      const rows = shown();
+      count.textContent = rows.length + ' / ' + projects.filter((p) => !p.hidden).length + ' ' + t('repositories') + (chosen.size ? ' · ' + chosen.size + ' ' + t('selected') : '');
+      list.replaceChildren(...rows.map((p) => h('li', { class: 'choose' }, h('input', { type: 'checkbox', checked: chosen.has(p.id), 'aria-label': p.name, onchange: (e) => { if (e.target.checked) chosen.add(p.id); else chosen.delete(p.id); draw(); } }),
+        h('a', { href: '#project/' + p.id }, h('b', {}, p.name), h('span', { class: 'soft' }, [p.repo && t(p.private ? 'Private' : 'Public'), rights(p), p.backup && t('Backed up'), p.archived && t('Archived'), p.unreachable && t('No longer reachable')].filter(Boolean).join(' · '))))));
+      bar.hidden = !chosen.size;
+    };
+    find.addEventListener('input', draw); view.addEventListener('change', () => { chosen.clear(); draw(); });
+    const change = select([['can_code:1', t('Allow') + ': ' + t('Autonomous coding')], ['can_branch:1', t('Allow') + ': ' + t('Branches and commits')], ['can_pr:1', t('Allow') + ': ' + t('Pull requests')], ['can_deploy:1', t('Allow') + ': ' + t('Deployments')], ['read', t('Make read-only')], ['backup:1', t('Back up to Drive every day')], ['backup:0', t('Stop backups')], ['hidden:1', t('Remove from workspace')], ['hidden:0', t('Add back')]], { 'aria-label': t('Change') });
+    bar.append(card(h('h2', {}, t('Change the selected repositories')), change, careful(t('Apply'), async () => {
+      const [k, v] = change.value.split(':');
+      await tool('project_bulk', Object.assign({ ids: [...chosen] }, k === 'read' ? Object.fromEntries(PERMISSIONS.map(([x]) => [x, false])) : { [k]: v === '1' })); refresh();
+    })));
+    const sync = act(t(projects.some((p) => p.github_id) ? 'Sync now' : 'Import all repositories'), async () => {
+      const r = await tool('github_sync');
+      if (!r.connected) throw new Error(t('Connect GitHub first.'));
+      if (r.added.length || r.renamed.length || r.unreachable.length) return refresh();
+      note.textContent = t('Everything is up to date.');
+    });
+    draw();
+    return [h('h1', {}, t('Projects')), h('p', { class: 'soft' }, t('New repositories appear here by themselves within an hour. They are read-only until you allow more.') + (s.scheduler.repositories_synced ? ' ' + t('Last sync') + ': ' + when(s.scheduler.repositories_synced) + '.' : '')),
+      sync, note, find, view, h('div', { class: 'row' }, h('button', { class: 'quiet', type: 'button', onclick: () => { shown().forEach((p) => chosen.add(p.id)); draw(); } }, t('Select all shown')), h('button', { class: 'quiet', type: 'button', onclick: () => { chosen.clear(); draw(); } }, t('Clear selection'))), count, bar, list, !projects.length && empty(t('No projects yet.'))];
+  },
+  async project(id) {
+    const p = (await tool('project_list')).projects.find((x) => x.id === id);
+    if (!p) return [back('projects', t('Projects')), empty(t('No projects yet.'))];
+    const rules = h('textarea', { rows: 4, maxlength: 8000 }); rules.value = p.instructions;
+    const boxes = PERMISSIONS.concat([['backup', 'Back up to Drive every day']]).map(([k, label, hint]) => { const i = h('input', { type: 'checkbox', checked: !!p[k] }); return [k, i, h('label', { class: 'pick' }, i, h('span', {}, t(label), hint && h('span', { class: 'soft' }, t(hint))))]; });
+    return [back('projects', t('Projects')), h('h1', {}, p.name), p.description && h('p', {}, p.description), p.unreachable && h('p', { class: 'err' }, t('GitHub no longer shows this repository to the workspace. It was deleted, or access was removed.')),
+      p.repo && card(fact(t('Repository'), p.repo), fact(t('Visibility'), t(p.private ? 'Private' : 'Public')), p.language && fact(t('Language'), p.language), p.pushed && fact(t('Last change'), when(p.pushed)), !p.hidden && !p.unreachable && h('a', { class: 'button', href: '#repo/' + p.repo }, t('Open the repository'))),
+      p.hidden ? act(t('Add back'), async () => { await tool('project_bulk', { ids: [id], hidden: false }); refresh(); })
+        : [card(h('h2', {}, t('What agents may do')), h('p', { class: 'soft' }, t('Reading is always allowed. Merging and deployments also ask you each time.')), ...boxes.map((b) => b[2]), field(t('Rules for every agent'), rules), act(t('Save'), async (b) => { await tool('project_save', Object.assign({ id, instructions: rules.value }, Object.fromEntries(boxes.map(([k, i]) => [k, i.checked])))); b.textContent = t('Saved'); })),
+          careful(t('Remove from workspace'), async () => { await tool('project_bulk', { ids: [id], hidden: true }); location.hash = 'projects'; }), h('p', { class: 'soft' }, t('This only hides it from agents here. Nothing changes on GitHub.'))]];
   },
   async repo(...path) {
     const repo = path.slice(0, 2).join('/'), dir = path.slice(2).join('/');
@@ -207,7 +238,7 @@ const PAGES = {
   },
   async check() {
     const { projects } = await tool('project_list');
-    const repo = select([['', t('Without GitHub')]].concat(projects.filter((p) => p.repo && p.can_write).map((p) => [p.repo, p.repo])));
+    const repo = select([['', t('Without GitHub')]].concat(projects.filter((p) => p.repo && p.can_branch && p.can_pr && !p.hidden).map((p) => [p.repo, p.repo])));
     return [back('more', t('More')), h('h1', {}, t('System test')), h('p', {}, t('Tests Drive, backup and restore, and Google Cloud with your real account. It also runs by itself every week.')),
       card(field(t('Repository'), repo), h('p', { class: 'soft' }, t('With a repository it makes a test branch and a pull request, then closes and deletes them. Your default branch is not touched.')),
         act(t('Start'), async () => { const r = await tool('task_create', { kind: 'self_test', title: 'System test', input: repo.value ? { repo: repo.value } : {}, max_attempts: 1 }); location.hash = 'task/' + r.id; }))];
@@ -236,7 +267,7 @@ async function route() {
   const mine = ++visit;
   const [name, ...rest] = (location.hash.slice(1) || 'home').split('/').map(decodeURIComponent);
   const key = Object.hasOwn(PAGES, name) ? name : 'home';
-  const tab = { task: 'tasks', schedules: 'tasks', repo: 'projects', file: 'files' }[key] || (['home', 'tasks', 'approvals', 'projects', 'files'].includes(key) ? key : 'more');
+  const tab = { task: 'tasks', schedules: 'tasks', repo: 'projects', project: 'projects', file: 'files' }[key] || (['home', 'tasks', 'approvals', 'projects', 'files'].includes(key) ? key : 'more');
   for (const a of root.querySelectorAll('nav a')) if (a.dataset.k === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   body.classList.add('busy');
   if (!body.firstChild) body.append(h('p', { class: 'soft' }, t('Loading from Google…')));
@@ -248,7 +279,7 @@ async function route() {
   // A slower answer for a page the owner already left is dropped.
   if (mine !== visit) return;
   body.classList.remove('busy');
-  body.replaceChildren(...kids.flat().filter(Boolean));
+  body.replaceChildren(...kids.flat(2).filter(Boolean));
   if (key === 'tasks') body.querySelector('select').value = rest[0] || '';
 }
 window.addEventListener('hashchange', () => { if (body && overview && overview.engine) { window.scrollTo(0, 0); route(); } });
@@ -296,6 +327,50 @@ const HI = {
   "YouTube: see channel and audience numbers": "YouTube: चैनल और दर्शकों के आँकड़े देखना",
   "Gmail: search and read your mail": "Gmail: आपके ईमेल खोजना और पढ़ना",
   "Gmail: write drafts, and ask you before sending": "Gmail: ड्राफ़्ट लिखना, और भेजने से पहले आपसे पूछना",
+  "Search repositories": "रिपॉज़िटरी खोजें",
+  "Private": "निजी",
+  "Public": "सार्वजनिक",
+  "Agents may change": "एजेंट बदल सकते हैं",
+  "Backed up": "बैकअप चालू",
+  "No longer reachable": "अब पहुँच में नहीं",
+  "Removed": "हटाए गए",
+  "Show": "दिखाएँ",
+  "repositories": "रिपॉज़िटरी",
+  "selected": "चुने गए",
+  "Archived": "आर्काइव",
+  "Allow": "अनुमति दें",
+  "Autonomous coding": "अपने आप कोडिंग",
+  "Branches and commits": "ब्रांच और कमिट",
+  "Pull requests": "पुल रिक्वेस्ट",
+  "Deployments": "डिप्लॉयमेंट",
+  "Make read-only": "सिर्फ़ पढ़ने योग्य बनाएँ",
+  "Stop backups": "बैकअप बंद करें",
+  "Remove from workspace": "वर्कस्पेस से हटाएँ",
+  "Add back": "वापस जोड़ें",
+  "Change": "बदलाव",
+  "Change the selected repositories": "चुनी हुई रिपॉज़िटरी बदलें",
+  "Apply": "लागू करें",
+  "Sync now": "अभी सिंक करें",
+  "Import all repositories": "सभी रिपॉज़िटरी जोड़ें",
+  "Connect GitHub first.": "पहले GitHub जोड़ें।",
+  "Everything is up to date.": "सब कुछ अद्यतन है।",
+  "New repositories appear here by themselves within an hour. They are read-only until you allow more.": "नई रिपॉज़िटरी एक घंटे के अंदर अपने आप यहाँ आ जाती हैं। आपकी अनुमति तक वे सिर्फ़ पढ़ी जा सकती हैं।",
+  "Last sync": "पिछला सिंक",
+  "Select all shown": "दिख रही सभी चुनें",
+  "Clear selection": "चयन हटाएँ",
+  "GitHub no longer shows this repository to the workspace. It was deleted, or access was removed.": "GitHub अब यह रिपॉज़िटरी वर्कस्पेस को नहीं दिखाता। यह हटा दी गई है या पहुँच बंद कर दी गई है।",
+  "Visibility": "दृश्यता",
+  "Language": "भाषा",
+  "Last change": "पिछला बदलाव",
+  "Open the repository": "रिपॉज़िटरी खोलें",
+  "What agents may do": "एजेंट क्या कर सकते हैं",
+  "Reading is always allowed. Merging and deployments also ask you each time.": "पढ़ने की अनुमति हमेशा है। मर्ज और डिप्लॉयमेंट के लिए हर बार आपसे पूछा जाता है।",
+  "This only hides it from agents here. Nothing changes on GitHub.": "यह इसे सिर्फ़ यहाँ के एजेंटों से छिपाता है। GitHub पर कुछ नहीं बदलता।",
+  "The background AI may use the permissions below by itself.": "बैकग्राउंड AI नीचे की अनुमतियाँ अपने आप इस्तेमाल कर सकता है।",
+  "Never on the default branch.": "मुख्य ब्रांच पर कभी नहीं।",
+  "Open and review them.": "उन्हें खोलना और उनकी समीक्षा करना।",
+  "Start GitHub workflows.": "GitHub वर्कफ़्लो शुरू करना।",
+  "Read-only": "सिर्फ़ पढ़ना",
   "System test": "सिस्टम जाँच",
   "Without GitHub": "GitHub के बिना",
   "Tests Drive, backup and restore, and Google Cloud with your real account. It also runs by itself every week.": "आपके असली खाते से Drive, बैकअप, रीस्टोर और Google Cloud की जाँच करता है। यह हर हफ़्ते अपने आप भी चलता है।",
