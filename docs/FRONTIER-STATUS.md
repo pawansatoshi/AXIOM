@@ -13,8 +13,18 @@ Tests: `python3 -m unittest discover -s compute/tests`.
 
 | What | Result | Evidence |
 |---|---|---|
-| PARL: evolved settings vs current worker, equal CPU budget, 60 real puzzles | pending, the first run is started by the push of this branch | `frontier-state` branch, "Frontier bench" workflow runs |
-| Same harness on 12 invented puzzles, 12 s per puzzle and arm, 4 cores in a Claude container | 4 better, 4 worse online; 2 better, 2 worse held out. No conclusion: far too small | local run, 2026-12-23 |
+| Benchmark 1, PARL, 60 real puzzles, 180 CPU s per puzzle and arm, 4 Kaggle cores, seed 1, 1962 solver runs, 91 min | **Online (40 puzzles): no difference.** Evolved better on 16, worse on 15, 9 ties; total 93 instructions longer, 95% interval of the mean -6.1 to +0.8. **Held out (20 puzzles): evolved worse.** Better on 3, worse on 16, total 181 longer, interval -16.9 to -3.9, sign test p = 0.004 | [collect run 51364024597](https://github.com/pawansatoshi/AXIOM/actions/runs/51364024597), `frontier-state` branch, report 2f0ea4ac3acb458a |
+| Programs found by benchmark 1 | 29 puzzles got programs shorter than the saved best (22 online, 7 held out; 14 from the evolved arm, 15 from the baseline). All were replayed again and merged: saved best 172190 to 172062 | `parl-state` commit 0d51b85 |
+| Benchmark 2 | started with the changes below | `frontier-state` branch |
+
+What benchmark 1 taught, and what changed for benchmark 2:
+* A puzzle is scored by the best of many runs, so the diversity of settings matters more than one best setting.
+  The frozen phase used one best genome per cluster, most of them measured once. It now samples among the niche
+  elites measured at least twice and keeps 30% random settings.
+* Genomes were credited for length against the saved best. They are now credited against the arm's own best so far,
+  which is what best-of-runs rewards.
+* The evolved-settings skill stays `proposed`: it has not shown a gain.
+* Same-machine comparison on 12 invented puzzles, before benchmark 1, showed nothing either way and is not evidence.
 
 ## Campaign deadlines, checked 2026-12-23
 

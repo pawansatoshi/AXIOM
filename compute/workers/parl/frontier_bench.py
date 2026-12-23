@@ -31,6 +31,7 @@ import ideas  # noqa: E402
 import worker  # noqa: E402
 from frontier import bench, evolve  # noqa: E402
 
+FRESH_SHARE = 0.3
 BK = ["8,4,2,1", "12,5,2,1", "16,6,3,1", "6,3,2,1", "24,8,3,1"]
 
 
@@ -132,12 +133,22 @@ class Bench:
         return arm, i, genome, n, prog, sec
 
     def frozen_pick(self, island):
-        """Held-out phase: the best learned genomes of the puzzle's island, or of all islands if it is new."""
-        names = [island] if island in self.search.islands else sorted(self.search.islands)
-        best = [b for x in names if (b := self.search.best(x, min_n=2)) or (b := self.search.best(x))]
-        if not best:
+        """Held-out phase: a portfolio, not one winner. Programs are judged best-of-runs, so diverse settings matter.
+
+        Picks uniformly among the island's niche elites that were measured at least twice, keeps 30% random
+        settings, and falls back to the elites of all islands for a cluster it has not seen.
+        Benchmark 1 (2026-12-23) froze single best genomes measured once each and lost 3 to 16 on held-out puzzles.
+        """
+        if self.rng.random() < FRESH_SHARE:
             return Settings().random(self.rng)
-        return self.rng.choice(sorted(best, key=lambda b: b["mean"])[:3])["genome"]
+        names = [island] if island in self.search.islands else sorted(self.search.islands)
+        pool = []
+        for x in names:
+            isl = self.search.islands[x]
+            pool += [k for k in isl["elites"].values() if k in isl["pop"] and isl["pop"][k]["n"] >= 2]
+        if not pool:
+            return Settings().random(self.rng)
+        return json.loads(self.rng.choice(sorted(set(pool))))
 
     def phase(self, panel, frozen):
         arms = ("baseline", "evolved")
@@ -172,6 +183,7 @@ class Bench:
                     spent[k] += sec
                     runs[k] += 1
                     ref = self.ref[i]
+                    before = best[k] if best[k] is not None else self.ref[i]
                     if n is not None and (best[k] is None or n < best[k]):
                         best[k] = n
                     if n is not None and n < ref:
@@ -179,7 +191,8 @@ class Bench:
                             if i not in self.improved or n < len(self.improved[i]["program"]):
                                 self.improved[i] = {"program": prog, "arm": arm, "phase": "held_out" if frozen else "online"}
                     if genome is not None and not frozen:
-                        ratio = n / ref if n is not None else 1.5
+                        # Credit for reaching the arm's own best so far, which is what best-of-runs rewards.
+                        ratio = n / before if n is not None else 1.5
                         with self.lock:
                             self.search.tell(cluster(self.P[i], i in self.hubs), genome, [ratio, math.log10(sec + 1)])
                     self.log.append([arm, i, n, round(sec, 2)])

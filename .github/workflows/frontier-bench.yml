@@ -1,6 +1,7 @@
 # AXIOM frontier benchmark on PARL: evolutionary solver search against the current worker at an equal CPU budget,
 # in its own private Kaggle CPU notebook next to the real run, which it does not touch.
-# Start or collect: change compute/frontier/requests/bench.txt and push, or run this workflow by hand.
+# Every four hours it collects a finished run, merges shorter programs and starts the next run with the next seed,
+# up to MAX_BENCH runs in compute/workers/parl/cloud_cycle.py. Also on a push to compute/frontier/requests/bench.txt.
 # Reports go to the frontier-state branch. Shorter programs, replayed, are merged into parl-state like any other run.
 name: Frontier bench
 on:
@@ -40,11 +41,10 @@ jobs:
           else
             git worktree add -q --orphan -b frontier-state fstate
           fi
-      - name: Start or collect the benchmark
+      - name: Collect a finished benchmark
         env:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
-          RESTART: ${{ (inputs.restart || contains(github.event.head_commit.message, '[restart]')) && '--restart' || '' }}
-        run: python3 compute/workers/parl/cloud_cycle.py bench state results --results fstate $RESTART
+        run: python3 compute/workers/parl/cloud_cycle.py bench state results --results fstate --collect-only
       - name: Save the report
         run: |
           git config --global user.name "github-actions[bot]"
@@ -69,6 +69,13 @@ jobs:
             sleep 20
           done
           exit 1
+      - name: Start the next benchmark run from the newest saved programs
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          RESTART: ${{ (inputs.restart || contains(github.event.head_commit.message, '[restart]')) && '--restart' || '' }}
+        run: |
+          git -C state fetch -q --depth 1 origin parl-state && git -C state reset -q --hard FETCH_HEAD
+          python3 compute/workers/parl/cloud_cycle.py bench state results --results fstate $RESTART
       - uses: actions/upload-artifact@v4
         if: always()
         with:

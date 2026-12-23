@@ -33,6 +33,7 @@ JOB = HERE / "job"
 COMPETITION = "santa-2026"
 TITLE, TRIAL = "Santa 2026 optimizer worker", "Santa 2026 worker trial"
 BENCH = "AXIOM frontier bench"
+MAX_BENCH = 8  # runs before the chain stops by itself; restart continues
 BENCH_ARGS = "--panel 40 --heldout 20 --seconds 180"  # 60 puzzles x 2 arms x 180 s on 4 cores: about 1.5 hours
 PACKAGES = "Santa 2026 offline packages"
 WHEELS = ["ortools==9.15.6755", "absl-py", "immutabledict"]
@@ -182,7 +183,7 @@ def trial(state, out, restart=False):
     return f"trial {now}\n{load_json(out / 'ideas.json')}\n{log[-3000:]}"
 
 
-def bench(state, out, results, restart=False):
+def bench(state, out, results, restart=False, collect_only=False):
     """The frontier benchmark in its own private notebook, next to the real run. Never replaces a better program."""
     owner = kaggle.username()
     slug = f"{owner}/{BENCH.lower().replace(' ', '-')}"
@@ -201,21 +202,25 @@ def bench(state, out, results, restart=False):
             return f"bench {now}, no report; run with restart to try again\n" + (
                 (out / "kernel.log").read_text()[-3000:] if (out / "kernel.log").exists() else "")
         key = hashlib.sha256(json.dumps(report, sort_keys=True).encode()).hexdigest()[:16]
-        if key in done:
-            return f"bench result {key} was already collected; run with restart for a new one"
-        improved = load_json(out / "improved.json")
-        (results / f"improved-{key}.json").write_text(json.dumps(improved, separators=(",", ":")) + "\n")
-        summary = {"key": key, "kaggle": now, "collected": datetime.datetime.now(datetime.timezone.utc).isoformat(
-            timespec="seconds"), "shorter_programs": len(improved),
-            **{p: report[p]["compare"] for p in ("online", "held_out") if p in report},
-            **{k: report.get(k) for k in ("seed", "cpus", "seconds_per_puzzle", "evaluations", "wall_seconds",
-                                          "learned", "beat_reference")}}
-        (results / f"bench-{key}.json").write_text(json.dumps(summary, indent=1) + "\n")
-        (results / "collected.json").write_text(json.dumps({**done, key: summary["collected"]}, indent=1) + "\n")
-        return f"collected bench {key} with {len(improved)} programs shorter than the start; absorb merges them"
-    if now != "NONE" and done and not restart:
-        return "bench was collected; run with restart for a new one"
-    seed = len(done) + 1
+        if key in done and len(done) >= MAX_BENCH:
+            return f"bench result {key} was already collected and {MAX_BENCH} runs are done; restart for more"
+        if key not in done:
+            improved = load_json(out / "improved.json")
+            (results / f"improved-{key}.json").write_text(json.dumps(improved, separators=(",", ":")) + "\n")
+            summary = {"key": key, "kaggle": now, "collected": datetime.datetime.now(datetime.timezone.utc).isoformat(
+                timespec="seconds"), "shorter_programs": len(improved),
+                **{p: report[p]["compare"] for p in ("online", "held_out") if p in report},
+                **{k: report.get(k) for k in ("seed", "cpus", "seconds_per_puzzle", "evaluations", "wall_seconds",
+                                              "learned", "beat_reference")}}
+            (results / f"bench-{key}.json").write_text(json.dumps(summary, indent=1) + "\n")
+            (results / "collected.json").write_text(json.dumps({**done, key: summary["collected"]}, indent=1) + "\n")
+            done = {**done, key: summary["collected"]}
+            print(f"collected bench {key} with {len(improved)} programs shorter than the start; absorb merges them")
+        if len(done) >= MAX_BENCH:
+            return f"{len(done)} benchmark runs are done; run with restart for more"
+    if collect_only:
+        return "collected" if now != "NONE" else "no bench yet"
+    seed = len(done) + 1  # the next run starts by itself, so research goes on without anyone online
     command = ("set -e; g++ -O2 -march=native -o solve solve.cpp; "
                "P=$(find /kaggle/input -name puzzles.csv | head -1); "
                f"python3 frontier_bench.py --puzzles \"$P\" --solver ./solve --programs best.csv.xz --hubs hubs.json "
@@ -260,6 +265,7 @@ def main():
     a.add_argument("--seconds", type=int, default=LONG)
     a.add_argument("--restart", action="store_true")
     a.add_argument("--results", type=Path, help="bench: the folder that keeps benchmark reports")
+    a.add_argument("--collect-only", action="store_true", help="bench: collect a finished run but start none")
     a = a.parse_args()
     if not os.environ.get("KAGGLE_API_TOKEN"):
         raise SystemExit("add the repository secret KAGGLE_API_TOKEN first")
@@ -273,7 +279,7 @@ def main():
         return
     a.out = a.out[0] if a.out else None
     if a.cmd == "bench":
-        print(bench(a.state, a.out, a.results, a.restart))
+        print(bench(a.state, a.out, a.results, a.restart, a.collect_only))
         return
     if a.cmd == "trial":
         print(trial(a.state, a.out, a.restart))
