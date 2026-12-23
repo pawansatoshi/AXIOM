@@ -12,7 +12,7 @@ Sign in with the workspace passphrase when asked, and choose whether the app may
 | Claude Desktop, Cowork | Expected to work, not tried yet |
 | ChatGPT | **Proven live** with OAuth and a YouTube call, 2026-12-23 |
 | Claude Code | **Proven live** on staging with an API key |
-| Gemini CLI, free | Connects in a local test with the real client. A live check on staging is part of "Live checks". |
+| Gemini CLI, free | **Proven on staging** with the real client, version 0.74.1, 2026-12-23. Listing it as connected needs no Google account; chatting in it needs your own Google sign-in. |
 | Codex | Expected to work, not tried yet |
 | OpenAI, Anthropic and Gemini function calling | Tool lists are generated and tested for shape only |
 
