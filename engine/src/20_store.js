@@ -103,6 +103,7 @@ function tx(fn) {
     const before = JSON.stringify(s);
     const out = fn(s);
     if (JSON.stringify(s) !== before) Docs_.write('state/state', s);
+    props().setProperty('due', String(nextDue(s)));
     return out;
   });
 }

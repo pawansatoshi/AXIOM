@@ -123,6 +123,15 @@ async function production() {
     await assert.rejects(tool('task_finish', { id: t.id, lease: a.lease, ok: true }), (e) => e.code === 'lease_lost');
     return { finished: (await tool('task_finish', { id: t.id, lease: b.lease, ok: true, result: 'handover verified' })).status };
   });
+  await step('production: Drive, backup, restore rehearsal and Google Cloud, run by the schedule', async () => {
+    const { id } = await tool('task_create', { kind: 'self_test', title: `Live system test ${run}`, max_attempts: 1 });
+    for (const until = Date.now() + 9 * 60000; ;) {
+      const v = await tool('task_get', { id });
+      if (v.status === 'done') { const r = typeof v.result === 'string' ? JSON.parse(v.result) : v.result; assert.ok(r.ok, JSON.stringify(r.steps)); return r.steps; }
+      assert.ok(Date.now() < until && v.status !== 'failed', `${v.status} ${v.error ?? ''}`);
+      await new Promise((r) => setTimeout(r, 20000));
+    }
+  });
   await step('production: work done by Google\'s own schedule', async () => {
     const t = await tool('task_create', { kind: 'ai_prompt', title: `Live schedule check ${run}`, input: { prompt: 'Reply with the single word: ready' } });
     const until = Date.now() + 8 * 60000;

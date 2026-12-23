@@ -25,15 +25,28 @@ Google lets a client have two secrets, so nothing has to stop. ([Google's steps]
 4. After a day without problems, delete the old secret.
 5. If a refresh token was exposed too, remove the app at [myaccount.google.com/connections](https://myaccount.google.com/connections) and connect again. That ends every old token.
 
-## Access that ends after seven days
+## Make the access permanent
 
-While the app's publishing status is **Testing**, Google ends each consent after seven days. The workspace shows the date if this applies. To stop it:
+While the app's publishing status is **Testing**, Google ends each consent after seven days. No program can prevent that. Publishing the app does. The setup page shows these steps too, under **Make the access permanent**.
 
-1. In [Branding](https://console.cloud.google.com/auth/branding), fill in the home page `https://uaiw.pawansatoshi.workers.dev/about`, the privacy page `https://uaiw.pawansatoshi.workers.dev/privacy`, and the authorized domain `pawansatoshi.workers.dev`.
-2. In [Audience](https://console.cloud.google.com/auth/audience), tap **Publish app**.
-3. Reconnect YouTube and Gmail once.
+1. In [Branding](https://console.cloud.google.com/auth/branding), fill in the app name, support email and contact email. Add the authorized domain `pawansatoshi.workers.dev` first, then:
+   - Home page `https://uaiw.pawansatoshi.workers.dev/about`
+   - Privacy policy `https://uaiw.pawansatoshi.workers.dev/privacy`
+   - Terms of service `https://uaiw.pawansatoshi.workers.dev/terms`
+2. In [Audience](https://console.cloud.google.com/auth/audience), tap **Publish app**. The status must say **In production**.
+3. Reconnect YouTube and Gmail once at `https://uaiw.pawansatoshi.workers.dev/connect/google`. The page must then say **This access has no end date**.
 
-Verification by Google is not needed for fewer than 100 users, but the "not verified" warning stays. ([source](https://support.google.com/cloud/answer/13464323)) In October 2026 several people reported that the Publish button stayed off for private apps. Missing Branding fields were the reason Google named. This has not been tried here yet.
+If Google asks for proof that you own the site, choose HTML tag in [Search Console](https://search.google.com/search-console/welcome) for `https://uaiw.pawansatoshi.workers.dev/`, and paste the tag on the setup page.
+
+Verification by Google is not needed for fewer than 100 users, but the "not verified" warning stays. ([source](https://support.google.com/cloud/answer/13464323)) In late 2026 several people reported that the Publish button stayed off until Branding was complete.
+
+## Renewal, checks and recovery
+
+- Access tokens last about an hour. The gateway renews them when needed, and once more if Google refuses one. Refresh tokens are stored encrypted (AES-256-GCM).
+- Every six hours the gateway renews each connection and makes one small real request. This also keeps Google from counting a token as unused, which happens after six months.
+- After a temporary failure the token is kept and tried again after half an hour. After three failures, when Google ends a consent, or three days before a known end date, the dashboard shows it, and Telegram too if you connected it.
+- "Live checks" tests a real renewal. Once its workflow is on the default branch it runs daily, and GitHub mails you if it fails.
+- Google still ends access if you remove the app, or change your Google password (for Gmail). Then one tap on Reconnect is needed.
 
 ## Tools
 

@@ -44,15 +44,7 @@ function setup(config, url) {
   p.setProperty('gateway', config.gateway);
   FOLDERS.forEach((f) => Drive_.folder(f));
   if (config.cloudProject && !p.getProperty('cloud_projects')) p.setProperty('cloud_projects', config.cloudProject);
-  tx((s) => {
-    const add = (id, kind, title, every, input) => { if (!s.schedules[id]) s.schedules[id] = { kind, title, input: input || {}, project: null, every, enabled: true, last: null, next: now() }; };
-    add('state-backup', 'state_backup', 'Back up workspace state', 1440);
-    add('repo-backup', 'repo_backup', 'Back up project repositories', 1440);
-    add('cloud-monitor', 'cloud_monitor', 'Check Google Cloud billing and services', 720);
-    add('daily-report', 'daily_report', 'Daily summary', 1440);
-    // 02:30 UTC is 08:00 in India.
-    if (!s.schedules['daily-report'].last) s.schedules['daily-report'].next = Math.floor(now() / 864e5) * 864e5 + 2.5 * 36e5 + (now() % 864e5 > 2.5 * 36e5 ? 864e5 : 0);
-  });
+  tx(ensureSchedules);
   ensureTrigger();
   if (url) {
     const key = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');

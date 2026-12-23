@@ -146,11 +146,11 @@ export const privacy = async (env: Env) => page("AXIOM Privacy Policy", `<p clas
 <li><b>Google Drive, Apps Script and Cloud</b>: a separate script in the owner's own Google account stores workspace files that it created itself, runs scheduled tasks, and reads which Cloud projects and services exist.</li></ul>
 <p>AXIOM uses YouTube API Services. By using them you are also covered by the <a href="https://policies.google.com/privacy">Google Privacy Policy</a>.</p>
 <h2>How it is used</h2><p>Data is fetched when the owner, or an AI app that the owner allowed, asks for it. It is used only to answer that request. It is not sold, not used for advertising, not used to judge creditworthiness, and not used by AXIOM to train AI models. No other person reads it.</p>
-<h2>Who receives it</h2><p>The answer goes to the AI app that asked, for example ChatGPT by OpenAI or Claude by Anthropic. The owner chooses which apps may connect, and separately for each app whether it may use YouTube, read Gmail or write drafts. Those apps handle the data under their own terms. The service runs on Cloudflare. No one else receives data, unless the law requires it.</p>
+<h2>Who receives it</h2><p>The answer goes to the AI app that asked, for example ChatGPT by OpenAI or Claude by Anthropic. The owner chooses which apps may connect, and separately for each app whether it may use YouTube, read Gmail or write drafts. Those apps handle the data under their own terms. The service, its database and its background AI tasks run on Cloudflare. If the owner connects GitHub or Telegram, project files and notices go there. No one else receives data, unless the law requires it.</p>
 <h2>What is stored</h2>
 <ul><li>Google access and refresh tokens and the OAuth client secret, encrypted with AES-256-GCM.</li>
 <li>The name of the connected YouTube channel and the address of the connected mailbox, and when each connection was made and checked.</li>
-<li>The text of an email that waits for approval, encrypted. It is deleted after the decision, or within about a day after it expires at three days.</li>
+<li>The text of an email that waits for approval, encrypted. It is deleted after the decision, or within about a day after the request expires. A record of the decision, without the text, is kept for about 90 days.</li>
 <li>A log of which app used which tool and when, without content, kept for about 180 days.</li>
 <li>Whatever the owner or an allowed app chooses to save as a note, task or file. This is kept in the owner's Google Drive until it is deleted there.</li></ul>
 <p>Mail and YouTube statistics are otherwise not stored.</p>

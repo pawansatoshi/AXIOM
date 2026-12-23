@@ -15,13 +15,13 @@ test('setup creates the Drive folders, one trigger and the default schedules, an
   assert.equal(g.triggers[0].every, 5);
   assert.equal([...g.files.values()].filter((f) => f.name === 'AI Autonomous Workspace').length, 1);
   assert.equal([...g.files.values()].filter((f) => f.mimeType.endsWith('folder')).length, 11);
-  assert.deepEqual(Object.keys(g.engine.readState().schedules).sort(), ['cloud-monitor', 'daily-report', 'repo-backup', 'state-backup']);
+  assert.deepEqual(Object.keys(g.engine.readState().schedules).sort(), ['cloud-monitor', 'daily-report', 'repo-backup', 'self-test', 'state-backup']);
   assert.match(g.key, /^[0-9a-f]{64}$/);
 });
 
 test('scheduled work runs from the trigger alone and writes its results to Drive', () => {
   const g = makeGoogle().install();
-  g.engine.tx((s) => { s.schedules['cloud-monitor'].enabled = false; });
+  g.engine.tx((s) => { s.schedules['cloud-monitor'].enabled = false; s.schedules['self-test'].enabled = false; });
   g.engine.tick('trigger', 300000);
   const s = g.engine.readState();
   assert.equal(s.backups.length, 1);
@@ -322,6 +322,72 @@ test('a repository backup goes to Drive without leaking the token, and restores 
   assert.match(branch, /^refs\/heads\/restore\//);
   assert.equal(out.files, 1);
   assert.equal(out.skipped.length, 1);
+});
+
+test('an idle run does not touch Drive, and new work ends the idling', () => {
+  const g = ready();
+  while (!g.engine.tick('trigger', 300000).idle);
+  const before = g.requests.length;
+  g.pass(5 * 60000);
+  assert.equal(g.engine.tick('trigger', 300000).idle, true);
+  assert.equal(g.requests.length, before);
+  assert.ok(g.engine.call('status', {}, READER).scheduler.healthy, 'the heartbeat goes on');
+  g.engine.call('task_create', { kind: 'state_backup', title: 'b' }, AGENT);
+  assert.equal(g.engine.tick('trigger', 300000).ran, 1);
+  const t = g.engine.call('task_create', { kind: 'external', title: 'x' }, AGENT);
+  g.engine.call('task_claim', { id: t.id }, AGENT);
+  g.pass(3700 * 1000);
+  g.engine.tick('trigger', 300000);
+  assert.equal(g.engine.readState().tasks[t.id].status, 'queued', 'a lost worker is still noticed');
+});
+
+test('the system test uses Drive and GitHub, notices damage, and leaves nothing behind', () => {
+  const g = ready();
+  const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const refs = { main: 'c0' }, commits = { c0: { files: { 'a.txt': 'A', '.github/workflows/x.yml': 'w' } } }, pulls = {}, trees = {}, blobs = {};
+  let n = 0;
+  const treeOf = (files) => { const id = 't' + crypto.createHash('sha1').update(JSON.stringify(Object.entries(files).sort())).digest('hex'); trees[id] = files; return id; };
+  const R = 'https:\\/\\/api\\.github\\.com\\/repos\\/me\\/app', at = (m, re, fn) => g.route(m, new RegExp(R + re), fn);
+  g.route('GET', /\/app$/, () => ({ slug: 'ws' }));
+  at('GET', '$', () => ({ default_branch: 'main' }));
+  at('GET', '\\/installation$', () => ({ id: 5 }));
+  g.route('POST', /access_tokens$/, () => ({ token: 'ghs_x' }));
+  at('GET', '\\/git\\/ref\\/heads\\/', (u) => { const b = u.pathname.split('/heads/')[1]; return refs[b] ? { object: { sha: refs[b] } } : [404, {}]; });
+  at('GET', '\\/git\\/commits\\/', (u) => ({ tree: { sha: treeOf(commits[u.pathname.split('/').pop()].files) } }));
+  at('POST', '\\/git\\/blobs$', (_u, r) => { const id = 'b' + ++n; blobs[id] = Buffer.from(JSON.parse(r.payload).content, 'base64').toString(); return { sha: id }; });
+  at('POST', '\\/git\\/trees$', (_u, r) => { const b = JSON.parse(r.payload); const f = { ...trees[b.base_tree] }; b.tree.forEach((e) => { f[e.path] = e.content ?? blobs[e.sha]; }); return { sha: treeOf(f) }; });
+  at('POST', '\\/git\\/commits$', (_u, r) => { const id = 'c' + ++n; commits[id] = { files: trees[JSON.parse(r.payload).tree] }; return { sha: id }; });
+  at('POST', '\\/git\\/refs$', (_u, r) => { const b = JSON.parse(r.payload); refs[b.ref.slice(11)] = b.sha; return {}; });
+  at('PATCH', '\\/git\\/refs\\/heads\\/', (u, r) => { refs[u.pathname.split('/heads/')[1]] = JSON.parse(r.payload).sha; return {}; });
+  at('DELETE', '\\/git\\/refs\\/heads\\/', (u) => { delete refs[u.pathname.split('/heads/')[1]]; return [204, {}]; });
+  at('GET', '\\/contents\\/', (u) => ({ content: Buffer.from(commits[u.searchParams.get('ref')].files['workspace-test.txt']).toString('base64') }));
+  at('POST', '\\/pulls$', (_u, r) => { pulls[7] = { open: true, head: JSON.parse(r.payload).head }; return { number: 7 }; });
+  at('GET', '\\/pulls\\/7$', () => ({ head: { sha: refs[pulls[7].head] } }));
+  at('PATCH', '\\/pulls\\/7$', () => { pulls[7].open = false; return {}; });
+  at('GET', '\\/zipball', () => [302, {}, { Location: 'https://codeload.github.com/x' }]);
+  g.route('GET', /codeload/, () => Buffer.from('zip'));
+  g.zip = [{ name: 'app/a.txt', data: 'A' }, { name: 'app/.github/workflows/x.yml', data: 'w' }];
+  g.route('GET', /cloudresourcemanager/, () => ({ projectId: 'p', name: 'dev', lifecycleState: 'ACTIVE' }));
+  g.route('GET', /cloudbilling/, () => ({ billingEnabled: false }));
+  g.route('GET', /serviceusage/, () => ({ services: [] }));
+  g.engine.call('cloud_overview', { project_id: 'p' }, AGENT);
+  g.engine.call('connector_set', { name: 'github_app', value: { id: '1', slug: 'ws', pem: privateKey.export({ type: 'pkcs1', format: 'pem' }) } }, OWNER);
+  g.engine.call('project_save', { id: 'app', repo: 'me/app', can_write: true }, OWNER);
+  const run = (who) => { const t = g.engine.call('task_create', { kind: 'self_test', title: 't', input: { repo: 'me/app' }, max_attempts: 1 }, who); g.engine.tick('trigger', 300000); return g.engine.call('task_get', { id: t.id }, READER); };
+  const spare = () => [...g.files.values()].filter((f) => !f.trashed && /system-test\.txt|rehearsal/.test(f.name)).length;
+  let r = JSON.parse(run(AGENT).result);
+  assert.deepEqual(r.steps.filter((x) => !x.ok), []);
+  assert.equal(r.steps.length, 5);
+  assert.deepEqual(Object.keys(refs), ['main']);
+  assert.equal(refs.main, 'c0');
+  assert.equal(pulls[7].open, false);
+  assert.equal(spare(), 0);
+  assert.match(run({ id: 'c', name: 'CI', role: 'ci', repos: ['me/app'] }).error, /may not test a repository/);
+  g.zip[0].data = 'damaged';
+  r = JSON.parse(run(AGENT).result);
+  assert.equal(r.ok, false);
+  assert.match(r.steps[4].detail, /restored repository does not match/);
+  assert.deepEqual(Object.keys(refs), ['main']);
 });
 
 test('Cloud monitoring reports billing and billable services with GET requests only', () => {

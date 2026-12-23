@@ -120,9 +120,96 @@ const KINDS = {
     tell(text);
     return text;
   },
+  /** Uses the real services and puts everything back. With a repository it also needs write access to it. */
+  self_test(input, ctx) {
+    const steps = [];
+    const step = (name, fn) => {
+      const began = now();
+      try { steps.push({ name, ok: true, detail: fn(), ms: now() - began }); } catch (e) { steps.push({ name, ok: false, detail: redact(clip(e.message || String(e), 300)), ms: now() - began }); }
+      ctx.save((steps[steps.length - 1].ok ? 'Passed: ' : 'Failed: ') + name, { steps });
+    };
+    step('Drive: write, read, change and remove a file', testDrive);
+    step('Backup: create, verify and rehearse a restore', rehearseRestore);
+    step('Google Cloud: read project, services and billing', () => {
+      const p = cloudOverview().projects;
+      if (!p.length) throw new AppError('not_found', 'No Cloud project is set');
+      const unclear = p.filter((x) => x.notes.length);
+      if (unclear.length) throw new AppError('incomplete', unclear[0].notes.join('; '));
+      return p.map((x) => ({ services: x.services.length, billing_enabled: x.billing_enabled }));
+    });
+    if (input.repo) {
+      if (!(ROLES[ctx.task.role] || []).includes('repo:write')) throw new AppError('forbidden', 'The role "' + ctx.task.role + '" may not test a repository');
+      requireRepo(input.repo, true, ctx.task);
+      step('GitHub: branch, commits and pull request', () => testRepo(input.repo));
+      step('GitHub: back up the repository and restore it to a new branch', () => testRepoBackup(input.repo));
+    }
+    const report = { ok: steps.every((x) => x.ok), checked: iso(), steps };
+    Drive_.create('reports', 'system-test-' + today() + '.json', JSON.stringify(report, null, 2), JSON_TYPE);
+    if (!report.ok) tell('⚠️ The system test found a problem: ' + steps.filter((x) => !x.ok).map((x) => x.name + ' (' + x.detail + ')').join('; '), 'selftest');
+    return report;
+  },
   tool_call(input) { return runApproved(input.approval); },
 };
 const attempt = (fn) => { try { return fn(); } catch (e) { if (['stopped', 'lease_lost', 'busy'].includes(e.code)) throw e; return { error: e.message }; } };
+
+// ---- system test ----
+function same(a, b, what) { if (a !== b) throw new AppError('test_failed', what + ' does not match'); }
+function testDrive() {
+  const id = Drive_.create('archive', 'system-test.txt', 'first नमस्ते', 'text/plain');
+  try {
+    same(Drive_.read(id), 'first नमस्ते', 'The file');
+    Drive_.write(id, 'second', 'text/plain');
+    same(Drive_.read(id), 'second', 'The changed file');
+  } finally { Drive_.trash(id); }
+  same(Drive_.meta(id).trashed, true, 'The removed file');
+  return 'ok';
+}
+/** Restores the newest state backup into spare files, compares every document, and leaves the live state alone. */
+function rehearseRestore() {
+  const made = backupState('system test');
+  const { blob } = readBackup(made.id);
+  const data = JSON.parse(blob.getDataAsString('UTF-8'));
+  const docs = Object.assign({ state: data.state }, data.memory);
+  const id = Drive_.create('archive', 'restore-rehearsal.json', '{}', JSON_TYPE);
+  try {
+    Object.keys(docs).forEach((k) => { const text = JSON.stringify(docs[k]); Drive_.write(id, text, JSON_TYPE); same(sha256(Drive_.read(id)), sha256(text), 'Restored document ' + k); });
+  } finally { Drive_.trash(id); }
+  return { backup: made.id, documents: Object.keys(docs).length, tasks: Object.keys(data.state.tasks).length };
+}
+function testRepo(repo) {
+  const branch = 'workspace-test/' + now(), path = 'workspace-test.txt';
+  let pr;
+  try {
+    let refused = false;
+    try { commitFiles(repo, defaultBranch(repo), 'must not happen', []); } catch (e) { if (e.code !== 'forbidden') throw e; refused = true; }
+    same(refused, true, 'The protection of the default branch');
+    commitFiles(repo, branch, 'Workspace test, first commit', [{ path, content: 'one' }]);
+    const second = commitFiles(repo, branch, 'Workspace test, second commit', [{ path, content: 'two' }]);
+    const file = gh('GET', repo, '/contents/' + path + '?ref=' + encodeURIComponent(second.commit)).json;
+    same(Utilities.newBlob(Utilities.base64Decode(file.content.replace(/\s/g, ''))).getDataAsString('UTF-8'), 'two', 'The committed file');
+    pr = gh('POST', repo, '/pulls', { json: { title: 'Workspace test (closes itself)', body: 'Opened and closed by the workspace system test.', head: branch, base: defaultBranch(repo), draft: false } }).json;
+    same(gh('GET', repo, '/pulls/' + pr.number).json.head.sha, second.commit, 'The pull request');
+    return { pull_request: pr.number, commit: second.commit };
+  } finally {
+    if (pr) gh('PATCH', repo, '/pulls/' + pr.number, { json: { state: 'closed' } });
+    dropBranch(repo, branch);
+  }
+}
+/** Only for branches the system test made itself. */
+function dropBranch(repo, branch) {
+  if (!/^(workspace-test|restore)\//.test(branch)) throw new AppError('forbidden', 'Not a test branch');
+  gh('DELETE', repo, '/git/refs/heads/' + ghPath(branch), { allow: [404, 422] });
+}
+function testRepoBackup(repo) {
+  const b = backupRepo(repo);
+  const back = restoreBackup(b.backup || b.id);
+  try {
+    const main = gh('GET', repo, '/git/commits/' + (b.commit || readState().backups.find((x) => x.id === b.backup).commit)).json.tree.sha;
+    // Workflow files are not restored, but they are unchanged on the branch, so the trees must be equal.
+    same(gh('GET', repo, '/git/commits/' + back.commit).json.tree.sha, main, 'The restored repository');
+    return { backup: b.backup || b.id, files: back.files };
+  } finally { dropBranch(repo, back.branch); }
+}
 
 // ---- backups ----
 function recordBackup(b) {

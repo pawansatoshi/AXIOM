@@ -1,7 +1,7 @@
 // Queue with leases, retries, checkpoints and handover. Every change goes through tx(), so two
 // executions can never claim the same task.
 const ACTIVE = ['queued', 'running', 'paused', 'waiting_approval'];
-const INTERNAL_KINDS = ['ai_agent', 'ai_prompt', 'repo_backup', 'state_backup', 'cloud_monitor', 'daily_report', 'http_check', 'tool_call'];
+const INTERNAL_KINDS = ['ai_agent', 'ai_prompt', 'repo_backup', 'state_backup', 'cloud_monitor', 'daily_report', 'http_check', 'self_test', 'tool_call'];
 const MAX_RUNNING = 3;
 
 /** Work never has more rights than whoever asked for it: role and repositories travel with the task. */
@@ -35,6 +35,16 @@ function start(s, t, owner, seconds) {
 const ready = (t) => (t.status === 'queued' || t.status === 'paused') && t.after <= now();
 const byPriority = (a, b) => b.priority - a.priority || a.created - b.created;
 
+/** When the scheduler next has something to do. Until then a run ends without touching Drive. */
+function nextDue(s) {
+  const at = Object.values(s.schedules).filter((c) => c.enabled).map((c) => c.next);
+  for (const t of Object.values(s.tasks)) {
+    if (t.status === 'running') at.push(t.lease.until);
+    else if ((t.status === 'queued' || t.status === 'paused') && INTERNAL_KINDS.includes(t.kind)) at.push(t.after);
+  }
+  return Math.min(...at, now() + 3600000);
+}
+
 /** Puts work whose worker died back in the queue, or fails it after the last attempt. */
 function recoverLeases(s) {
   const out = [];
@@ -46,7 +56,24 @@ function recoverLeases(s) {
   }
   return out;
 }
+const DEFAULT_SCHEDULES = [
+  ['state-backup', 'state_backup', 'Back up workspace state', 1440],
+  ['repo-backup', 'repo_backup', 'Back up project repositories', 1440],
+  ['cloud-monitor', 'cloud_monitor', 'Check Google Cloud billing and services', 720],
+  ['daily-report', 'daily_report', 'Daily summary', 1440],
+  ['self-test', 'self_test', 'Weekly system test', 10080],
+];
+/** Adds missing default schedules, also after an update brought a new one. The owner's changes stay. */
+function ensureSchedules(s) {
+  DEFAULT_SCHEDULES.forEach(([id, kind, title, every]) => {
+    if (s.schedules[id]) return;
+    // 02:30 UTC is 08:00 in India.
+    const morning = Math.floor(now() / 864e5) * 864e5 + 2.5 * 36e5;
+    s.schedules[id] = { kind, title, input: {}, project: null, every, enabled: true, last: null, next: id === 'daily-report' ? (morning > now() ? morning : morning + 864e5) : now() };
+  });
+}
 function runSchedules(s) {
+  ensureSchedules(s);
   for (const id of Object.keys(s.schedules)) {
     const c = s.schedules[id];
     if (!c.enabled || c.next > now()) continue;
@@ -135,6 +162,7 @@ function tick(source, budgetMs) {
   let ran = 0;
   try {
     if (props().getProperty('estop')) return { stopped: true, ran };
+    if (now() < Number(props().getProperty('due') || 0)) return { idle: true, ran };
     const recovered = tx((s) => { const r = recoverLeases(s); runSchedules(s); return r; });
     recovered.forEach((r) => log('engine', 'lease_recovered', r));
     while (now() < deadline - 20000 && now() - began < allowance && !props().getProperty('estop')) {
