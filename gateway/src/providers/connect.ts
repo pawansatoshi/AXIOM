@@ -16,7 +16,8 @@ interface Client { id: string; secret: string }
 interface Tokens { refresh: string; access: string; access_until: number }
 /** Facts that may be shown. Tokens are only ever in the encrypted store. */
 export interface Info { account?: string; connected_at?: number; /** Set when the provider itself limits the consent, as Google does for apps in testing. */ ends_at?: number; error?: string;
-  /** Written by the regular check. */ checked_at?: number; renewed_at?: number; fails?: number; warned_at?: number }
+  /** Written by the regular check. */ checked_at?: number; renewed_at?: number; fails?: number; warned_at?: number;
+  /** Whether the last renewal still named an end date. Absence alone does not prove that there is none. */ limited?: boolean }
 export const getClient = async (env: Env, p: Provider) => parse<Client | null>(await getSecret(env, `client:${p.id}`), null);
 export const info = async (env: Env, s: Service) => parse<Info | null>(await getSetting(env, `service:${s.id}`), null);
 const saveInfo = (env: Env, s: Service, i: Info) => setSetting(env, `service:${s.id}`, JSON.stringify(i));
@@ -116,6 +117,8 @@ async function accessToken(env: Env, p: Provider, s: Service, fresh: boolean): P
   if (body.error === "invalid_client" || body.error === "unauthorized_client") throw new AppError(424, "invalid_client", `${p.label} no longer accepts the stored client secret. The owner can enter the new one at ${page}`);
   if (status !== 200 || !body.access_token) throw new AppError(502, "provider_error", `${p.label} did not renew the access (HTTP ${status})`);
   if (await unchanged(env, s, t)) await putSecret(env, `oauth:${s.id}`, JSON.stringify({ refresh: body.refresh_token ?? t.refresh, access: body.access_token, access_until: now() + Number(body.expires_in ?? 0) * 1000 } satisfies Tokens));
+  const limit = Number(body.refresh_token_expires_in ?? 0) * 1000, i = await info(env, s);
+  if (i && (await unchanged(env, s, { ...t, refresh: body.refresh_token ?? t.refresh }))) await saveInfo(env, s, { ...i, limited: limit > 0, ...(limit ? { ends_at: now() + limit } : {}) });
   return body.access_token;
 }
 

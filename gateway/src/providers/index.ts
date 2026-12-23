@@ -45,7 +45,7 @@ async function connections(env: Env, who: Principal, check: boolean) {
   const services = await Promise.all(SERVICES.map(async (s) => {
     const i = await info(env, s), on = !!(await env.DB.prepare("SELECT 1 AS x FROM secrets WHERE name=?").bind(`oauth:${s.id}`).first());
     const mine = who.role === "owner" ? Object.keys(GRANTS) : who.grants;
-    const out: Json = { service: s.id, connected: on, you_may: mine.filter((g) => g.startsWith(`${s.id}:`)), problem: i?.error, access_ends: on ? (i?.ends_at ? new Date(i.ends_at).toISOString() : "no end date") : undefined, last_renewed: i?.renewed_at ? new Date(i.renewed_at).toISOString() : undefined };
+    const out: Json = { service: s.id, connected: on, you_may: mine.filter((g) => g.startsWith(`${s.id}:`)), problem: i?.error, access_ends: on ? (i?.ends_at ? new Date(i.ends_at).toISOString() : "no end date") : undefined, end_named_at_last_renewal: i?.limited, last_renewed: i?.renewed_at ? new Date(i.renewed_at).toISOString() : undefined };
     if (!on) out.connect_at = `${env.PUBLIC_ORIGIN}/connect/${providerOf(s.id).id}`;
     if (on && check) try { out.live_check = { ok: true, ...(await s.check(api(env, s))) }; await verified(env, s); out.problem = undefined; } catch (e) { out.live_check = { ok: false, message: (e as Error).message }; }
     return out;

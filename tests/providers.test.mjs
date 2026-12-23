@@ -26,7 +26,7 @@ async function fakeGoogle(req) {
     const p = new URLSearchParams(body);
     if (p.get('client_id') !== CLIENT || !G.secrets.has(p.get('client_secret'))) return R.json({ error: 'invalid_client' }, { status: 401 });
     const give = (scope, refresh) => { const access = 'ya29.' + ++G.n; G.access.set(access, scope); return R.json({ access_token: access, expires_in: G.ttl, scope, token_type: 'Bearer', ...refresh }); };
-    if (p.get('grant_type') === 'refresh_token') { const s = G.refresh.get(p.get('refresh_token')); return s ? give(s) : R.json({ error: 'invalid_grant' }, { status: 400 }); }
+    if (p.get('grant_type') === 'refresh_token') { const s = G.refresh.get(p.get('refresh_token')); return s ? give(s, G.left ? { refresh_token_expires_in: G.left } : {}) : R.json({ error: 'invalid_grant' }, { status: 400 }); }
     const c = G.codes.get(p.get('code'));
     if (!c || c.redirect !== p.get('redirect_uri') || crypto.createHash('sha256').update(p.get('code_verifier') ?? '').digest('base64url') !== c.challenge) return R.json({ error: 'invalid_grant' }, { status: 400 });
     G.codes.delete(p.get('code'));
@@ -264,6 +264,8 @@ test('the regular check renews tokens, survives outages, warns before access end
   assert.ok(G.access.size > n && a.renewed_at && !a.error, 'renewed for real');
   assert.match((await page('/connect/google')).html, /no end date\. Last renewed/);
   await cron(); assert.equal((await stored('youtube')).checked_at, a.checked_at, 'not at every tick');
+  G.left = 500000; await patch('youtube', { checked_at: 1 }); await cron(); G.left = 0;
+  const l = await stored('youtube'); assert.ok(l.limited && Math.abs(l.ends_at - Date.now() - 5e8) < 60000, 'takes the end date from a renewal');
   await patch('youtube', { checked_at: 1 }); G.down = true; await cron(); G.down = false;
   const b = await stored('youtube');
   assert.deepEqual([b.fails, /HTTP 503/.test(b.error)], [1, true]);
