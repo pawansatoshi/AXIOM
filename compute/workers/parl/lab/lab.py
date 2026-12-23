@@ -5,8 +5,8 @@ lab.py think STATE                   take the next research step with free AI
 lab.py rehearse --solver ./solve     run example.py through the real container
 lab.py baseline --solver ./solve     recompute baseline.json, after a change of puzzles or solver
 
-An idea is worth what it adds: its program joins our two baseline programs, CP-SAT looks for the shortest mix, and the
-gain is compared with what a third ordinary solver run adds. Only a larger gain on the held-out puzzles promotes it.
+An idea is worth what it adds: its program joins our baseline programs, CP-SAT looks for the shortest mix, and the gain is
+compared with what one more ordinary solver run adds. The baseline already uses the best helper idea so far, known.py. Only a larger gain on the held-out puzzles promotes it.
 Promoted ideas go on to the Kaggle run, which tests them on the real puzzles.
 """
 import argparse
@@ -38,6 +38,8 @@ TASKS = {
     "helpers": f"""{INTRO}
 Our solver is a search that gets better when it is told good helper values to build first. Wrong helpers make it worse.
 Products of two hidden bases were bad helpers, because they cost too much to build.
+Already in use, so not worth proposing again: shared divisors of target pairs, small factors and quotients of the \
+targets, and values with many near multiples among the targets.
 Write Python: helpers(start, targets, limit) returns a list of at most 24 helper integers, or an empty list when nothing \
 is well supported. Time limit 1 second. {RULES}""",
     "solver": f"""{INTRO}
@@ -136,12 +138,16 @@ def test(state, solver, runner=isolated):
 def make_baseline(solver):
     parts = problems.load()
     everything = {i: p for part in parts.values() for i, p in part.items()}
+    known, error = ideas.run("helpers", (HERE / "known.py").read_text(), everything)
+    if error:
+        raise SystemExit(f"known.py failed: {error}")
 
     def one(i):
         p = everything[i]
         a, b, c = (solve(solver, p, seed=s) for s in (1, 2, 3))
-        mix = recombine.recombine(p, [a, b], MIX * 3)
-        programs = [x for x in (a, b, mix) if x]
+        d = solve(solver, p, ideas.clean(known.get(i, []), p))
+        mix = recombine.recombine(p, [x for x in (a, b, d) if x], MIX * 3)
+        programs = [x for x in (a, b, d, mix) if x]
         base = {"length": min(worker.replay(p, x) for x in programs), "programs": programs}
         return i, base, mixed(p, base, c)[0]
     with ThreadPoolExecutor(4) as pool:
