@@ -13,6 +13,8 @@ jobs:
   live:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Two runs at once would replace each other's staging owner. This holds across branches.
+    concurrency: { group: 'live-${{ matrix.part }}', cancel-in-progress: false }
     strategy:
       fail-fast: false
       matrix:

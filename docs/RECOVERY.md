@@ -1,6 +1,6 @@
 # Recovery
 
-The steps marked "live: no" are covered by automated tests or written from the code, and have not been carried out on the real installation yet.
+More, "System test" checks Drive, backup and restore at any time. The steps marked "live: no" are covered by automated tests or written from the code, and have not been carried out on the real installation yet.
 
 ## Google connection lost, or the engine does not answer (live: no)
 
@@ -17,11 +17,11 @@ If the old Apps Script project is gone, the files are still in your Drive under 
 
 The engine keeps its previous version and starts it if the new one does not load. The gateway does not offer the failed version again.
 
-## Restore the workspace (live: no)
+## Restore the workspace (live: rehearsed every week into spare files, never over the real state)
 
 More, Backups, "Check", then "Restore". A safety copy of the present state is made first. Tasks that were running go back into the queue.
 
-## Restore a repository (live: no)
+## Restore a repository (live: yes, in this repository)
 
 The same page. Files go to a new branch named `restore/...`, so nothing is overwritten. Workflow files are left out, because the GitHub App may not change them. Repositories with more than 400 files must be restored from the zip in Drive with git.
 

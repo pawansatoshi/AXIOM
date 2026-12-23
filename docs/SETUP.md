@@ -21,11 +21,11 @@ Google shows a warning that the app is not verified. That is expected: it is you
 | Files it created in Drive | Workspace storage. It cannot see your other files. |
 | Connect to outside services | Gateway, GitHub, AI providers |
 | Manage its own triggers | The five-minute schedule |
-| Read Google Cloud | Project, services and billing status. It cannot change anything. |
+| Read Google Cloud and its billing | Project, services, and whether billing is linked. It cannot change anything. |
 
 ## If Google says "This app is blocked"
 
-People have reported this for new Apps Script projects since October 2026. This way around it has not been tried here yet.
+People have reported this for new Apps Script projects since October 2026. It did not happen here on 2026-12-23, so this way around it has not been tried.
 
 1. In [Google Cloud](https://console.cloud.google.com/projectcreate), create a new project. Do not link billing.
 2. Set up its OAuth consent screen with yourself as the user. If the audience "Personal" is offered, choose it. With "External" in testing mode Google ends the permission after seven days, so unattended work would stop.
@@ -34,6 +34,6 @@ People have reported this for new Apps Script projects since October 2026. This 
 
 ## Then, if you want them
 
-- **GitHub:** More, "GitHub, Telegram and Google Cloud", Connect GitHub. Create the App, then choose which repositories it may use.
+- **GitHub:** More, "GitHub, Telegram and Google Cloud", Connect GitHub. Create the App, then choose which repositories it may use. They are imported read-only by themselves, and new ones follow within an hour. Under Projects you can search, select many at once, and allow changes.
 - **Telegram:** same page. Create a bot with @BotFather, paste its token, open the bot and tap Start.
 - **AI apps:** [CLIENTS.md](CLIENTS.md)

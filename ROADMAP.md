@@ -4,24 +4,25 @@
 
 | Step of the mission | Built | Proven live |
 | --- | --- | --- |
-| 1. Infrastructure audit | yes | Cloudflare plan yes, Google after pairing |
-| 2. Core: state, sign-in, tasks | yes | gateway part yes, Drive state no |
-| 3. MCP, REST, OpenAPI, function adapters | yes | MCP and REST identity yes, tools that need the engine no |
-| 4. GitHub, several repositories | yes | no, the GitHub App is not connected |
-| 5. Google: Drive, Cloud monitoring | yes | no, waits for pairing |
-| 5b. Gmail, Calendar, Tasks, Contacts, YouTube | code only | no, extra Google permissions are needed |
-| 5c. Slides, YouTube Analytics, managing other Apps Script projects | no | no |
-| 6. AI routing, quotas, memory, handover | yes | Workers AI yes, the rest no |
-| 7. Schedules, retries, recovery | yes | no, waits for pairing |
-| 8. Dashboard and Telegram | yes | the page is deployed, Telegram no |
-| 9. Zero-cost deployment | yes | gateway yes, engine no |
+| 1. Infrastructure audit | yes | yes, except Google's billing status |
+| 2. Core: state, sign-in, tasks | yes | yes |
+| 3. MCP, REST, OpenAPI, function adapters | yes | MCP and REST yes, adapters no |
+| 4. GitHub, several repositories, automatic import | yes | yes: import of 67, writing in this repository only |
+| 5. Google: Drive, Cloud monitoring | yes | yes, except billing status |
+| 5b. YouTube, YouTube Analytics, Gmail, in the gateway | yes | reading and drafts yes, sending no ([docs/GOOGLE.md](docs/GOOGLE.md)) |
+| 5c. Calendar, Tasks, Contacts, in the engine | code only | no, extra Google permissions are needed |
+| 5d. Slides, managing other Apps Script projects | no | no |
+| 6. AI routing, quotas, memory, handover | yes | Workers AI, memory and handover yes, switching between providers no |
+| 7. Schedules, retries, recovery | yes | schedules yes, recovery partly |
+| 8. Dashboard and Telegram | yes | dashboard used by the owner, Telegram not connected |
+| 9. Zero-cost deployment | yes | yes |
 | 10. End-to-end verification | partly | partly |
 
 ## Next
 
-1. Owner opens the setup link and installs the engine ([docs/SETUP.md](docs/SETUP.md)).
-2. Live checks for Drive, schedules, backup and restore, handover, Cloud overview.
-3. Owner connects GitHub. Test on a throwaway branch or repository before any real project.
+1. Owner grants the read-only billing permission.
+2. Owner chooses which repositories agents may change.
+3. Restore the live state once from a backup, with the owner's go-ahead.
 4. Connect real Claude and ChatGPT accounts and record the result.
 5. Telegram, and a Gemini key from a project without billing, if wanted.
-6. Decide on the extra Google permissions, then Slides and YouTube Analytics.
+6. Move Calendar, Tasks and Contacts to the gateway's provider list, then full Drive, Docs, Sheets and Slides.

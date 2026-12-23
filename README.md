@@ -22,6 +22,7 @@ The gateway exists because an Apps Script web app cannot read request headers, s
 - [ENGINEERING-CHECKPOINT.md](ENGINEERING-CHECKPOINT.md): what is proven, what is not, and what comes next. Start here.
 - [docs/SETUP.md](docs/SETUP.md): first setup on a phone
 - [docs/CLIENTS.md](docs/CLIENTS.md): connecting Claude, ChatGPT, Codex, Gemini CLI and scripts
+- [docs/GOOGLE.md](docs/GOOGLE.md): YouTube Analytics and Gmail with your own OAuth client, replacing an exposed secret
 - [docs/RECOVERY.md](docs/RECOVERY.md): lost passphrase, broken engine, restoring backups
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): how builds go live, and the free limits
 - [SECURITY.md](SECURITY.md): protections and known limits
