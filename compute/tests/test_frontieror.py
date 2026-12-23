@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "optkit"), str(ROOT / "workers" / "frontieror"), str(ROOT / "workers" / "frontieror" / "team")]
 import api  # noqa: E402
 import bench  # noqa: E402
+import ledger  # noqa: E402
 import optkit  # noqa: E402
 import team  # noqa: E402
 from engine import backup  # noqa: E402
@@ -247,6 +248,26 @@ class Api(unittest.TestCase):
             self.assertEqual(api.submit(tmp)["id"], "7")
         self.assertIn(b"python-3.14", sent["body"])
         self.assertIn(b"bag/solve.py", sent["body"])
+
+
+class Ledger(unittest.TestCase):
+    def test_the_best_version_of_every_solver_is_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp, scores = Path(tmp), {"1": {"a": 1.0, "b": 0.5}, "2": {"a": 0.9, "b": 0.7}}
+            for n, x in scores.items():
+                for slug in x:
+                    (tmp / "alg" / slug).mkdir(parents=True, exist_ok=True)
+                    (tmp / "alg" / slug / "solve.py").write_text(f"version {n}")
+                with mock.patch.object(api, "submit", return_value={"id": n}):
+                    ledger.submit(tmp / "state", tmp / "alg", "test")
+
+            def result(n):
+                return {"status": "completed", "score": 1, "problems": [{"slug": s, "score": v, "instances": []} for s, v in scores[n].items()]}
+            with mock.patch.object(api, "result", result):
+                ledger.update(tmp / "state")
+            for slug, n in (("a", "1"), ("b", "2")):
+                self.assertEqual(ledger.restore(tmp / "state", slug, tmp / "out"), n)
+                self.assertEqual((tmp / "out" / slug / "solve.py").read_text(), f"version {n}")
 
 
 class Backup(unittest.TestCase):

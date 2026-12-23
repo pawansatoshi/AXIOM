@@ -42,7 +42,7 @@ class Pending(Exception):
 class Desk:
     """Questions, answers and measurements of one problem, on disk."""
 
-    def __init__(self, home, slug, deadline=float("inf"), wait=600):
+    def __init__(self, home, slug, deadline=float("inf"), wait=300):
         self.home, self.slug, self.deadline, self.wait = Path(home) / slug, slug, deadline, wait
         for d in ("ask", "code", "extra"):
             (self.home / d).mkdir(parents=True, exist_ok=True)
