@@ -174,6 +174,7 @@ const KINDS = {
       if (unclear.length) throw new AppError('incomplete', unclear[0].notes.join('; '));
       return p.map((x) => ({ services: x.services.length, billing_enabled: x.billing_permission === false ? 'not permitted' : x.billing_enabled }));
     });
+    step('Google permission: which Cloud project it belongs to', permissionProject);
     if (input.repo) {
       // This repository's own CI may test it, because every branch and pull request here is made and removed by the test itself.
       const own = ctx.task.role === 'ci' && ctx.task.repos.includes(input.repo);
@@ -346,6 +347,18 @@ function restoreBackup(id, checked) {
 // ---- Google Cloud, read-only ----
 const BILLABLE = ['compute', 'run', 'cloudfunctions', 'sqladmin', 'container', 'aiplatform', 'bigquery', 'storage', 'storage-component', 'artifactregistry', 'cloudbuild', 'dataflow', 'dataproc', 'spanner',
   'redis', 'alloydb', 'composer', 'notebooks', 'appengine', 'pubsub', 'firestore', 'vision', 'speech', 'translate', 'texttospeech', 'documentai', 'maps-backend', 'places-backend', 'secretmanager', 'cloudkms', 'generativelanguage'];
+/**
+ * Which Cloud project the engine's own Google permission belongs to. Google ends permissions after seven days for a
+ * project in Testing. That can only concern a project the owner made: nobody but Apps Script can open its default one.
+ */
+function permissionProject() {
+  const r = google('POST', 'https://www.googleapis.com/oauth2/v3/tokeninfo', { type: 'application/x-www-form-urlencoded', body: query({ access_token: ScriptApp.getOAuthToken() }) }).json;
+  const number = (/^(\d+)-/.exec(r.azp || r.aud || '') || [])[1];
+  const own = (props().getProperty('cloud_projects') || '').split(',').filter(Boolean)[0];
+  if (!number || !own) return { project: 'unknown' };
+  const found = google('GET', 'https://cloudresourcemanager.googleapis.com/v1/projects/' + number, { headers: { 'x-goog-user-project': own }, allow: [403, 404] });
+  return found.status === 200 ? { project: 'own', id: found.json.projectId, check: 'Its audience must be Personal or its status In production' } : { project: 'default of Apps Script' };
+}
 function cloudOverview(only) {
   const list = only ? [google('GET', 'https://cloudresourcemanager.googleapis.com/v1/projects/' + only, { headers: { 'x-goog-user-project': only } }).json]
     : (props().getProperty('cloud_projects') || '').split(',').filter(Boolean).map((id) => google('GET', 'https://cloudresourcemanager.googleapis.com/v1/projects/' + id, { headers: { 'x-goog-user-project': id } }).json);

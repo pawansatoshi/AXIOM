@@ -414,7 +414,8 @@ test('the system test uses Drive and GitHub, notices damage, and leaves nothing 
   at('GET', '\\/zipball', () => [302, {}, { Location: 'https://codeload.github.com/x' }]);
   g.route('GET', /codeload/, () => Buffer.from('zip'));
   g.zip = [{ name: 'app/a.txt', data: 'A' }, { name: 'app/.github/workflows/x.yml', data: 'w' }];
-  g.route('GET', /cloudresourcemanager/, () => ({ projectId: 'p', name: 'dev', lifecycleState: 'ACTIVE' }));
+  g.route('POST', /tokeninfo/, () => ({ azp: '123-x.apps.googleusercontent.com' }));
+  g.route('GET', /cloudresourcemanager/, (u) => (/\/123$/.test(u.pathname) ? [403, {}] : { projectId: 'p', name: 'dev', lifecycleState: 'ACTIVE' }));
   g.route('GET', /cloudbilling/, () => ({ billingEnabled: false }));
   g.route('GET', /serviceusage/, () => ({ services: [] }));
   g.engine.call('cloud_overview', { project_id: 'p' }, AGENT);
@@ -424,7 +425,8 @@ test('the system test uses Drive and GitHub, notices damage, and leaves nothing 
   const spare = () => [...g.files.values()].filter((f) => !f.trashed && /system-test\.txt|rehearsal/.test(f.name)).length;
   let r = JSON.parse(run(AGENT).result);
   assert.deepEqual(r.steps.filter((x) => !x.ok), []);
-  assert.equal(r.steps.length, 6);
+  assert.equal(r.steps.length, 7);
+  assert.equal(r.steps[4].detail.project, 'default of Apps Script');
   assert.deepEqual(Object.keys(refs), ['main']);
   assert.equal(refs.main, 'c0');
   assert.equal(pulls[7].open, false);
@@ -442,7 +444,7 @@ test('the system test uses Drive and GitHub, notices damage, and leaves nothing 
   g.zip[0].data = 'damaged';
   r = JSON.parse(run(AGENT).result);
   assert.equal(r.ok, false);
-  assert.match(r.steps[5].detail, /restored repository does not match/);
+  assert.match(r.steps[6].detail, /restored repository does not match/);
   assert.deepEqual(Object.keys(refs), ['main']);
 });
 
