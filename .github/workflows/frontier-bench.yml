@@ -12,8 +12,11 @@ on:
         type: boolean
         default: false
   push:
+    branches: [main]  # a branch that merges main must not start or collect runs with its own code
     paths: [compute/frontier/requests/bench.txt]
   schedule:
+    # GitHub runs no cron in this private repository on a free account (none ever ran, checked 2026-12-23),
+    # so the Google engine's own trigger has to dispatch this workflow. The line stays for a paid plan.
     - cron: '41 */4 * * *'
 permissions:
   contents: write
