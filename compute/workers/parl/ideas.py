@@ -16,7 +16,7 @@ from pathlib import Path
 
 import recombine
 
-MODULES = {"math", "itertools", "functools", "collections", "heapq", "bisect", "random", "fractions"}
+MODULES = {"math", "itertools", "functools", "collections", "heapq", "bisect", "random", "fractions", "typing"}
 FORBIDDEN = {"open", "exec", "eval", "compile", "input", "getattr", "setattr", "delattr", "globals", "locals", "vars",
              "breakpoint", "exit", "quit", "help", "memoryview", "print"}
 MOST = 40  # a longer list cannot stay in the registers
@@ -38,7 +38,9 @@ def problem(kind, code):
         if isinstance(n, ast.ImportFrom) and (n.module not in MODULES or n.level):
             return "imports only " + ", ".join(sorted(MODULES))
         name = n.id if isinstance(n, ast.Name) else n.attr if isinstance(n, ast.Attribute) else ""
-        if name in FORBIDDEN or name.startswith("_") and len(name) > 1:
+        # A private helper such as _factors is fine. Private attributes and dunder names lead out of the sandbox.
+        private = "_" if isinstance(n, ast.Attribute) else "__"
+        if name in FORBIDDEN or name.startswith(private) and len(name) > len(private):
             return f"{name} is not allowed"
     want = FUNCTION[kind]
     found = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == want]
