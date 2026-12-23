@@ -341,8 +341,9 @@ def run(data, state, only=None, minutes=None):
         if only not in (None, folder.name):
             continue
         problem, (known, lessons) = Problem(folder), past(state)
-        if only is None and (folder.name in known or (HERE.parent / "solvers" / folder.name).exists()):
-            continue
+        if only is None and (folder.name in known or (
+                (HERE.parent / "solvers" / folder.name).exists() and not (state / folder.name).exists())):
+            continue  # finished, or solved already and never handed to the team
         packed = state / "incumbent"
         bench.pack(HERE.parent / "solvers", packed)
         have = packed / folder.name
