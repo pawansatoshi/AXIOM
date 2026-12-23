@@ -150,12 +150,12 @@ def launch(state, seconds, title=TITLE):
     if not runs:
         seconds = TRIAL_SECONDS
     seed = len(runs) + 1
-    command = ("set -e; g++ -O2 -march=native -o solve solve.cpp; "
+    command = ("set -e; g++ -O2 -march=native -o solve solve.cpp; g++ -O2 -march=native -o walk walk.cpp; "
                "P=$(find /kaggle/input -name puzzles.csv | head -1); "
                "pip install -q --no-index --no-deps $(find /kaggle/input -name '*.whl') || echo no ortools; "
-               "python3 worker.py --puzzles \"$P\" --solver ./solve --programs best.csv.xz --hubs hubs.json --ideas ideas.json "
+               "python3 worker.py --puzzles \"$P\" --solver ./solve --walk ./walk --programs best.csv.xz --hubs hubs.json --ideas ideas.json "
                f"--out /kaggle/working --seconds {seconds} --seed {seed}")
-    files = {n: (JOB / n).read_bytes() for n in ("solve.cpp", "hubs.json")}
+    files = {n: (JOB / n).read_bytes() for n in ("solve.cpp", "walk.cpp", "hubs.json")}
     files |= {n: (HERE / n).read_bytes() for n in ("worker.py", "recombine.py", "ideas.py")}
     # Both sets were replayed before they were saved. A trial starts from the bundled programs too, like a real run.
     best = campaign.read_submission(state / "best.csv")
