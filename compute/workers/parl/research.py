@@ -106,12 +106,15 @@ def step(state, tasks, problem, count=3):
 
     tasks holds the instructions per kind of idea; problem(kind, code) says why code may not run, or None.
     """
-    left = []
+    left, open_ = [], []
     for w in state["waiting"]:
         t = gateway.tool("task_get", repeat=True, id=w["task"])
         if t["status"] not in ("done", "failed", "cancelled"):
             left.append(w)
+            open_.append(f"{w['idea']} {t['status']} {t.get('error') or ''}".strip())
             continue
+        # The engine names the provider in its checkpoint, so the log proves where a prompt went.
+        print(w["what"], w["idea"], t["status"], *[c["summary"] for c in t.get("checkpoints") or []][-1:], t.get("error") or "")
         got = parse(t["result"] or "") if t["status"] == "done" else None
         idea = next((x for x in state["ideas"] if x["id"] == w["idea"]), None)
         if w["what"] == "idea":
@@ -125,7 +128,7 @@ def step(state, tasks, problem, count=3):
             idea.update(status="rejected", note=why) if why else idea.update(status="ready")
     state["waiting"] = left
     if left:
-        return f"{len(left)} answers still open"
+        return f"{len(left)} answers still open: " + "; ".join(open_)
     proposed = [x for x in state["ideas"] if x["status"] == "proposed"]
     if proposed and (others := open_providers()):
         return f"not asking: {', '.join(others)} may keep or train on prompts"
