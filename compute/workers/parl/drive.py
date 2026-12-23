@@ -25,7 +25,7 @@ import worker  # noqa: E402
 
 POINTER = "parl-drive-backup"
 STATE_FILES = ("best.csv", "history.jsonl", "research.json")
-JOB_FILES = ("solve.cpp", "hubs.json")
+JOB_FILES = ("solve.cpp", "walk.cpp", "hubs.json")
 LIMIT = 950_000  # the gateway accepts one million bytes per request
 
 

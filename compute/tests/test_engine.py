@@ -119,7 +119,7 @@ class Engine(unittest.TestCase):
         for d in (job, state):
             d.mkdir(exist_ok=True)
         campaign.write_submission(job / "best.csv", {"x": self.LONG, "y": self.LONG})
-        for n in ("solve.cpp", "hubs.json"):
+        for n in ("solve.cpp", "walk.cpp", "hubs.json"):
             (job / n).write_text("{}")
 
         def outputs(slug, folder):
@@ -305,6 +305,20 @@ class Engine(unittest.TestCase):
             self.assertEqual({"+": a + b, "-": a - b, "*": a * b, "/": a // b}[op], v)
         found = recombine.middles({40, 44}, {2, 3, 40, 44}, 1000, 50, 1)
         self.assertTrue(found and not set(found) & {2, 3, 40, 44})
+
+    def test_walk_shortens_a_program_and_respects_the_rules(self):
+        walk = self.root / "walk"
+        subprocess.run(["g++", "-O2", "-w", "-o", walk, ROOT / "workers/parl/job/walk.cpp"], check=True)
+        puzzle = {"start": [2, 3], "targets": [30, 35, 42], "limit": 50, "registers": 5}
+        prog = [["+", 0, 1, 2], ["*", 0, 1, 3], ["*", 2, 3, 4], ["+", 4, 2, 4], ["+", 3, 0, 2], ["-", 2, 1, 2],
+                ["+", 2, 0, 2], ["*", 2, 3, 2]]
+        values = [s[3] for s in recombine.trace(puzzle, prog)]
+        self.assertEqual(worker.replay(puzzle, prog), 8)
+        text = " ".join(map(str, ["x", 50, 5, len(prog), 2, 2, 3, 3, 30, 35, 42, len(values), *values])) + "\n"
+        out = subprocess.run([walk, "0.3", "1"], input=text, capture_output=True, text=True, check=True).stdout
+        name, cell = out.split("\t")
+        self.assertEqual(name, "x")
+        self.assertLessEqual(worker.replay(puzzle, json.loads(cell)), 6)
 
     def test_quota_estimate_rounds_every_run_up(self):
         run = {"run_started_at": "2026-12-23T10:00:00Z", "updated_at": "2026-12-23T10:01:10Z"}
