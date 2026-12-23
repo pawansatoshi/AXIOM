@@ -29,6 +29,7 @@ Known facts:
 small k and small e. Finding the bases B from the targets helped most.
 - A base shows up because target // B is close to another base, or because sqrt(target // k) is close to a base.
 - Lists with wrong bases make results worse. A base should be supported by at least two targets.
+- Products of two bases were bad helpers: they cost too much to build.
 - Helpers above 2**27 cost more to build than they save.
 
 Write Python: helpers(start, targets, limit) returns a list of at most 24 helper integers, or an empty list when \

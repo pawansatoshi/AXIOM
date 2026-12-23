@@ -144,6 +144,11 @@ class Engine(unittest.TestCase):
         self.assertEqual(self.saved(), {"x": 3, "y": 3})
         for s in ({}, {"status": "RUNNING"}, {"status": "CANCEL_ACKNOWLEDGED"}):
             self.assertIsNone(self.cycle({"return_value": s})[1])
+        campaign.write_submission(self.root / "state/best.csv", {"x": self.LONG, "y": [*self.LONG, self.LONG[2]]})
+        text, push = self.cycle({"return_value": {"status": "RUNNING"}})
+        self.assertIn("notebook is running, saved best 6", text)
+        self.assertIsNone(push)
+        self.assertEqual(self.saved(), {"x": 3, "y": 3})
 
     def test_cycle_saves_only_verified_programs_and_continues(self):
         done = {"improved.json": {"x": self.SHORT, "y": [["+", 0, 0, 1]]}, "heartbeat.json": {"seed": 1}}

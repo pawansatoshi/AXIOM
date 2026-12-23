@@ -73,24 +73,28 @@ def collect(state, out, restart=False):
         now = str(kaggle.status(slug).get("status", "QUEUED")).split(".")[-1].upper()
     except kaggle.NotFound:
         now = "NONE"
+    go, why = True, ""
     if now in ("QUEUED", "RUNNING", "CANCEL_REQUESTED"):
-        return False, f"notebook is {now.lower()}, nothing to do"
-    if now.startswith("CANCEL") and not restart:
-        return False, "the notebook was cancelled, so the loop stays stopped; run again with restart to continue"
-    if failures(runs) >= MAX_FAILURES and not restart:
+        go, why = False, f"notebook is {now.lower()}"
+    elif now.startswith("CANCEL") and not restart:
+        go, why = False, "the notebook was cancelled, so the loop stays stopped; run again with restart to continue"
+    elif failures(runs) >= MAX_FAILURES and not restart:
         raise SystemExit("three runs failed in a row; read kernel.log in the artifacts, then run with restart")
+    saved = state / "best.csv"
+    best = campaign.read_submission(saved) if saved.exists() else {}
+    published = campaign.read_submission(JOB / "best.csv")
+    if not go and not any(i not in best or len(p) < len(best[i]) for i, p in published.items()):
+        return False, why + ", nothing to save"
 
     puzzles_file = out / "puzzles.csv"
     out.mkdir(parents=True, exist_ok=True)
     puzzles_file.write_bytes(kaggle.competition_file(COMPETITION, "puzzles.csv"))
     puzzles = worker.load(puzzles_file)
     puzzles_file.unlink()  # the out folder is uploaded as an artifact
-    saved = state / "best.csv"
-    best = campaign.read_submission(saved) if saved.exists() else {}
     before = sum(map(len, best.values())) or None
-    campaign.improve(best, puzzles, [campaign.read_submission(JOB / "best.csv")])
+    campaign.improve(best, puzzles, [published])
     entry = None
-    if now != "NONE":
+    if go and now != "NONE":
         kaggle.outputs(slug, out)
         beat, solver = load_json(out / "heartbeat.json"), load_json(out / "state.json")
         wins, bad = campaign.improve(best, puzzles, [load_json(out / "improved.json")])
@@ -112,7 +116,7 @@ def collect(state, out, restart=False):
         notes = research.load(state)
         research.record(notes, load_json(out / "ideas.json"))
         research.save(state, notes)
-    return True, f"saved best {total}, last run {entry}"
+    return go, f"{why or 'ready for the next run'}, saved best {total}, last run {entry}"
 
 
 def packages(owner):
