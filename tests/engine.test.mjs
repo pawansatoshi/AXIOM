@@ -472,6 +472,7 @@ test('repository backups continue in the next run, skip what did not change, and
   g.pass(864e5); g.engine.tick('trigger', 300000);
   assert.equal(downloads, 18, 'nothing changed, nothing is stored again');
   g.storage = 900;
+  g.route('GET', /me\/r1\/git\/ref\/heads\/main/, () => ({ object: { sha: 'e'.repeat(40) } }));
   g.engine.tx((s) => { s.projects.r1.pushed = new Date(g.clock).toISOString(); });
   g.pass(864e5); g.engine.tick('trigger', 300000);
   assert.match(JSON.parse(job().result)['me/r1'].error, /90% full/);
