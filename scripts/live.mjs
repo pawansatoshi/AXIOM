@@ -77,7 +77,8 @@ async function production() {
   await step('production: keyless REST identity', async () => (await (await fetch(PROD + '/api/v1/whoami', { headers: ci })).json()).result.role);
   let status;
   try { status = await tool('status'); } catch (e) { console.log(`SKIP production engine checks: ${e.code}`); return; }
-  await step('production: Google engine status', async () => ({ scheduler: status.scheduler, tasks: status.tasks, last_backup: status.last_backup }));
+  await step('production: Google engine status', async () => status);
+  await step('production: schedules', async () => (await tool('schedule_list')).schedules);
   const run = process.env.GITHUB_RUN_ID;
   await step('production: shared memory in Google Drive', async () => {
     const { version } = await tool('memory_save', { key: 'live-check', value: `run ${run}` });
