@@ -31,7 +31,7 @@ possible. A step takes two values that already exist, the same one twice if you 
 and limit. Every value may be reused in any later step. There are 9 to 13 targets of 28 to 50 bits.
 Kinds of puzzles: targets k*(B1*B2+e1)+e2 with a few hidden bases B of 17 to 21 bits and small k, e; unrelated random \
 targets; products of a few hidden factors; targets close to a few hidden centres."""
-RULES = "You may import only math, itertools, functools, collections, heapq, bisect, random, fractions. No printing."
+RULES = "You may import only math, itertools, functools, collections, heapq, bisect, random, fractions, typing. No printing, no sys, no names starting with two underscores."
 
 
 TASKS = {

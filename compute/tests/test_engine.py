@@ -221,6 +221,8 @@ class Engine(unittest.TestCase):
                     self.IDEA.replace("start[0]", "start.__class__"), "def helpers(:", "x = 1"):
             self.assertIsNotNone(ideas.problem("helpers", bad))
             self.assertEqual(ideas.run("helpers", bad, puzzles)[0], {})
+        self.assertIsNone(ideas.problem("helpers", "from typing import List\n_K = 2\n" + self.IDEA))
+        self.assertIsNotNone(ideas.problem("helpers", "import random\n" + self.IDEA.replace("start[0]", "random._os")))
         slow = "def helpers(start, targets, limit):\n    while True: pass"
         self.assertIn("too slow", ideas.run("helpers", slow, puzzles)[1])
 
