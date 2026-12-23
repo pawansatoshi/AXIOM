@@ -27,11 +27,9 @@ def _child(worker, instance, pipe, deadline):
             best[0] = objective
             pipe.send((objective, solution, final, state))
 
-    def news():
-        got = None
-        while pipe.poll():
-            got = pipe.recv()
-        return got
+    def news():  # a question and an answer: nobody ever writes to a process that is not reading
+        pipe.send(None)
+        return pipe.recv()
     report.news = news
     try:
         worker(instance, report, deadline)
@@ -41,9 +39,46 @@ def _child(worker, instance, pipe, deadline):
     os._exit(0)
 
 
+def spare(worker):
+    """Let a worker run mostly on time that the others leave over."""
+    def nice(*a):
+        os.nice(10)
+        worker(*a)
+    nice.__name__ = worker.__name__
+    return nice
+
+
+def _listen(pipes, sense, deadline, found):
+    """Collect reports until the deadline. found keeps [best report, best state with its objective and sender]."""
+    given = {}
+
+    def better(a, b):
+        return b is None or (a < b[0] if sense == "min" else a > b[0])
+    while pipes and time.time() < deadline:
+        for pipe in wait(list(pipes), max(0, deadline - time.time())):
+            try:
+                message = pipe.recv()
+            except (EOFError, ConnectionResetError):
+                del pipes[pipe]
+                continue
+            if message is None:
+                new = found[1] if found[1] and found[1][2] is not pipe and given.get(pipe) is not found[1] else None
+                given[pipe] = found[1]
+                pipe.send(new and new[:2])
+                continue
+            objective, solution, final, state = message
+            if state is not None and better(objective, found[1]):
+                found[1] = objective, state, pipe
+            if better(objective, found[0]):
+                found[0] = objective, solution
+                print(f"{time.time() - START:6.1f}s {pipes[pipe]} {objective}", file=sys.stderr)
+            if final:
+                return
+
+
 def race(workers, instance, sense, deadline):
     """The best (objective, solution). sense is 'min' or 'max'. Ends early if a worker proves its result final."""
-    ctx, pipes, procs, best = mp.get_context("fork"), {}, [], None
+    ctx, pipes, procs, found = mp.get_context("fork"), {}, [], [None, None]
     for w in workers:
         ours, theirs = ctx.Pipe()
         p = ctx.Process(target=_child, args=(w, instance, theirs, deadline), daemon=True)
@@ -51,33 +86,20 @@ def race(workers, instance, sense, deadline):
         theirs.close()
         pipes[ours] = w.__name__
         procs.append(p)
-    done = False
-    while pipes and not done:
-        left = deadline - time.time()
-        if left <= 0:
-            break
-        for pipe in wait(list(pipes), left):
-            try:
-                objective, solution, final, state = pipe.recv()
-            except (EOFError, ConnectionResetError):
-                del pipes[pipe]
-                continue
-            better = best is None or (objective < best[0] if sense == "min" else objective > best[0])
-            if better:
-                best = objective, solution
-                print(f"{time.time() - START:6.1f}s {pipes[pipe]} {objective}", file=sys.stderr)
-                if state is not None:
-                    for other in pipes:
-                        if other is not pipe:
-                            try:
-                                other.send((objective, state))
-                            except OSError:
-                                pass
-            done = done or final
+
+    def late(*_):
+        raise TimeoutError
+    signal.signal(signal.SIGALRM, late)
+    signal.setitimer(signal.ITIMER_REAL, max(0.01, deadline + 0.3 - time.time()))  # in case a pipe hangs
+    try:
+        _listen(pipes, sense, deadline, found)
+        signal.setitimer(signal.ITIMER_REAL, 0)
+    except TimeoutError:
+        print("stopped by the alarm", file=sys.stderr)
     for p in procs:
         if p.is_alive():
             os.kill(p.pid, signal.SIGKILL)
-    return best
+    return found[0]
 
 
 def main(workers, sense="min", fallback=None, margin=3.0, prepare=None, finish=None):

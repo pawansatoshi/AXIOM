@@ -257,19 +257,21 @@ def benders(p, report, deadline):
     mid = np.ones(F)
     low = -inf
     stop = time.time() + 0.35 * (deadline - time.time())
+    turn, share = 0, 4  # a quarter of the groups at a time gives nearly as much per round as all of them
     while time.time() < stop:
         h.run()
         z = np.array(h.getSolution().col_value)
         low = h.getInfo().objective_function_value
+        some = p["group"] % share == turn % share
+        turn += 1
         at = 0.5 * mid + 0.5 * z[:F]
-        value, const, coef = pricer(at)
-        if cuts(const, coef, z) == 0:
+        if cuts(*pricer(at, some)[1:], z) == 0:
             value, const, coef = pricer(np.maximum(z[:F], 1e-7))
-            if cuts(const, coef, z) == 0 or value - low < 1e-5 * abs(low):
+            if cuts(const, coef, z) == 0 or value - low < 1e-4 * abs(low):
                 break
         mid = 0.7 * mid + 0.3 * z[:F]
     if TRACE:
-        print(f"   {deadline - time.time():.1f}s left, relaxation {low:.2f}, best {top:.2f}, cuts {h.getNumRow()}", file=sys.stderr)
+        print(f"   {deadline - time.time():.1f}s left, relaxation {low:.2f}, best {top:.2f}, cuts {h.getNumRow()}, rounds {turn}", file=sys.stderr)
     x = (z[:F] > 0.5).astype(float)
     for i in np.argsort(-z[:F]):
         if p["cap"] @ x < p["need"]:
@@ -297,12 +299,17 @@ def benders(p, report, deadline):
 def swaps(p, report, deadline):
     """Open, close and exchange facilities, screened on a sample of scenarios."""
     rng, pricer, F, S = np.random.default_rng(1), pricing(p), len(p["f"]), len(p["prob"])
-    few = np.zeros(S, np.bool_)
-    few[rng.choice(S, min(S, max(40, S // 15)), replace=False)] = True
-    scale = 1 / p["prob"][few].sum()
+    few, scale = np.zeros(S, np.bool_), 1.0
+
+    def sample():
+        nonlocal scale
+        few[:] = False
+        few[rng.choice(S, min(S, max(40, S // 30)), replace=False)] = True
+        scale = 1 / p["prob"][few].sum()
 
     def rough(x):
         return (pricer(x, few)[0] - p["f"] @ x) * scale + p["f"] @ x
+    sample()
     x = np.ones(F)
     guess = rough(x)
     while time.time() < deadline - 5:  # close facilities one by one, on the sample only
@@ -312,10 +319,14 @@ def swaps(p, report, deadline):
             y[i] = 0
             if p["cap"] @ y >= p["need"]:
                 options.append((rough(y), int(i)))
-        if not options or min(options)[0] >= guess:
+        options = sorted(o for o in options if o[0] < guess)
+        if not options:
             break
-        guess, i = min(options)
-        x[i] = 0
+        for _, i in options[:1 + len(options) // 6]:
+            x[i] = 0
+            if p["cap"] @ x < p["need"]:
+                x[i] = 1
+        guess = rough(x)
     best = pricer(x)[0]
     report(best, x, state=x)
     real, turn, quiet = best, 0, 0
@@ -329,8 +340,8 @@ def swaps(p, report, deadline):
         on, off = np.flatnonzero(x > 0.5), np.flatnonzero(x < 0.5)
         if len(off):
             pairs = [(int(a), int(b)) for a in on for b in off]
-            near = sorted(pairs, key=lambda ab: np.abs(p["c"][ab[0]] - p["c"][ab[1]]).sum() * rng.uniform(0.7, 1.5))
-            moves += near[:40]
+            near = sorted(pairs, key=lambda ab: np.abs(p["c"][ab[0]] - p["c"][ab[1]]).sum() * rng.uniform(0.5, 1.5))
+            moves += near[:60]
         scored = []
         for m in moves:
             if time.time() > deadline - 0.7:
@@ -341,7 +352,7 @@ def swaps(p, report, deadline):
                 scored.append((rough(y), m, y))
         scored.sort(key=lambda s: s[0])
         moved = False
-        for r, m, y in scored[:6]:
+        for r, m, y in scored[:10]:
             if r > guess + 0.002 * abs(guess):
                 break
             v = pricer(y)[0]
@@ -357,8 +368,9 @@ def swaps(p, report, deadline):
         else:  # shake the best set
             quiet += 1
             x = top.copy()
-            if quiet > 1:
-                for i in rng.choice(F, min(F, 3 + quiet // 5), replace=False):
+            sample()
+            if quiet % 3 == 0:
+                for i in rng.choice(F, min(F, 2 + quiet // 9), replace=False):
                     x[i] = 1 - x[i]
                 while p["cap"] @ x < p["need"]:
                     x[rng.integers(F)] = 1.0

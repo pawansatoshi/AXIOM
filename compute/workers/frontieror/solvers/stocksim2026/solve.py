@@ -1,14 +1,24 @@
-"""Perishable replenishment on a demand tree: one exact model, solved whole and by neighbourhood search.
+"""Perishable replenishment on a demand tree.
+
+Two workers anneal the order plan in compiled code: a change to an order only replays that product below that node.
+A third improves the best plan with neighbourhoods of an exact model.
 
 Selling as early as possible and oldest first is never worse, so the model may choose sales freely and the replay below,
 which follows the official order of events, gives the same cost.
 """
+import math
+import os
+import sys
+import time
 from collections import Counter
 
 import numpy as np
+from numba import njit
 
 from mip import Mip, lns
-from optkit import main
+from optkit import main, spare
+
+TRACE = os.environ.get("TRACE")
 
 
 def day(b):
@@ -225,10 +235,314 @@ def parts(d, m, extra, rng, sizes, x):
     return kind, [v for v, (b, j) in m.home.items() if first <= day(b) < first + long and (j == -1 or j in some)]
 
 
+@njit(cache=False)
+def follow(b, j, T, B, pack, vol, H, lead, hold, expire, lost, demand, reg, exp, start, spend, space, occ, cap):
+    """Replay product j from node b down. Returns the change of (cost, weighted cold volume beyond the limit)."""
+    change, over, first, width = 0, 0, b, 1
+    x = np.zeros(H, np.int64)
+    while first < B:
+        for n in range(first, first + width):
+            t = 0
+            while (2 << t) - 1 <= n:
+                t += 1
+            for k in range(H):
+                x[k] = start[n, j, k]
+            got = exp[n, j]
+            if t >= lead:
+                a = n
+                for _ in range(lead):
+                    a = (a - 1) // 2
+                got += reg[a, j]
+            x[H - 1] += got * pack
+            v = 0
+            for k in range(H):
+                v += x[k]
+            v *= vol
+            w = 1 << (T - 1 - t)
+            old = max(0, occ[n] - cap)
+            occ[n] += v - space[n, j]
+            space[n, j] = v
+            over += 2 * w * (max(0, occ[n] - cap) - old)
+            cost = 0
+            for e in range(2 * n, 2 * n + 2):
+                need, stay = demand[e, j], 0
+                for k in range(H):
+                    s = min(need, x[k])
+                    need -= s
+                    if k == 0:
+                        cost += (x[0] - s) * expire
+                    else:
+                        stay += x[k] - s
+                        if e + 1 < B:
+                            start[e + 1, j, k - 1] = x[k] - s
+                cost += need * lost + stay * hold
+                if t == T - 1:
+                    cost += stay * expire
+            change += w * cost - spend[n, j]
+            spend[n, j] = w * cost
+        first, width = 2 * first + 1, 2 * width
+    return change, over
+
+
+@njit(cache=False)
+def orders(b, t, T, N, reg, exp, pack, vol, sup, pr, pe, low, fee, thr, reb, xfee, rcap, ecap):
+    """Cost of the orders at one node, or -1 if they break a limit of that node."""
+    rv, ev, cost, used = 0, 0, 0, False
+    for j in range(N):
+        r, e = reg[b, j], exp[b, j]
+        if r < 0 or e < 0 or (0 < r < low[j]):
+            return -1
+        rv += r * pack[j] * vol[j]
+        ev += e * pack[j] * vol[j]
+        cost += r * pr[j] + e * pe[j]
+        used |= e > 0
+    if rv > rcap[t] or ev > ecap[t]:
+        return -1
+    for s in range(len(fee)):
+        n = 0
+        for j in range(N):
+            if sup[j] == s:
+                n += reg[b, j]
+        if n:
+            cost += fee[s] - (n * reb[s] if n >= thr[s] else 0)
+    return (cost + (xfee if used else 0)) << (T - t)
+
+
+@njit(cache=False)
+def days_ok(b, B, N, exp, most):
+    """Express days on every path through b."""
+    up, a = 0, b
+    while True:
+        up += np.any(exp[a] > 0)
+        if a == 0:
+            break
+        a = (a - 1) // 2
+    if up > most:
+        return False
+    count, first, width = np.zeros(B, np.int64), b, 1
+    count[b] = up
+    while 2 * first + 1 < B:
+        first, width = 2 * first + 1, 2 * width
+        for n in range(first, first + width):
+            count[n] = count[(n - 1) // 2] + np.any(exp[n] > 0)
+            if count[n] > most:
+                return False
+    return True
+
+
+@njit(cache=False)
+def anneal(seed, iters, T, reg, exp, breg, bexp, best, hot, cold, first, pack, vol, H, lead, hold, expire, lost, demand, sup, pr, pe,
+           low, fee, thr, reb, xfee, rcap, ecap, cap, most):
+    np.random.seed(seed)
+    B, N = reg.shape
+    depth = np.zeros(B, np.int64)
+    for b in range(1, B):
+        depth[b] = depth[(b - 1) // 2] + 1
+    start, spend, space, occ = np.zeros((B, N, first.shape[1]), np.int64), np.zeros((B, N), np.int64), np.zeros((B, N), np.int64), np.zeros(B, np.int64)
+    pay = np.zeros(B, np.int64)
+    cost, over = 0, 0
+    for j in range(N):
+        start[0, j] = first[j]
+        c, o = follow(0, j, T, B, pack[j], vol[j], H[j], lead[j], hold[j], expire[j], lost[j], demand, reg, exp, start, spend, space, occ, cap)
+        cost += c
+        over += o
+    for b in range(B):
+        pay[b] = orders(b, depth[b], T, N, reg, exp, pack, vol, sup, pr, pe, low, fee, thr, reb, xfee, rcap, ecap)
+        cost += pay[b]
+    where, what, kind, was = np.zeros(4 * N, np.int64), np.zeros(4 * N, np.int64), np.zeros(4 * N, np.int64), np.zeros(4 * N, np.int64)
+    unit = np.mean(pr / (pack * vol))
+    accepted = 0
+    for it in range(iters):
+        temp = hot * (cold / hot) ** (it / iters)
+        lam = unit * (0.1 + 3 * it / iters)
+        n, u = 0, np.random.random()
+        b, j = np.random.randint(B), np.random.randint(N)
+        if np.random.random() < 0.3:  # nodes near the root matter most and are few
+            b = np.random.randint(min(B, 1 << np.random.randint(1, T + 1)))
+        step = 1 if np.random.random() < 0.7 else np.random.randint(2, 5)
+        if np.random.random() < 0.5:
+            step = -step
+        old_r, old_e = reg[b, j], exp[b, j]
+        can = depth[b] + lead[j] < T
+
+        # each branch lists (node, product, 0 regular or 1 express, new amount)
+        def_r = old_r + step
+        if 0 < def_r < low[j]:
+            def_r = low[j] if step > 0 else 0
+        if u < 0.35:
+            if can:
+                where[0], what[0], kind[0], was[0] = b, j, 0, max(0, def_r)
+                n = 1
+        elif u < 0.55:
+            where[0], what[0], kind[0], was[0] = b, j, 1, max(0, old_e + step)
+            n = 1
+        elif u < 0.65:  # one product gives its place to another
+            k, i = np.random.randint(N), np.random.randint(2)
+            if k != j and (i or (can and depth[b] + lead[k] < T)):
+                have = exp[b, j] if i else reg[b, j]
+                new = max(0, have - abs(step))
+                if not i and new < low[j]:
+                    new = 0
+                gain = max(1, (have - new) * pack[j] * vol[j] // (pack[k] * vol[k]))
+                more = (exp[b, k] if i else reg[b, k]) + gain
+                if have:
+                    where[0], what[0], kind[0], was[0] = b, j, i, new
+                    where[1], what[1], kind[1], was[1] = b, k, i, more if i else max(more, low[k])
+                    n = 2
+        elif u < 0.75:  # move an order to the parent, the children or the sibling
+            v = np.random.randint(3)
+            if can and old_r:
+                where[0], what[0], kind[0], was[0] = b, j, 0, 0
+                n = 1
+                if v == 0 and b:
+                    a = (b - 1) // 2
+                    where[1], what[1], kind[1], was[1] = a, j, 0, reg[a, j] + old_r
+                    n = 2
+                elif v == 1 and depth[b] + 1 + lead[j] < T:
+                    for a in range(2 * b + 1, 2 * b + 3):
+                        where[n], what[n], kind[n], was[n] = a, j, 0, reg[a, j] + old_r
+                        n += 1
+                elif v == 2 and b:
+                    a = b + 1 if b % 2 else b - 1
+                    where[1], what[1], kind[1], was[1] = a, j, 0, max(low[j], reg[a, j] + step)
+                    n = 2
+        elif u < 0.83:  # regular here against express on arrival, on one of the paths
+            if can:
+                a = b
+                for _ in range(lead[j]):
+                    a = 2 * a + 1 + np.random.randint(2)
+                where[0], what[0], kind[0], was[0] = b, j, 0, max(0, def_r)
+                where[1], what[1], kind[1], was[1] = a, j, 1, max(0, exp[a, j] - step)
+                n = 2
+        elif u < 0.89:  # an order moves within the node between the two modes
+            if can:
+                where[0], what[0], kind[0], was[0] = b, j, 0, max(0, def_r)
+                where[1], what[1], kind[1], was[1] = b, j, 1, max(0, old_e - step)
+                n = 2
+        elif u < 0.95:  # drop all express, or all of a supplier, at this node
+            i = np.random.randint(2)
+            for k in range(N):
+                if i and exp[b, k] or (not i and sup[k] == sup[j] and reg[b, k]):
+                    where[n], what[n], kind[n], was[n] = b, k, i, 0
+                    n += 1
+        else:  # two products together, to reach a threshold or share a fee
+            k = np.random.randint(N)
+            if can and k != j and depth[b] + lead[k] < T:
+                where[0], what[0], kind[0], was[0] = b, j, 0, max(0, def_r)
+                more = reg[b, k] + step
+                where[1], what[1], kind[1], was[1] = b, k, 0, max(0, more) if more >= low[k] or step < 0 and more <= 0 else (low[k] if step > 0 else 0)
+                n = 2
+        if n == 0:
+            continue
+        same, express = True, False
+        for i in range(n):
+            m = exp if kind[i] else reg
+            now = m[where[i], what[i]]
+            same &= now == was[i]
+            express |= kind[i] == 1 and now == 0 and was[i] > 0
+            m[where[i], what[i]], was[i] = was[i], now
+        good, dc, do = not same, 0, 0
+        for i in range(n):
+            if good and (i == 0 or where[i] != where[i - 1]):
+                c = orders(where[i], depth[where[i]], T, N, reg, exp, pack, vol, sup, pr, pe, low, fee, thr, reb, xfee, rcap, ecap)
+                if c < 0:
+                    good = False
+                dc += c - pay[where[i]]
+        if good and express:
+            for i in range(n):
+                if kind[i] == 1 and good:
+                    good = days_ok(where[i], B, N, exp, most)
+        ran = False
+        if good:
+            ran = True
+            for i in range(n):
+                k = what[i]
+                c, o = follow(where[i], k, T, B, pack[k], vol[k], H[k], lead[k], hold[k], expire[k], lost[k], demand, reg, exp, start, spend, space, occ, cap)
+                dc += c
+                do += o
+            d = dc + lam * do
+            good = d <= 0 or np.random.random() < math.exp(-d / temp)
+        if good:
+            accepted += 1
+            cost += dc
+            over += do
+            for i in range(n):
+                a = where[i]
+                pay[a] = orders(a, depth[a], T, N, reg, exp, pack, vol, sup, pr, pe, low, fee, thr, reb, xfee, rcap, ecap)
+            if over == 0 and cost < best:
+                best = cost
+                breg[:], bexp[:] = reg, exp
+        else:
+            for i in range(n - 1, -1, -1):
+                (exp if kind[i] else reg)[where[i], what[i]] = was[i]
+            if ran:
+                for i in range(n):
+                    k = what[i]
+                    follow(where[i], k, T, B, pack[k], vol[k], H[k], lead[k], hold[k], expire[k], lost[k], demand, reg, exp, start, spend, space, occ, cap)
+    return best
+
+
+def walk(seed, heat):
+    def work(d, report, deadline):
+        m, reg, exp = build(d)
+        items, sup, T = d["items"], d["suppliers"], d["days"]
+        B, N = 2 ** T - 1, len(items)
+
+        def col(name, of=items):
+            return np.array([p[name] for p in of], np.int64)
+        H = np.array([len(p["initial"]) for p in items])
+        first = np.zeros((N, H.max()), np.int64)
+        for j, p in enumerate(items):
+            first[j, :H[j]] = p["initial"]
+        args = (first, col("pack"), col("volume"), H, col("lead"), col("hold"), col("expire"), col("lost"), np.array(d["demand"], np.int64),
+                col("supplier"), col("regular"), col("express"), col("minimum"), col("fee", sup), col("threshold", sup), col("rebate", sup),
+                d["express_fee"], np.array(d["regular_capacity"]), np.array(d["express_capacity"]), d["cold_capacity"], d["express_days"])
+        R, E, bR, bE = (np.zeros((B, N), np.int64) for _ in range(4))
+        zero = [[0] * N for _ in range(B)]
+        top = replay(d, zero, zero)
+        turn, iters = 0, 2000
+        scale = float(np.mean(col("regular"))) * 2 ** T
+        h = m.highs()
+
+        def state():
+            """The same plan as values of the exact model, for the other worker."""
+            ids = np.array([*reg.values(), *exp.values()], np.int32)
+            v = np.array([float(bR[k]) for k in reg] + [float(bE[k]) for k in exp])
+            h.changeColsBounds(len(ids), ids, v, v)
+            h.setOptionValue("time_limit", h.getRunTime() + 5)
+            h.run()
+            return np.array(h.getSolution().col_value) if h.getInfo().primal_solution_status == 2 else None
+        while time.time() < deadline - 1:
+            t0 = time.time()
+            warm = turn % 3 != 0
+            R[:], E[:] = (bR, bE) if warm else (0, 0)
+            best = anneal(seed * 1000 + turn, iters, T, R, E, bR, bE, top, scale * heat * (0.05 if warm else 0.3), scale * 0.001, *args)
+            if best < top:
+                plan = bR.tolist(), bE.tolist()
+                cost = replay(d, *plan)
+                assert cost == best
+                top = best
+                report(cost, {"regular": plan[0], "express": plan[1], "objective_value": cost}, state=state())
+            news = report.news()
+            if news and news[0] < top:
+                top = int(news[0])
+                bR[:], bE[:] = 0, 0
+                for out, vs in ((bR, reg), (bE, exp)):
+                    for k, v in vs.items():
+                        out[k] = int(round(news[1][v]))
+            turn += 1
+            spent = time.time() - t0
+            iters = max(1000, int(iters * min(5, min(8, (deadline - 1 - time.time()) * 0.9) / max(spent, 0.02))))
+            if TRACE:
+                print(f"  {deadline - time.time():5.1f}s left turn {turn} best {top} next {iters}", file=sys.stderr)
+    work.__name__ = f"walk{seed}"
+    return work
+
+
 def nothing_fallback(d):
     zero = [[0] * len(d["items"]) for _ in range(2 ** d["days"] - 1)]
     return {"regular": zero, "express": zero, "objective_value": replay(d, zero, zero)}
 
 
 if __name__ == "__main__":
-    main([lns(build, decode, parts, nothing, seed=1), lns(build, decode, parts, nothing, seed=2)], "min", nothing_fallback)
+    main([walk(1, 1.0), walk(2, 0.4), spare(lns(build, decode, parts, nothing))], "min", nothing_fallback)
