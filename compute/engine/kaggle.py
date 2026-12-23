@@ -1,4 +1,4 @@
-"""Zero-cost background compute: private Kaggle notebooks, CPU only, internet off.
+"""Zero-cost background compute: private Kaggle notebooks, CPU only, internet off unless a caller asks for it.
 
 In a Claude cloud session the environment's proxy adds the API key to requests, so none is present here.
 In GitHub Actions the key comes from the repository secret KAGGLE_API_TOKEN. It is never printed.
@@ -91,13 +91,14 @@ def bundle(files, command):
             f"sys.exit(subprocess.call(['bash', '-c', {json.dumps(command)}], cwd='/tmp/job'))\n")
 
 
-def push(owner, title, script, seconds, competitions=()):
+def push(owner, title, script, seconds, competitions=(), notebooks=(), internet=False):
     slug = f"{owner}/{title.lower().replace(' ', '-')}"
     out = call("SaveKernel", {"slug": slug, "newTitle": title, "text": script, "language": "python",
                               "kernelType": "script", "isPrivate": True, "enableGpu": False, "enableTpu": False,
-                              "enableInternet": False, "competitionDataSources": list(competitions),
+                              "enableInternet": internet, "competitionDataSources": list(competitions),
+                              "kernelDataSources": list(notebooks),
                               "sessionTimeoutSeconds": int(seconds)})
-    if out.get("error") or out.get("invalidCompetitionSources"):
+    if out.get("error") or out.get("invalidCompetitionSources") or out.get("invalidKernelSources"):
         raise RuntimeError(json.dumps(out)[:500])
     return {"slug": slug, "version": out.get("versionNumber"), "url": out.get("url")}
 

@@ -17,6 +17,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parents[1]), str(HERE)]
 from engine import registry, store  # noqa: E402
 import worker  # noqa: E402
+from worker import read_submission  # noqa: E402
 
 NAME = "Kaggle-Santa-2026"
 STATE_BRANCH = "parl-state"
@@ -29,18 +30,6 @@ def solver_source(santa):
     if code.count(OLD) != 1:
         raise SystemExit("the solver's main loop changed; update the seed patch")
     return code.replace(OLD, NEW)
-
-
-def read_submission(path):
-    csv.field_size_limit(1 << 28)
-    with open(path, encoding="utf-8", newline="") as f:
-        rows = list(csv.reader(f))
-    if rows[0] != ["id", "program"]:
-        raise ValueError("header")
-    out = {i: json.loads(c) for i, c in rows[1:]}
-    if len(out) != len(rows) - 1:
-        raise ValueError("duplicate id")
-    return out
 
 
 def write_submission(path, progs):
@@ -168,17 +157,15 @@ def main():
     out = HERE / "job" if a.cmd == "publish" else a.out
     out.mkdir(parents=True, exist_ok=True)
     best = read_submission(project.recover(NAME)[0])
-    lengths = {i: len(p) for i, p in sorted(best.items())}
+    write_submission(out / "best.csv", best)
     (out / "solve.cpp").write_text(solver_source(a.santa))
     (out / "hubs.json").write_text(json.dumps(recovered_hubs(a.santa, puzzles)))
     if a.cmd == "publish":
-        write_submission(out / "best.csv", best)
-        print("job files ready, start total", sum(lengths.values()))
+        print("job files ready, start total", sum(map(len, best.values())))
         return
-    (out / "lengths.json").write_text(json.dumps(lengths))
     subprocess.run(["g++", "-O2", "-march=native", "-o", out / "solve", out / "solve.cpp"], check=True)
     subprocess.run([sys.executable, HERE / "worker.py", "--puzzles", a.santa / "official/puzzles.csv",
-                    "--solver", out / "solve", "--lengths", out / "lengths.json", "--hubs", out / "hubs.json",
+                    "--solver", out / "solve", "--programs", out / "best.csv", "--hubs", out / "hubs.json",
                     "--out", out / "run", "--seconds", str(a.seconds), "--seed", str(a.seed)], check=True)
     print(merge(project, puzzles, [json.loads((out / "run/improved.json").read_text())], f"local seed {a.seed}"))
 

@@ -31,5 +31,6 @@ jobs:
       - name: Restore from Drive alone and verify
         run: |
           python3 compute/workers/parl/drive.py restore restored
-          cmp state/best.csv restored/best.csv
-          cmp state/history.jsonl restored/history.jsonl
+          for f in best.csv history.jsonl research.json; do
+            if [ -f "state/$f" ]; then cmp "state/$f" "restored/$f"; fi
+          done
