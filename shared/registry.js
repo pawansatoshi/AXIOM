@@ -21,6 +21,13 @@ const t = (name, description, scope, properties, required, flags) => ({ name, de
 const W = { write: true };
 const A = { write: true, approval: true };
 const O = { write: true, owner: true };
+// Tools of a connected service. The scope is never part of a role: the owner grants it to each app.
+const YT = { service: 'youtube' };
+const GM = { service: 'gmail' };
+const DATE = { pattern: '^\\d{4}-\\d\\d-\\d\\d$' };
+const PERIOD = { days: int('Length of the period in days', 1, 3650), start: str('First day as YYYY-MM-DD, instead of days', DATE), end: str('Last day as YYYY-MM-DD. Default today.', DATE) };
+const VIDEO = str('Only this video id', { pattern: '^[A-Za-z0-9_-]{11}$' });
+const MAIL = { maxLength: 200, pattern: '^[^\\s@,;<>"]+@[^\\s@,;<>"]+$' };
 
 export const FOLLOW_UP_KINDS = ['ai_agent', 'ai_prompt', 'repo_backup', 'state_backup', 'cloud_monitor', 'daily_report', 'http_check', 'external'];
 
@@ -75,13 +82,24 @@ export const TOOLS = [
 
   // Google Cloud and optional Workspace services
   t('cloud_overview', 'Google Cloud projects, enabled services and billing status. Read-only.', 'google:read', { project_id: str('Cloud project id', { maxLength: 60, pattern: '^[a-z0-9:.-]+$' }) }),
-  t('gmail_send', 'Send an email from the owner\'s Gmail.', 'google:write', { to: str('Recipient', { maxLength: 200, pattern: '^[^\\s@,<>]+@[^\\s@,<>]+$' }), subject: str('Subject', { minLength: 1, maxLength: 300, pattern: '^[^\\r\\n]*$' }), body: str('Plain text', { minLength: 1, maxLength: 50000 }) }, ['to', 'subject', 'body'], A),
-  t('gmail_search', 'Search the owner\'s Gmail and return senders, subjects and snippets.', 'google:read', { query: str('Gmail search', { minLength: 1, maxLength: 300 }), limit: int('How many', 1, 20) }, ['query']),
   t('calendar_list', 'Upcoming events in the owner\'s main calendar.', 'google:read', { days: int('Days ahead', 1, 60) }),
   t('calendar_create', 'Create an event in the owner\'s main calendar.', 'google:write', { title: str('Title', { minLength: 1, maxLength: 300 }), start: str('RFC 3339 start', { maxLength: 40 }), end: str('RFC 3339 end', { maxLength: 40 }), description: str('Details', { maxLength: 5000 }) }, ['title', 'start', 'end'], A),
   t('tasks_list', 'Open items in the owner\'s default Google Tasks list.', 'google:read'),
   t('contacts_search', 'Search the owner\'s Google Contacts.', 'google:read', { query: str('Name or address', { minLength: 1, maxLength: 100 }) }, ['query']),
-  t('youtube_overview', 'The owner\'s YouTube channel totals and the last 28 days of analytics.', 'google:read'),
+
+  // Connected services. The gateway runs these itself, also when the engine is not installed.
+  t('connection_status', 'Which outside services (YouTube, Gmail) are connected, and which of them you may use. With check it makes a real test request to each.', 'read', { check: bool('Test each connection now') }),
+  t('youtube_overview', 'The owner\'s YouTube channel: subscribers, lifetime views, totals of a period, and views of the latest uploads.', 'youtube:read', PERIOD, [], YT),
+  t('youtube_audience', 'Real audience data of the channel or one video from YouTube Analytics: countries, age, gender and devices. Default: the last 90 days.', 'youtube:read', { ...PERIOD, video: VIDEO, limit: int('Countries to return', 1, 200) }, [], YT),
+  t('youtube_videos', 'Performance of the channel\'s videos in a period, best first.', 'youtube:read', { ...PERIOD, sort: str('Order. Default views.', { enum: ['views', 'estimatedMinutesWatched', 'subscribersGained'] }), limit: int('Videos to return', 1, 50) }, [], YT),
+  t('youtube_report', 'Any YouTube Analytics channel report, for questions the other tools do not answer. Uses the metric and dimension names of the YouTube Analytics API.', 'youtube:read', { ...PERIOD,
+    metrics: str('Comma-separated, for example views,estimatedMinutesWatched', { minLength: 1, maxLength: 400, pattern: '^[A-Za-z,]+$' }), dimensions: str('Comma-separated, for example day or insightTrafficSourceType', { maxLength: 200, pattern: '^[A-Za-z,]+$' }),
+    filters: str('For example country==IN;video==ID', { maxLength: 500, pattern: '^[A-Za-z0-9_=;,-]+$' }), sort: str('For example -views', { maxLength: 200, pattern: '^[A-Za-z,-]+$' }), limit: int('Rows', 1, 200) }, ['metrics'], YT),
+  t('youtube_media_kit', 'A media kit for sponsors with real channel, audience and video numbers, as data and as Markdown ready to share.', 'youtube:read', PERIOD, [], YT),
+  t('gmail_search', 'Search the owner\'s Gmail and return conversations with sender, subject and snippet.', 'gmail:read', { query: str('Gmail search', { minLength: 1, maxLength: 300 }), limit: int('How many', 1, 20) }, ['query'], GM),
+  t('gmail_read', 'Read one Gmail conversation in full.', 'gmail:read', { thread_id: str('Conversation id from gmail_search', ID) }, ['thread_id'], GM),
+  t('gmail_draft', 'Write a draft in the owner\'s Gmail. With thread_id it answers that conversation, and recipient and subject are filled in. Never sends.', 'gmail:draft', { thread_id: str('Conversation to answer', ID), to: str('Recipient', MAIL), cc: str('Copy to', MAIL), subject: str('Subject', { minLength: 1, maxLength: 300, pattern: '^[^\\r\\n]*$' }), body: str('Plain text', { minLength: 1, maxLength: 50000 }) }, ['body'], { ...GM, write: true }),
+  t('gmail_send', 'Ask to send a Gmail draft. The owner sees the exact email and decides. Call again with the same draft to learn the decision.', 'gmail:draft', { draft_id: str('Draft id from gmail_draft', ID) }, ['draft_id'], { ...GM, ...A }),
 
   // GitHub, through the owner's GitHub App
   t('github_repos', 'Repositories the owner granted to the workspace GitHub App.', 'repo:read'),
@@ -113,7 +131,18 @@ export const ROLES = {
   ci: ['read', 'tasks', 'memory'],
   reader: ['read'],
 };
-export const allowed = (role, tool) => (tool.owner ? role === 'owner' : (ROLES[role] || []).includes(tool.scope));
+/** What the owner can give one app on top of its role. */
+export const GRANTS = {
+  'youtube:read': 'YouTube: see channel and audience numbers',
+  'gmail:read': 'Gmail: search and read your mail',
+  'gmail:draft': 'Gmail: write drafts, and ask you before sending',
+};
+export function allowed(role, tool, grants) {
+  if (role === 'owner') return true;
+  if (tool.owner) return false;
+  if (!tool.service) return (ROLES[role] || []).includes(tool.scope);
+  return (role === 'agent' || (role === 'reader' && !tool.write)) && (grants || []).includes(tool.scope);
+}
 
 /** Validates arguments against the JSON Schema subset used above. Returns a message, or null when valid. */
 export function check(schema, v, path) {

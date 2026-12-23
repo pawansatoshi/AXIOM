@@ -16,6 +16,7 @@ The gateway and dashboard are live. The engine is finished and tested against st
 | REST API | Proven for identity; engine tools not | same run |
 | GitHub operations | Not proven | tests with a stand-in only |
 | Google Cloud monitoring | Not proven | tests with a stand-in only |
+| YouTube Analytics and Gmail | Not proven | tests against a stand-in Google only; waits for the owner's OAuth client |
 | Drive backup and restore | Not proven | tests with a stand-in only |
 | Real AI clients (Claude, ChatGPT) | Not proven | only the official SDKs have connected |
 | Scheduled background runs | Not proven | tests with a stand-in only |
@@ -41,4 +42,6 @@ The gateway and dashboard are live. The engine is finished and tested against st
 3. Test GitHub only on a throwaway branch or repository, after the owner connects the App.
 4. Go on with [ROADMAP.md](ROADMAP.md).
 
-Known gaps: Gmail, Calendar, Tasks, Contacts and YouTube need extra permissions in `engine/appsscript.json`, which only the owner can grant. Slides, YouTube Analytics and managing other Apps Script projects are not built.
+YouTube and Gmail run in the gateway (`gateway/src/providers/`) with the owner's own OAuth client, see [docs/GOOGLE.md](docs/GOOGLE.md). To prove them, run the live checks after the owner connects: `connection_status` with `check` makes real requests and reports no private values.
+
+Known gaps: Calendar, Tasks and Contacts need extra permissions in `engine/appsscript.json`, which only the owner can grant. Slides and managing other Apps Script projects are not built.

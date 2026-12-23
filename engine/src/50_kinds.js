@@ -2,7 +2,7 @@
 /** The background agent acts with the rights of whoever created the task, and never as the owner. */
 const actorOf = (task) => ({ id: 'engine-agent', name: 'Workspace agent', role: task.role === 'owner' ? 'agent' : task.role, repos: task.repos });
 const AGENT_TOOLS = ['search', 'fetch', 'project_list', 'memory_save', 'memory_read', 'drive_list', 'drive_read', 'drive_save', 'doc_create', 'cloud_overview',
-  'github_repos', 'github_tree', 'github_read', 'github_search', 'github_commit', 'github_pr_open', 'github_prs', 'github_runs', 'github_merge', 'github_dispatch', 'gmail_send', 'notify'];
+  'github_repos', 'github_tree', 'github_read', 'github_search', 'github_commit', 'github_pr_open', 'github_prs', 'github_runs', 'github_merge', 'github_dispatch', 'calendar_create', 'notify'];
 const MAX_STEPS = 25;
 
 /** Finds the first complete JSON object in a model answer, whatever surrounds it. */

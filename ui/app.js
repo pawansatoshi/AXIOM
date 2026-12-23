@@ -88,6 +88,7 @@ const PAGES = {
     return [
       s.emergency_stop ? card(h('h2', {}, t('Everything is stopped')), h('p', {}, when(s.emergency_stop.at) + ' · ' + s.emergency_stop.by), act(t('Resume work'), async () => { await tool('emergency_resume'); refresh(); }))
         : h('p', { class: 'state ' + (s.scheduler.healthy ? 'good' : 'warn') }, s.scheduler.healthy ? t('Running on Google, even when your phone is off') : t('Google has not run the schedule in the last 15 minutes')),
+      o.gateway_approvals > 0 && h('a', { class: 'button wide', href: '/connect/approvals' }, t('Emails waiting for you') + ' (' + o.gateway_approvals + ')'),
       s.approvals_waiting > 0 && h('a', { class: 'button wide', href: '#approvals' }, t('Decide now') + ' (' + s.approvals_waiting + ')'),
       card(h('h2', {}, t('Give the AI a task')), goal, act(t('Start'), async () => {
         if (!goal.value.trim()) throw new Error(t('Write what should be done.'));
@@ -125,8 +126,8 @@ const PAGES = {
       act(x.enabled ? t('Turn off') : t('Turn on'), async () => { await tool('schedule_save', { id: x.id, enabled: !x.enabled }); refresh(); }, 'quiet')))];
   },
   async approvals() {
-    const r = await tool('approval_list');
-    return [h('h1', {}, t('Approvals')), !r.approvals.length && empty(t('Nothing is waiting for you.')), ...r.approvals.map((a) => {
+    const [r, o] = await Promise.all([tool('approval_list'), api('/api/owner/overview')]);
+    return [h('h1', {}, t('Approvals')), o.gateway_approvals > 0 && h('a', { class: 'button wide', href: '/connect/approvals' }, t('Emails waiting for you') + ' (' + o.gateway_approvals + ')'), !r.approvals.length && !o.gateway_approvals && empty(t('Nothing is waiting for you.')), ...r.approvals.map((a) => {
       const decide = (approve) => async () => { await tool('approval_decide', { id: a.id, approve }); refresh(); };
       return card(h('h2', {}, a.tool), h('p', {}, a.by + ' · ' + when(a.created)), ...Object.entries(a.args).map(([k, v]) => h('div', {}, h('span', { class: 'soft' }, k), h('p', { class: 'text' }, typeof v === 'string' ? v : JSON.stringify(v, null, 2)))),
         h('div', { class: 'row' }, act(t('Approve'), decide(true)), act(t('Deny'), decide(false), 'quiet')), h('p', { class: 'soft' }, t('Expires') + ' ' + when(a.expires)));
@@ -198,15 +199,16 @@ const PAGES = {
   async connect() {
     const o = overview = await api('/api/owner/overview');
     const name = input({ placeholder: 'Codex' }), role = select([['agent', t('Can work')], ['reader', t('Can only read')]]), out = h('div', {});
+    const grants = [['youtube:read', 'YouTube: see channel and audience numbers'], ['gmail:read', 'Gmail: search and read your mail'], ['gmail:draft', 'Gmail: write drafts, and ask you before sending']].map(([g, label]) => { const i = h('input', { type: 'checkbox', value: g }); return [i, h('label', { class: 'pick' }, i, h('span', {}, t(label)))]; });
     return [back('more', t('More')), h('h1', {}, t('Connect AI apps')), card(h('p', {}, t('Add this address as a remote MCP server or custom connector in Claude, ChatGPT or another MCP app. Then sign in and allow it.')), code(o.mcp_url), act(t('Copy address'), async (b) => { await navigator.clipboard.writeText(o.mcp_url); b.textContent = t('Copied'); }, 'quiet')),
-      card(h('h2', {}, t('Create an API key')), h('p', { class: 'soft' }, t('For tools without sign-in, such as command-line agents and scripts. Valid for 90 days.')), field(t('Name'), name), field(t('Access'), role), act(t('Create'), async () => { const k = await api('/api/owner/identities', { name: name.value, role: role.value }); out.replaceChildren(h('p', {}, t('Copy it now. It is not shown again.')), code(k.token)); }), out),
+      card(h('h2', {}, t('Create an API key')), h('p', { class: 'soft' }, t('For tools without sign-in, such as command-line agents and scripts. Valid for 90 days.')), field(t('Name'), name), field(t('Access'), role), ...grants.map((g) => g[1]), act(t('Create'), async () => { const k = await api('/api/owner/identities', { name: name.value, role: role.value, grants: grants.filter((g) => g[0].checked).map((g) => g[0].value) }); out.replaceChildren(h('p', {}, t('Copy it now. It is not shown again.')), code(k.token)); }), out),
       card(h('h2', {}, t('Connected')), ...o.identities.filter((i) => !i.disabled).map((i) => h('div', { class: 'item' }, h('div', {}, h('b', {}, i.name), h('p', { class: 'soft' }, i.role + ' · ' + t('last used') + ' ' + when(i.last_used_at))), careful(t('Remove'), async () => { await api('/api/owner/identities/remove', { id: i.id }); refresh(); }))), !o.identities.some((i) => !i.disabled) && empty(t('No app is connected yet.')))];
   },
   async reconnect() { overview = await api('/api/owner/overview'); return [back('more', t('More')), ...engineSetup()]; },
   async services() {
     const s = await tool('status'), c = s.connections, token = input({ type: 'password', autocomplete: 'off' }), out = h('div', {});
     const link = h('div', {});
-    return [back('more', t('More')), h('h1', {}, t('Services')), card(h('h2', {}, 'GitHub'), c.github_app ? h('p', {}, t('Connected')) : h('a', { class: 'button', href: '/connect/github' }, t('Connect GitHub'))),
+    return [back('more', t('More')), h('h1', {}, t('Services')), card(h('h2', {}, 'YouTube, Gmail'), h('a', { class: 'button', href: '/connect/google' }, t('Open'))), card(h('h2', {}, 'GitHub'), c.github_app ? h('p', {}, t('Connected')) : h('a', { class: 'button', href: '/connect/github' }, t('Connect GitHub'))),
       card(h('h2', {}, 'Telegram'), c.telegram ? h('p', {}, t('Connected')) : [h('p', {}, t('In Telegram, open @BotFather, send /newbot and copy the token it gives you.')), field(t('Bot token'), token), act(t('Connect'), async () => { const r = await api('/api/owner/telegram', { token: token.value.trim() }); token.value = ''; link.replaceChildren(h('p', {}, h('a', { class: 'button', href: r.open, target: '_blank', rel: 'noopener' }, t('Open the bot and tap Start')))); }), link]),
       card(h('h2', {}, 'Google Cloud'), act(t('Check now'), async () => { const r = await tool('cloud_overview'); out.replaceChildren(...r.projects.map((p) => h('div', {}, fact(t('Project'), p.id), fact(t('Billing'), p.billing_enabled === null ? t('unknown') : p.billing_enabled ? t('LINKED: costs are possible') : t('not linked')), fact(t('Enabled services'), p.services.length), p.billable_services.length > 0 && h('p', {}, t('Could cost money if billing is linked') + ': ' + p.billable_services.join(', ')), ...p.notes.map((n) => h('p', { class: 'err' }, n))))); }, 'quiet'), out)];
   },
@@ -250,7 +252,8 @@ function engineSetup() {
     copy.files = copy.files || (await api('/api/owner/engine-files', {})).files;
     await navigator.clipboard.writeText(copy.files.find((f) => f.name === name).source); b.textContent = t('Copied');
   });
-  return [h('h1', {}, t(again ? 'Reconnect Google' : 'Connect your Google account')),
+  return [!again && card(h('h2', {}, 'YouTube, Gmail'), h('p', {}, t('These work without the steps below.')), h('a', { class: 'button', href: '/connect/google' }, t('Open'))),
+    h('h1', {}, t(again ? 'Reconnect Google' : 'Connect your Google account')),
     h('p', {}, t(again ? 'Use the same Apps Script project as before. A new project cannot open the files of the old one.' : 'The engine runs in your own Google account. It stores everything in your Drive and keeps working when your phone is off.')),
     h('ol', { class: 'steps' },
       step('Open Apps Script with your Google account. If the editor looks cut off, choose “Desktop site” in the Chrome menu.', ' ', h('a', { href: again ? 'https://script.google.com/home' : 'https://script.google.com/home/projects/create', target: '_blank', rel: 'noopener' }, t(again ? 'Open my projects' : 'Open a new project'))),
@@ -278,6 +281,12 @@ async function start() {
 }
 
 const HI = {
+  "Open": "खोलें",
+  "Emails waiting for you": "आपकी मंज़ूरी का इंतज़ार करते ईमेल",
+  "These work without the steps below.": "ये नीचे दिए चरणों के बिना भी काम करते हैं।",
+  "YouTube: see channel and audience numbers": "YouTube: चैनल और दर्शकों के आँकड़े देखना",
+  "Gmail: search and read your mail": "Gmail: आपके ईमेल खोजना और पढ़ना",
+  "Gmail: write drafts, and ask you before sending": "Gmail: ड्राफ़्ट लिखना, और भेजने से पहले आपसे पूछना",
   "Reconnect Google": "Google दोबारा जोड़ें",
   "Use the same Apps Script project as before. A new project cannot open the files of the old one.": "पहले वाला ही Apps Script प्रोजेक्ट इस्तेमाल करें। नया प्रोजेक्ट पुराने की फ़ाइलें नहीं खोल सकता।",
   "Open my projects": "मेरे प्रोजेक्ट खोलें",

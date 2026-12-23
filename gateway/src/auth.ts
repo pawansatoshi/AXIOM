@@ -2,7 +2,7 @@ import { AppError, type Env, type Principal, type Role } from "./types";
 import { audit, cached, clip, getSetting, id, now, parse, random, rateLimit, safeEqual, setSetting, sha256, unb64url, utf8, text } from "./util";
 import { outbound } from "./policy";
 
-export const OWNER: Principal = { id: "owner", name: "owner", role: "owner", repos: ["*"] };
+export const OWNER: Principal = { id: "owner", name: "owner", role: "owner", repos: ["*"], grants: [] };
 const COOKIE = "__Host-uaw";
 const SESSION_MS = 14 * 86400000;
 
@@ -70,19 +70,19 @@ export async function logout(env: Env, req: Request, everywhere: boolean) {
 }
 
 // ---- client identities ----
-export async function createPrincipal(env: Env, name: string, kind: "key" | "oauth", role: Role, repos: string[], days?: number) {
+export async function createPrincipal(env: Env, name: string, kind: "key" | "oauth", role: Role, repos: string[], days?: number, grants: string[] = []) {
   const token = kind === "key" ? `uaw_${random(32)}` : null;
   const pid = id("id");
-  await env.DB.prepare("INSERT INTO principals (id,name,kind,role,token_hash,repos,created_at,expires_at) VALUES (?,?,?,?,?,?,?,?)")
-    .bind(pid, clip(name, 80), kind, role, token && (await sha256(token)), JSON.stringify(repos), now(), days ? now() + days * 86400000 : null).run();
-  await audit(env, "owner", "identity_created", name, "ok", { role, kind, repos });
+  await env.DB.prepare("INSERT INTO principals (id,name,kind,role,token_hash,repos,created_at,expires_at,grants) VALUES (?,?,?,?,?,?,?,?,?)")
+    .bind(pid, clip(name, 80), kind, role, token && (await sha256(token)), JSON.stringify(repos), now(), days ? now() + days * 86400000 : null, JSON.stringify(grants)).run();
+  await audit(env, "owner", "identity_created", name, "ok", { role, kind, repos, grants });
   return { id: pid, token };
 }
-type Row = { id: string; name: string; role: Role; repos: string; last_used_at: number | null };
+type Row = { id: string; name: string; role: Role; repos: string; grants: string; last_used_at: number | null };
 const LIVE = "disabled=0 AND (expires_at IS NULL OR expires_at>?)";
 async function toPrincipal(env: Env, r: Row): Promise<Principal> {
   if ((r.last_used_at ?? 0) < now() - 600000) await env.DB.prepare("UPDATE principals SET last_used_at=? WHERE id=?").bind(now(), r.id).run();
-  return { id: r.id, name: r.name, role: r.role, repos: parse<string[]>(r.repos, []) };
+  return { id: r.id, name: r.name, role: r.role, repos: parse<string[]>(r.repos, []), grants: parse<string[]>(r.grants, []) };
 }
 
 /** Bearer credentials: API key, OAuth access token, or a GitHub Actions OIDC token. */
@@ -90,11 +90,11 @@ export async function bearer(env: Env, req: Request): Promise<Principal | null> 
   const token = /^Bearer ([\w.~+/=-]{20,8000})$/.exec(req.headers.get("authorization") ?? "")?.[1];
   if (!token) return null;
   if (token.startsWith("uaw_")) {
-    const r = await env.DB.prepare(`SELECT id,name,role,repos,last_used_at FROM principals WHERE token_hash=? AND ${LIVE}`).bind(await sha256(token), now()).first<Row>();
+    const r = await env.DB.prepare(`SELECT id,name,role,repos,grants,last_used_at FROM principals WHERE token_hash=? AND ${LIVE}`).bind(await sha256(token), now()).first<Row>();
     return r && toPrincipal(env, r);
   }
   if (token.startsWith("uat_")) {
-    const r = await env.DB.prepare(`SELECT p.id,p.name,p.role,p.repos,p.last_used_at FROM oauth_tokens t JOIN principals p ON p.id=t.principal_id
+    const r = await env.DB.prepare(`SELECT p.id,p.name,p.role,p.repos,p.grants,p.last_used_at FROM oauth_tokens t JOIN principals p ON p.id=t.principal_id
       WHERE t.token_hash=? AND t.kind='access' AND t.revoked=0 AND t.expires_at>? AND p.disabled=0`).bind(await sha256(token), now()).first<Row>();
     return r && toPrincipal(env, r);
   }
@@ -119,7 +119,7 @@ async function githubActions(env: Env, token: string): Promise<Principal | null>
     const alg = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
     const key = await crypto.subtle.importKey("jwk", jwk, alg, false, ["verify"]);
     if (!(await crypto.subtle.verify(alg, key, unb64url(s), utf8(`${h}.${p}`)))) return null;
-    return { id: "github-actions", name: "GitHub Actions", role: "ci", repos: [env.CI_REPOSITORY] };
+    return { id: "github-actions", name: "GitHub Actions", role: "ci", repos: [env.CI_REPOSITORY], grants: [] };
   } catch { return null; }
 }
 

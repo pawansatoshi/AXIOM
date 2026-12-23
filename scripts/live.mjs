@@ -60,6 +60,13 @@ async function staging() {
     out.usage = (await (await fetch(STAGING + '/api/owner/overview', { headers: { cookie } })).json()).workers_ai;
     return out;
   });
+  await step('staging: Google setup page, wrong client refused by the real Google', async () => {
+    const page = await (await fetch(STAGING + '/connect/google', { headers: { cookie } })).text();
+    assert.match(page, /uaiw-staging[^<]*\/connect\/google\/callback/);
+    const r = await fetch(STAGING + '/connect/google/client', { method: 'POST', redirect: 'manual', headers: { cookie }, body: new URLSearchParams({ csrf, client_id: '1-a.apps.googleusercontent.com', client_secret: 'x'.repeat(30) }) });
+    assert.equal(r.status, 400);
+    assert.match(await r.text(), /did not accept/);
+  });
   await post(STAGING + '/api/auth/logout', { everywhere: true }, owner);
 }
 
@@ -75,6 +82,16 @@ async function production() {
   const ci = { authorization: 'Bearer ' + (await oidc(PROD)) };
   const tool = async (name, args = {}) => { const r = await post(`${PROD}/api/v1/tools/${name}`, args, ci); const j = await r.json(); if (!r.ok) { const e = new Error(j.message); e.code = j.error; throw e; } return j.result; };
   await step('production: keyless REST identity', async () => (await (await fetch(PROD + '/api/v1/whoami', { headers: ci })).json()).result.role);
+  await step('production: public pages and closed Google setup', async () => {
+    assert.match(await (await fetch(PROD + '/privacy')).text(), /Limited Use/);
+    assert.match((await fetch(PROD + '/connect/google', { redirect: 'manual' })).headers.get('location'), /^\/login/);
+  });
+  // Real requests to YouTube and Gmail once the owner has connected them. Prints counts, never content.
+  await step('production: connected services', async () => {
+    const { services } = await tool('connection_status', { check: true });
+    for (const s of services.filter((x) => x.connected)) assert.equal(s.live_check.ok, true, `${s.service}: ${s.live_check.message}`);
+    return services.map((s) => (s.connected ? { [s.service]: s.live_check } : `SKIP ${s.service}: not connected`));
+  });
   let status;
   try { status = await tool('status'); } catch (e) { console.log(`SKIP production engine checks: ${e.code}`); return; }
   await step('production: Google engine status', async () => ({ scheduler: status.scheduler, tasks: status.tasks, last_backup: status.last_backup }));

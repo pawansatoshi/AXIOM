@@ -39,7 +39,7 @@ before(async () => {
     },
   });
   db = await mf.getD1Database('DB');
-  const sql = readFileSync('gateway/migrations/0001_init.sql', 'utf8').replace(/^--.*$/gm, '');
+  const sql = ['0001_init', '0002_providers'].map((f) => readFileSync(`gateway/migrations/${f}.sql`, 'utf8')).join('\n').replace(/^--.*$/gm, '');
   for (const s of sql.split(/;\s*\n(?!SELECT)/).map((x) => x.trim().replace(/;$/, '')).filter(Boolean)) await db.prepare(/^CREATE TRIGGER/.test(s) ? s.replace(/END$/, 'END') : s).run();
 });
 after(() => mf?.dispose());

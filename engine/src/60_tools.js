@@ -1,6 +1,6 @@
 // Tool handlers. Permission, validation, stop and approval checks happen once, in call().
 const TOOL_INDEX = {};
-TOOLS.forEach((t) => { TOOL_INDEX[t.name] = t; });
+TOOLS.forEach((t) => { if (!t.service && t.name !== 'connection_status') TOOL_INDEX[t.name] = t; }); // the gateway runs those itself
 
 const memKey = (project) => 'memory/' + (project || 'shared');
 const taskView = (t) => ({ id: t.id, kind: t.kind, title: t.title, project: t.project, status: t.status, priority: t.priority, created_by: t.by, attempts: t.attempts, max_attempts: t.max,
@@ -205,16 +205,6 @@ const TOOL = {
     }
     return cloudOverview();
   },
-  gmail_send(a) {
-    const subject = '=?UTF-8?B?' + Utilities.base64Encode(a.subject, Utilities.Charset.UTF_8) + '?=';
-    const mail = 'To: ' + a.to + '\r\nSubject: ' + subject + '\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n' + Utilities.base64Encode(a.body, Utilities.Charset.UTF_8);
-    return { sent: google('POST', 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send', { json: { raw: Utilities.base64EncodeWebSafe(mail) } }).json.id };
-  },
-  gmail_search(a) {
-    const base = 'https://gmail.googleapis.com/gmail/v1/users/me/messages';
-    const ids = google('GET', base + '?' + query({ q: a.query, maxResults: a.limit || 10 })).json.messages || [];
-    return { messages: ids.map((m) => { const r = google('GET', base + '/' + m.id + '?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date').json; const h = {}; r.payload.headers.forEach((x) => { h[x.name.toLowerCase()] = x.value; }); return { id: m.id, from: h.from, subject: h.subject, date: h.date, snippet: r.snippet }; }) };
-  },
   calendar_list(a) {
     const r = google('GET', 'https://www.googleapis.com/calendar/v3/calendars/primary/events?' + query({ timeMin: iso(), timeMax: iso(now() + (a.days || 7) * 864e5), singleEvents: true, orderBy: 'startTime', maxResults: 100 })).json;
     return { events: (r.items || []).map((e) => ({ id: e.id, title: e.summary, start: e.start.dateTime || e.start.date, end: e.end.dateTime || e.end.date, location: e.location })) };
@@ -222,14 +212,6 @@ const TOOL = {
   calendar_create: (a) => { const e = google('POST', 'https://www.googleapis.com/calendar/v3/calendars/primary/events', { json: { summary: a.title, description: a.description, start: { dateTime: a.start }, end: { dateTime: a.end } } }).json; return { id: e.id, url: e.htmlLink }; },
   tasks_list: () => ({ tasks: (google('GET', 'https://tasks.googleapis.com/tasks/v1/lists/@default/tasks?showCompleted=false&maxResults=100').json.items || []).map((t) => ({ title: t.title, notes: t.notes, due: t.due })) }),
   contacts_search: (a) => ({ contacts: (google('GET', 'https://people.googleapis.com/v1/people:searchContacts?' + query({ query: a.query, readMask: 'names,emailAddresses,phoneNumbers', pageSize: 10 })).json.results || []).map(({ person: p }) => ({ name: ((p.names || [])[0] || {}).displayName, emails: (p.emailAddresses || []).map((e) => e.value), phones: (p.phoneNumbers || []).map((e) => e.value) })) }),
-  youtube_overview() {
-    const c = (google('GET', 'https://youtube.googleapis.com/youtube/v3/channels?part=snippet,statistics&mine=true').json.items || [])[0];
-    if (!c) throw new AppError('not_found', 'This Google account has no YouTube channel');
-    const r = google('GET', 'https://youtubeanalytics.googleapis.com/v2/reports?' + query({ ids: 'channel==MINE', startDate: iso(now() - 28 * 864e5).slice(0, 10), endDate: today(), metrics: 'views,estimatedMinutesWatched,subscribersGained,subscribersLost' })).json;
-    const last28 = {};
-    (r.columnHeaders || []).forEach((h, i) => { last28[h.name] = ((r.rows || [])[0] || [])[i] || 0; });
-    return { channel: c.snippet.title, totals: c.statistics, last_28_days: last28 };
-  },
 
   github_repos() {
     const jwt = appJwt();

@@ -77,6 +77,9 @@ export async function watchdog(env: Env): Promise<void> {
       h.sha = (await engine(env, { op: "health" }, 30000)).sha;
       await audit(env, "watchdog", "engine_updated", engineBuild.sha, h.sha === engineBuild.sha ? "ok" : "rolled_back");
     }
+    // A stop given elsewhere, for example in Telegram, also stops the gateway's own tools. Only the owner lifts it here.
+    if (h.stopped && !(await getSetting(env, "stopped"))) await setSetting(env, "stopped", JSON.stringify({ at: now(), by: "engine", from: "engine" }));
+    if (!h.stopped && parse<Json>(await getSetting(env, "stopped"), {}).from === "engine") await env.DB.prepare("DELETE FROM settings WHERE key='stopped'").run();
     const late = !h.stopped && h.trigger_at < now() - 20 * 60000;
     if (late) await engine(env, { op: "tick" }, 90000);
     state = { at: now(), ok: true, late, repaired: !h.trigger_existed, version: h.version, sha: h.sha, failed_sha: h.sha === engineBuild.sha ? undefined : engineBuild.sha };

@@ -2,7 +2,7 @@
 
 Address: `https://uaiw.pawansatoshi.workers.dev/mcp` (Streamable HTTP, OAuth or API key)
 
-Sign in with the workspace passphrase when asked, and choose whether the app may work or only read. API keys are made in the dashboard under "Connect AI apps".
+Sign in with the workspace passphrase when asked, and choose whether the app may work or only read. On the same page, tick the connected services this app may use: YouTube, reading Gmail, writing Gmail drafts. To change this later, remove the connection and add it again. See [GOOGLE.md](GOOGLE.md). API keys are made in the dashboard under "Connect AI apps".
 
 | App | State |
 | --- | --- |

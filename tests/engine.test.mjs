@@ -130,20 +130,20 @@ test('no code path can call a paid API or change a Google Cloud resource', () =>
 test('risky actions wait for the owner, run once, and only with the approved arguments', () => {
   const g = ready();
   let sent = 0;
-  g.route('POST', /gmail/, () => { sent++; return { id: 'm1' }; });
-  const args = { to: 'a@b.co', subject: 'Hi', body: 'x' };
-  const r = g.engine.call('gmail_send', args, AGENT);
+  g.route('POST', /calendar/, () => { sent++; return { id: 'm1' }; });
+  const args = { title: 'Call', start: '2026-12-24T10:00:00Z', end: '2026-12-24T11:00:00Z' };
+  const r = g.engine.call('calendar_create', args, AGENT);
   assert.equal(r.approval_required, true);
   assert.equal(sent, 0);
-  assert.equal(g.engine.call('gmail_send', args, AGENT).approval_id, r.approval_id, 'asking again does not pile up requests');
+  assert.equal(g.engine.call('calendar_create', args, AGENT).approval_id, r.approval_id, 'asking again does not pile up requests');
   assert.throws(() => g.engine.call('approval_decide', { id: r.approval_id, approve: true }, AGENT), code('forbidden'));
   g.engine.call('approval_decide', { id: r.approval_id, approve: true }, OWNER);
   g.engine.tick('trigger', 300000);
   g.engine.tick('trigger', 300000);
   assert.equal(sent, 1);
   assert.throws(() => g.engine.runApproved(r.approval_id), code('forbidden'));
-  const r2 = g.engine.call('gmail_send', { ...args, body: 'y' }, AGENT);
-  g.engine.tx((s) => { s.approvals[r2.approval_id].args.to = 'evil@b.co'; });
+  const r2 = g.engine.call('calendar_create', { ...args, title: 'Other' }, AGENT);
+  g.engine.tx((s) => { s.approvals[r2.approval_id].args.title = 'Evil'; });
   g.engine.call('approval_decide', { id: r2.approval_id, approve: true }, OWNER);
   g.engine.tick('trigger', 300000);
   assert.equal(sent, 1, 'changed arguments are refused');
@@ -152,8 +152,8 @@ test('risky actions wait for the owner, run once, and only with the approved arg
 test('the background agent waits for approval and continues afterwards', () => {
   const g = ready();
   let sent = 0;
-  g.route('POST', /gmail/, () => { sent++; return { id: 'm1' }; });
-  ai(g, [{ tool: 'gmail_send', args: { to: 'a@b.co', subject: 'Hi', body: 'x' } }, { done: true, summary: 'mailed' }]);
+  g.route('POST', /calendar/, () => { sent++; return { id: 'm1' }; });
+  ai(g, [{ tool: 'calendar_create', args: { title: 'Call', start: '2026-12-24T10:00:00Z', end: '2026-12-24T11:00:00Z' } }, { done: true, summary: 'mailed' }]);
   const t = g.engine.call('task_create', { kind: 'ai_agent', title: 'Mail', input: { prompt: 'mail' } }, OWNER);
   g.engine.tick('trigger', 300000);
   assert.equal(g.engine.call('task_get', { id: t.id }, AGENT).status, 'waiting_approval');
