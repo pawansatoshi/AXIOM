@@ -1,0 +1,8 @@
+# Consolidated next steps — 23 December 2026
+Planning decision pending final owner approval; do not interrupt active PARL work.
+
+AXIOM remains independent universal engine, PARL separate flagship research project. Existing private AXIOM repository, Drive root and isolated campaign folders, GitHub Actions/Kaggle eligible compute, Apps Script lightweight scheduling, authorized free AI APIs, Vercel dashboard. Compute Engine excluded while billing closed. Do not reopen billing or create paid resources. Owner reports Drive sharing manually changed to Restricted; verify runtime read/write and recovery. No new credentials or repositories until actual need is established.
+
+Phase 1: verify existing PR1 dashboard and PR2 engine, Drive storage and authentication, complete acceptance evidence. Phase 2: demonstrate real unattended execution independent of Claude subscription, quota-aware scheduling, checkpoint recovery and no unauthorized cost. Phase 3 in parallel: continue PARL optimization, verify FrontierOR and Ethereum Proximity official deadlines, eligibility and rules urgently. Phase 4: implement measured expert intelligence, 20 founding roles, extensible skills and dynamic task agents. Phase 5: universal project onboarding and mobile control center. No guarantee of unlimited free resources or rank 1.
+
+Current reported state: 4/12 acceptance tests passed, PARL best 178451 valid on 1000 puzzles, PR1/PR2 not independently reviewed here, Kaggle rate limited, Cloud billing closed, Drive folders visible. Owner should not repeat setup; ask Claude to finish existing foundation and report concrete blockers/evidence. Consolidate earlier discussions into final master blueprint after reviewing actual implementation. No runtime changes made by this archive.
