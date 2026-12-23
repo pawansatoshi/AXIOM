@@ -1,5 +1,5 @@
-// GitHub does not start scheduled workflows in this private repository on the free plan: on 23 December 2026 its API
-// listed no run with the event "schedule". Google's timer starts them instead, at the times written in the workflow
+// GitHub starts scheduled workflows of this private repository rarely: on 23 December 2026 it started one run, an hour
+// late, and left out all others. Google's timer starts the missing ones, at the times written in the workflow
 // files of the default branch. Those files reach that branch only through a pull request the owner agreed to, so
 // this can start nothing the owner has not already allowed to run on a schedule.
 const HOME_REPO = 'pawansatoshi/AXIOM';
@@ -43,12 +43,16 @@ KINDS.repo_schedules = function () {
   // Written first: after a crash a time is missed, never started twice.
   props().setProperty('cron_checked', String(to));
   const again = JSON.parse(props().getProperty('cron_again') || '[]'); // GitHub did not answer last time
-  const due = Object.keys(seen).filter((n) => again.includes(n) || cronDue(seen[n].crons, from, to) !== null);
-  const own = due.length ? gh('GET', HOME_REPO, '/actions/runs?event=schedule&per_page=1').json.total_count : 0;
-  if (own) return { skipped: 'GitHub runs its schedules itself', due };
+  const times = Object.fromEntries(Object.keys(seen).map((n) => [n, cronDue(seen[n].crons, from, to)]));
+  const due = Object.keys(seen).filter((n) => again.includes(n) || times[n] !== null);
   const branch = due.length && defaultBranch(HOME_REPO);
   const out = {};
-  due.forEach((n) => { out[n] = attempt(() => { gh('POST', HOME_REPO, '/actions/workflows/' + n + '/dispatches', { json: { ref: branch } }); return 'started'; }); log('engine', 'workflow_started', HOME_REPO + '/' + n, out[n].error ? 'error' : 'ok', out[n].error); });
+  due.forEach((n) => { out[n] = attempt(() => {
+    // One run on this branch since the due time is enough, whoever started it.
+    const newest = gh('GET', HOME_REPO, '/actions/workflows/' + n + '/runs?per_page=1&branch=' + encodeURIComponent(branch)).json.workflow_runs[0];
+    if (times[n] !== null && newest && Date.parse(newest.created_at) >= times[n]) return 'already started';
+    gh('POST', HOME_REPO, '/actions/workflows/' + n + '/dispatches', { json: { ref: branch } }); return 'started';
+  }); log('engine', 'workflow_started', HOME_REPO + '/' + n, out[n].error ? 'error' : 'ok', out[n].error); });
   const bad = Object.keys(out).filter((n) => out[n].error);
   props().setProperty('cron_again', JSON.stringify(bad.filter((n) => !again.includes(n))));
   if (bad.length) tell('⚠️ These scheduled workflows did not start: ' + bad.map((n) => n + ' (' + out[n].error + ')').join(', '), 'cron');

@@ -99,8 +99,8 @@ export function makeGoogle(opts = {}) {
       newTrigger: (fn) => ({ timeBased: () => ({ everyMinutes: (n) => ({ create: () => g.triggers.push({ getHandlerFunction: () => fn, every: n }) }) }) }),
     },
     Utilities: {
-      getUuid: () => crypto.randomUUID(), sleep: (ms) => { g.clock += ms; }, Charset: { UTF_8: 'utf8' }, DigestAlgorithm: { SHA_256: 'sha256' },
-      computeDigest: (_a, v) => signed(crypto.createHash('sha256').update(bytes(v)).digest()),
+      getUuid: () => crypto.randomUUID(), sleep: (ms) => { g.clock += ms; }, Charset: { UTF_8: 'utf8' }, DigestAlgorithm: { SHA_256: "sha256", SHA_1: "sha1" },
+      computeDigest: (a, v) => signed(crypto.createHash(a).update(bytes(v)).digest()),
       computeHmacSha256Signature: (v, k) => signed(crypto.createHmac('sha256', k).update(v).digest()),
       computeRsaSha256Signature: (v, pem) => signed(crypto.sign('sha256', Buffer.from(v), pem)),
       base64Encode: (v) => bytes(v).toString('base64'), base64Decode: (s) => signed(Buffer.from(s, 'base64')),

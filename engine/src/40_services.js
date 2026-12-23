@@ -98,7 +98,7 @@ function commitFiles(repo, branch, message, entries) {
   const base = gh('GET', repo, '/git/commits/' + parent).json.tree.sha;
   const tree = entries.map((f) => {
     if (/(^|\/)\.\.?(\/|$)|^\/|^\.git(\/|$)/.test(f.path)) throw new AppError('invalid_arguments', 'Unsafe path ' + clip(f.path, 80));
-    const item = { path: f.path, mode: '100644', type: 'blob' };
+    const item = { path: f.path, mode: f.mode || '100644', type: 'blob' };
     if (f.delete) item.sha = null;
     else if (f.base64 !== undefined) item.sha = gh('POST', repo, '/git/blobs', { json: { content: f.base64, encoding: 'base64' } }).json.sha;
     else item.content = f.content || '';

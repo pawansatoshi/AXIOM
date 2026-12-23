@@ -65,7 +65,7 @@ stateDiagram-v2
 
 ## Schedules
 
-GitHub has not started a single scheduled workflow in this private repository. `repo_schedules` therefore reads the cron lines of the workflows on the default branch every 30 minutes and starts them. It cannot start a workflow without a cron line, and it stops if GitHub begins to do it itself. A repository variable that switches a workflow off still works.
+GitHub starts the scheduled workflows of this private repository rarely: one run on 23 December 2026, an hour late, and none of the others. `repo_schedules` therefore reads the cron lines of the workflows on the default branch every 30 minutes and starts each one that has not run since its time. It cannot start a workflow without a cron line. A repository variable that switches a workflow off still works.
 
 ## Memory
 

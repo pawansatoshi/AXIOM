@@ -292,9 +292,9 @@ function testRepoBackup(repo) {
   const b = backupRepo(repo);
   const back = restoreBackup(b.backup || b.id, true);
   try {
-    const main = gh('GET', repo, '/git/commits/' + (b.commit || readState().backups.find((x) => x.id === b.backup).commit)).json.tree.sha;
-    // Workflow files are not restored, but they are unchanged on the branch, so the trees must be equal.
-    same(gh('GET', repo, '/git/commits/' + back.commit).json.tree.sha, main, 'The restored repository');
+    // Workflow files are not restored. Everything else must be equal, also when the default branch moved on meanwhile.
+    const plain = (ref) => { const f = treeFiles(repo, ref); return JSON.stringify(Object.keys(f).filter((p) => !p.startsWith('.github/workflows/')).sort().map((p) => [p, f[p].sha, f[p].mode])); };
+    same(plain(back.commit), plain(b.commit || readState().backups.find((x) => x.id === b.backup).commit), 'The restored repository');
     return { backup: b.backup || b.id, files: back.files };
   } finally { dropBranch(repo, back.branch); }
 }
@@ -379,13 +379,30 @@ function restoreBackup(id, checked) {
     });
     return { restored: id, tasks: Object.keys(data.state.tasks).length, memory: Object.keys(data.memory).length, safety_copy: safety.id };
   }
-  const files = Utilities.unzip(blob.setContentType('application/zip')).map((f) => ({ path: f.getName().split('/').slice(1).join('/'), base64: Utilities.base64Encode(f.getBytes()) })).filter((f) => f.path && !f.path.endsWith('/'));
+  const files = Utilities.unzip(blob.setContentType('application/zip')).map((f) => ({ path: f.getName().split('/').slice(1).join('/'), bytes: f.getBytes() })).filter((f) => f.path && !f.path.endsWith('/'));
   // The App has no permission to change workflow files, on purpose.
   const skipped = files.filter((f) => f.path.startsWith('.github/workflows/')).map((f) => f.path);
   const rest = files.filter((f) => !skipped.includes(f.path));
+  const there = treeFiles(b.source, defaultBranch(b.source));
   if (rest.length > 400) throw new AppError('too_large', 'This repository has ' + rest.length + ' files. Download the zip from Drive and push it with git.');
   if (!checked) requireRepo(b.source, ['can_branch'], { role: 'owner', repos: ['*'] });
-  return Object.assign(commitFiles(b.source, 'restore/' + iso().replace(/[:.]/g, '-').toLowerCase(), 'Restore backup ' + id + ' of ' + b.commit, rest), { skipped });
+  // The branch starts at today's default branch, so that a pull request shows what the restore changes. Only files that
+  // differ are sent, files added since the backup are removed, and the zip has no file modes, so known ones are kept.
+  const changes = rest.filter((f) => !there[f.path] || there[f.path].sha !== blobSha(f.bytes)).map((f) => ({ path: f.path, base64: Utilities.base64Encode(f.bytes), mode: (there[f.path] || {}).mode }));
+  const names = new Set(rest.map((f) => f.path));
+  const gone = Object.keys(there).filter((p) => !names.has(p) && !p.startsWith('.github/workflows/')).map((path) => ({ path, delete: true }));
+  return Object.assign(commitFiles(b.source, 'restore/' + iso().replace(/[:.]/g, '-').toLowerCase(), 'Restore backup ' + id + ' of ' + b.commit, changes.concat(gone)), { files: rest.length, changed: changes.length, removed: gone.length, skipped });
+}
+/** Every file of a commit or branch: path to { sha, mode }. */
+function treeFiles(repo, ref) {
+  const t = gh('GET', repo, '/git/trees/' + encodeURIComponent(ref) + '?recursive=1').json;
+  if (t.truncated) throw new AppError('too_large', 'GitHub does not list all files of this repository at once');
+  return Object.fromEntries(t.tree.filter((e) => e.type !== 'tree').map((e) => [e.path, { sha: e.sha, mode: e.mode }]));
+}
+/** The name Git gives to a file with this content. */
+function blobSha(content) {
+  const head = Utilities.newBlob('blob ' + content.length + '\u0000').getBytes();
+  return hex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_1, head.concat(content)));
 }
 
 // ---- Google Cloud, read-only ----
