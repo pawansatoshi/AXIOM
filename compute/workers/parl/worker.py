@@ -280,21 +280,22 @@ def main():
             saved += everywhere([i for i in P if i not in chosen])[1]
         return {**ideas.judge(base, mine), "error": error, "covers": len(mine), "saved": saved}
 
-    def share():
-        """How often to polish instead of searching: in proportion to what each has saved per second in this run."""
-        books = [state.get("kinds", {}).get(k, [0, 0, 0]) for k in ("polish", "solver")]
-        polish, search = ((saved + 1) / (seconds + 20) for _, seconds, saved in books)
-        return min(0.9, max(0.1, polish / (polish + search)))
+    def share(kinds):
+        """Draw the next kind of work, in proportion to what each saved per second in this run; each keeps a chance."""
+        books = [state.get("kinds", {}).get(k, [0, 0, 0]) for k in kinds]
+        rates = [(saved + 1) / (seconds + 20) for _, seconds, saved in books]
+        return rng.choices(kinds, [max(r, 0.05 * max(rates)) for r in rates])[0]
 
     def next_job():
         ready = [x for x in P if fresh[x] >= FRESH and x not in busy] if recombining else []
-        if ready:
+        kind = share(["solver", *["polish"] * recombining, *["recombine"] * bool(ready)])
+        if kind == "recombine":
             i = max(ready, key=best.get)
             fresh[i] = 0
             return i, pool.submit(combine, i, list(pools[i]), state["runs"])
-        if recombining and rng.random() < share():
+        if kind == "polish":
             i = max((x for x in P if x not in busy), key=lambda x: best[x] / (1 + misses.get(x, 0)) * rng.random())
-            return i, pool.submit(combine, i, [found.get(i) or given[i]], rng.randrange(10**6), "polish", MIDDLES)
+            return i, pool.submit(combine, i, [found.get(i) or given[i]], rng.randrange(10**6), kind, MIDDLES)
         i = max((x for x in P if x not in busy), key=priority)
         return i, pool.submit(run, i, pick(i), setting(rng))
 

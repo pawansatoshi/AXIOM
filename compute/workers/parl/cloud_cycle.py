@@ -150,7 +150,15 @@ def launch(state, seconds, title=TITLE):
                f"--out /kaggle/working --seconds {seconds} --seed {seed}")
     files = {n: (JOB / n).read_bytes() for n in ("solve.cpp", "hubs.json")}
     files |= {n: (HERE / n).read_bytes() for n in ("worker.py", "recombine.py", "ideas.py")}
-    files["best.csv.xz"] = lzma.compress((state / "best.csv").read_bytes(), preset=9)
+    # Both sets were replayed before they were saved. A trial starts from the bundled programs too, like a real run.
+    best = campaign.read_submission(state / "best.csv")
+    for i, prog in campaign.read_submission(JOB / "best.csv").items():
+        if i not in best or len(prog) < len(best[i]):
+            best[i] = prog
+    start = state / "start.csv"
+    campaign.write_submission(start, best)
+    files["best.csv.xz"] = lzma.compress(start.read_bytes(), preset=9)
+    start.unlink()
     files["sandbox.py"] = (HERE / "lab/sandbox.py").read_bytes()
     files["ideas.json"] = json.dumps(research.for_run(research.load(state))).encode()
     # The worker stops itself; the margin covers runs already in progress, up to ten minutes each.
