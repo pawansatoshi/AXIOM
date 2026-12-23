@@ -59,7 +59,7 @@ jobs:
           fi
           printf '%s\n' 'extra/*.json' '*.new' incumbent > state/.gitignore
       - name: Let the team work
-        if: steps.quota.outputs.ok == 'true' && inputs.minutes != '0'
+        if: steps.quota.outputs.ok == 'true' && format('{0}', inputs.minutes) != '0'
         env:
           ONLY: ${{ inputs.only || (github.event_name == 'push' && 'hoffman1993') || '' }}
           MINUTES: ${{ inputs.minutes || (github.event_name == 'push' && '15') || '30' }}
