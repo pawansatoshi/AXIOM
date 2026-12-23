@@ -1,0 +1,1074 @@
+{
+ "note": "Every skill starts as proposed and is promoted only through compute/frontier/skills.py gates.",
+ "skills": [
+  {
+   "id": "parl.solver-settings-evolution",
+   "version": "0.1.0",
+   "domain": "optimization",
+   "summary": "Evolve solver option genomes per puzzle cluster with islands, elites and migration, judged only by replayed program length.",
+   "keywords": [
+    "parl",
+    "santa",
+    "arithmetic",
+    "program",
+    "shortest",
+    "evolution",
+    "solver",
+    "settings",
+    "search"
+   ],
+   "prerequisites": [],
+   "inputs": {
+    "type": "object"
+   },
+   "outputs": {
+    "type": "object"
+   },
+   "tools": [
+    "compute/workers/parl/frontier_bench.py",
+    "solve.cpp"
+   ],
+   "permissions": {
+    "network": "none",
+    "secrets": false,
+    "write": "own project folder"
+   },
+   "source": {
+    "author": "axiom",
+    "provenance": "written in AXIOM, not downloaded"
+   },
+   "license": "private",
+   "tests": [
+    "compute/tests/test_frontier.py::Parl"
+   ],
+   "resources": {
+    "cpu_seconds": 5400,
+    "memory_mb": 2048,
+    "tokens": 0
+   },
+   "metric": "total instructions over the panel at equal CPU seconds, lower is better",
+   "known_failures": [
+    "gains may not transfer to puzzle clusters it has not seen",
+    "noisy with few runs per puzzle"
+   ],
+   "rollback": "previous promoted version, else disabled",
+   "models": {
+    "needs_llm": false
+   }
+  },
+  {
+   "id": "parl.helper-value-ideas",
+   "version": "0.1.0",
+   "domain": "optimization",
+   "summary": "Helper values proposed by free AI researchers and a reviewer, executed offline and measured against the worker's own helpers.",
+   "keywords": [
+    "parl",
+    "helpers",
+    "bases",
+    "hidden",
+    "structure",
+    "llm",
+    "research"
+   ],
+   "prerequisites": [],
+   "inputs": {
+    "type": "object"
+   },
+   "outputs": {
+    "type": "object"
+   },
+   "tools": [
+    "compute/workers/parl/research.py",
+    "compute/workers/parl/ideas.py"
+   ],
+   "permissions": {
+    "network": "none",
+    "secrets": false,
+    "write": "own project folder"
+   },
+   "source": {
+    "author": "axiom",
+    "provenance": "written in AXIOM, not downloaded"
+   },
+   "license": "private",
+   "tests": [
+    "compute/tests/test_engine.py"
+   ],
+   "resources": {
+    "cpu_seconds": 600,
+    "memory_mb": 2048,
+    "tokens": 0
+   },
+   "metric": "change in program length on a trial panel",
+   "known_failures": [
+    "many ideas match by chance",
+    "AST checks are not a sandbox"
+   ],
+   "rollback": "previous promoted version, else disabled",
+   "models": {
+    "needs_llm": true,
+    "providers": [
+     "cloudflare"
+    ],
+    "tier": "large"
+   }
+  },
+  {
+   "id": "parl.cp-sat-recombination",
+   "version": "0.1.0",
+   "domain": "optimization",
+   "summary": "Combine valid programs of one puzzle into a shorter one with CP-SAT and register scheduling.",
+   "keywords": [
+    "parl",
+    "recombine",
+    "cp-sat",
+    "ortools",
+    "dag",
+    "shared",
+    "expression"
+   ],
+   "prerequisites": [],
+   "inputs": {
+    "type": "object"
+   },
+   "outputs": {
+    "type": "object"
+   },
+   "tools": [
+    "compute/workers/parl/recombine.py"
+   ],
+   "permissions": {
+    "network": "none",
+    "secrets": false,
+    "write": "own project folder"
+   },
+   "source": {
+    "author": "axiom",
+    "provenance": "written in AXIOM, not downloaded"
+   },
+   "license": "Apache-2.0 (OR-Tools)",
+   "tests": [
+    "compute/tests/test_engine.py"
+   ],
+   "resources": {
+    "cpu_seconds": 600,
+    "memory_mb": 2048,
+    "tokens": 0
+   },
+   "metric": "instructions saved per CPU second",
+   "known_failures": [
+    "needs ortools",
+    "gains only when the pool holds different programs"
+   ],
+   "rollback": "previous promoted version, else disabled",
+   "models": {
+    "needs_llm": false
+   }
+  },
+  {
+   "id": "math.number-theory",
+   "version": "0.1.0",
+   "domain": "mathematics",
+   "summary": "Divisibility, gcd structure, continued fractions and lattice reasoning for integer problems.",
+   "keywords": [
+    "integer",
+    "gcd",
+    "divisor",
+    "lattice",
+    "number",
+    "theory"
+   ],
+   "prerequisites": [],
+   "inputs": {
+    "type": "object"
+   },
+   "outputs": {
+    "type": "object"
+   },
+   "tools": [
+    "python"
+   ],
+   "permissions": {
+    "network": "none",
+    "secrets": false,
+    "write": "own project folder"
+   },
+   "source": {
+    "author": "axiom",
+    "provenance": "written in AXIOM, not downloaded"
+   },
+   "license": "private",
+   "tests": [],
+   "resources": {
+    "cpu_seconds": 600,
+    "memory_mb": 2048,
+    "tokens": 0
+   },
+   "metric": "verified claims per attempt",
+   "known_failures": [
+    "heuristic matches by chance"
+   ],
+   "rollback": "previous promoted version, else disabled",
+   "models": {
+    "needs_llm": false
+   }
+  },
+  {
+   "id": "math.formal-proof",
+   "version": "0.1.0",
+   "domain": "formal logic",
+   "summary": "State lemmas precisely and check proofs mechanically where a checker such as Lean is available.",
+   "keywords": [
+    "proof",
+    "lean",
+    "lemma",
+    "theorem",
+    "formal",
+    "verification"
+   ],
+   "prerequisites": [],
+   "inputs": {
+    "type": "object"
+   },
+   "outputs": {
+    "type": "object"
+   },
+   "tools": [
+    "lean (not installed)"
+   ],
+   "permissions": {
+    "network": "none",
+    "secrets": false,
+    "write": "own project folder"
+   },
+   "source": {
+    "author": "axiom",
+    "provenance": "written in AXIOM, not downloaded"
+   },
+   "license": "private",
+   "tests": [],
+   "resources": {
+    "cpu_seconds": 600,
+    "memory_mb": 2048,
+    "tokens": 0
+   },
+   "metric": "machine-checked lemmas",
+   "known_failures": [
+    "no proof checker installed yet"
+   ],
+   "rollback": "previous promoted version, else disabled",
+   "models": {
+    "needs_llm": false
+   }
+  },
+  {
+   "id": "cs.algorithm-design",
+   "version": "0.1.0",
+   "domain": "algorithms",
+   "summary": "Choose exact, approximate or heuristic algorithms with complexity bounds and adversarial tests.",
+   "keywords": [
+    "algorithm",
+    "complexity",
+    "heuristic",
+    "exact",
+    "beam",
+    "dynamic",
+    "programming"
+   ],
+   "prerequisites": [],
+   "inputs": {
+    "type": "object"
+   },
+   "outputs": {
+    "type": "object"
+   },
+   "tools": [
+    "python",
+    "c++"
+   ],
+   "permissions": {
+    "network": "none",
+    "secrets": false,
+    "write": "own project folder"
+   },
+   "source": {
+    "author": "axiom",
+    "provenance": "written in AXIOM, not downloaded"
+   },
+   "license": "private",
+   "tests": [],
+   "resources": {
+    "cpu_seconds": 600,
+    "memory_mb": 2048,
+    "tokens": 0
+   },
+   "metric": "correct and faster than baseline on held-out inputs",
+   "known_failures": [],
+   "rollback": "previous promoted version, else disabled",
+   "models": {
+    "needs_llm": false
+   }
+  },
+  {
+   "id": "cs.constraint-solving",
+   "version": "0.1.0",
+   "domain": "optimization",
+   "summary": "Model problems for CP-SAT, MILP or SMT and decompose large instances.",
+   "keywords": [
+    "constraint",
+    "cp-sat",
+    "milp",
+    "smt",
+    "z3",
+    "ortools",
+    "operations",
+    "research"
+   ],
+   "prerequisites": [],
+   "inputs": {
+    "type": "object"
+   },
+   "outputs": {
+    "type": "object"
+   },
+   "tools": [
+    "ortools",
+    "z3 (not installed)"
+   ],
+   "permissions": {
+    "network": "none",
+    "secrets": false,
+    "write": "own project folder"
+   },
+   "source": {
+    "author": "axiom",
+    "provenance": "written in AXIOM, not downloaded"
+   },
+   "license": "Apache-2.0 / MIT",
+   "tests": [],
+   "resources": {
+    "cpu_seconds": 600,
+    "memory_mb": 2048,
+    "tokens": 0
+   },
+   "metric": "objective gap at equal time",
+   "known_failures": [
+    "model size blows up"
+   ],
+   "rollback": "previous promoted version, else disabled",
+   "models": {
+    "needs_llm": false
+   }
+  },
+  {
+   "id": "science.literature",
+   "version": "0.1.0",
+   "domain": "scientific literature",
+   "summary": "Find primary papers, check licences and extract claims with citations.",
+   "keywords": [
+    "paper",
+    "arxiv",
+    "literature",
+    "citation",
+    "license",
+    "survey"
+   ],
+   "prerequisites": [],
+   "inputs": {
+    "type": "object"
+   },
+   "outputs": {
+    "type": "object"
+   },
+   "tools": [
+    "web search"
+   ],
+   "permissions": {
+    "network": "allowlist",
+    "secrets": false,
+    "write": "own project folder"
+   },
+   "source": {
+    "author": "axiom",
+    "provenance": "written in AXIOM, not downloaded"
+   },
+   "license": "private",
+   "tests": [],
+   "resources": {
+    "cpu_seconds": 600,
+    "memory_mb": 2048,
+    "tokens": 0
+   },
+   "metric": "claims with a primary source",
+   "known_failures": [
+    "secondary sources misquote"
+   ],
+   "rollback": "previous promoted version, else disabled",
+   "models": {
+    "needs_llm": false
+   }
+  },
+  {
+   "id": "stats.experiment-design",
+   "version": "0.1.0",
+   "domain": "statistics",
+   "summary": "Paired designs, equal budgets, bootstrap intervals and sign tests; no cherry-picking.",
+   "keywords": [
+    "statistics",
+    "experiment",
+    "bootstrap",
+    "significance",
+    "benchmark",
+    "paired"
+   ],
+   "prerequisites": [],
+   "inputs": {
+    "type": "object"
+   },
+   "outputs": {
+    "type": "object"
+   },
+   "tools": [
+    "compute/frontier/bench.py"
+   ],
+   "permissions": {
+    "network": "none",
+    "secrets": false,
+    "write": "own project folder"
+   },
+   "source": {
+    "author": "axiom",
+    "provenance": "written in AXIOM, not downloaded"
+   },
+   "license": "private",
+   "tests": [
+    "compute/tests/test_frontier.py::Bench"
+   ],
+   "resources": {
+    "cpu_seconds": 600,
+    "memory_mb": 2048,
+    "tokens": 0
+   },
+   "metric": "calibrated intervals",
+   "known_failures": [],
+   "rollback": "previous promoted version, else disabled",
+   "models": {
+    "needs_llm": false
+   }
+  },
+  {
+   "id": "stats.causal-inference",
+   "version": "0.1.0",
+   "domain": "statistics",
+   "summary": "Separate correlation from effect with ablations and held-out checks.",
+   "keywords": [
+    "causal",
+    "ablation",
+    "confound",
+    "held-out"
+   ],
+   "prerequisites": [],
+   "inputs": {
+    "type": "object"
+   },
+   "outputs": {
+    "type": "object"
+   },
+   "tools": [
+    "python"
+   ],
+   "permissions": {
+    "network": "none",
+    "secrets": false,
+    "write": "own project folder"
+   },
+   "source": {
+    "author": "axiom",
+    "provenance": "written in AXIOM, not downloaded"
+   },
+   "license": "private",
+   "tests": [],
+   "resources": {
+    "cpu_seconds": 600,
+    "memory_mb": 2048,
+    "tokens": 0
+   },
+   "metric": "effects that survive ablation",
+   "known_failures": [],
+   "rollback": "previous promoted version, else disabled",
+   "models": {
+    "needs_llm": false
+   }
+  },
+  {
+   "id": "crypto.coding-theory",
+   "version": "0.1.0",
+   "domain": "cryptography",
+   "summary": "Reed-Solomon codes, proximity gaps, list decoding and correlated agreement bounds.",
+   "keywords": [
+    "reed",
+    "solomon",
+    "proximity",
+    "list",
+    "decoding",
+    "correlated",
+    "agreement",
+    "fri",
+    "code"
+   ],
+   "prerequisites": [],
+   "inputs": {
+    "type": "object"
+   },
+   "outputs": {
+    "type": "object"
+   },
+   "tools": [
+    "python",
+    "sage (not installed)"
+   ],
+   "permissions": {
+    "network": "none",
+    "secrets": false,
+    "write": "own project folder"
+   },
+   "source": {
+    "author": "axiom",
+    "provenance": "written in AXIOM, not downloaded"
+   },
+   "license": "private",
+   "tests": [],
+   "resources": {
+    "cpu_seconds": 600,
+    "memory_mb": 2048,
+    "tokens": 0
+   },
+   "metric": "bounds checked numerically on small fields",
+   "known_failures": [
+    "small-field checks do not prove asymptotic claims"
+   ],
+   "rollback": "previous promoted version, else disabled",
+   "models": {
+    "needs_llm": false
+   }
+  },
+  {
+   "id": "se.repository-repair",
+   "version": "0.1.0",
+   "domain": "software engineering",
+   "summary": "Reproduce a failing test, fix it minimally and prove the fix with the test suite.",
+   "keywords": [
+    "bug",
+    "repair",
+    "test",
+    "repository",
+    "patch",
+    "regression"
+   ],
+   "prerequisites": [],
+   "inputs": {
+    "type": "object"
+   },
+   "outputs": {
+    "type": "object"
+   },
+   "tools": [
+    "git",
+    "test runner"
+   ],
+   "permissions": {
+    "network": "none",
+    "secrets": false,
+    "write": "own project folder"
+   },
+   "source": {
+    "author": "axiom",
+    "provenance": "written in AXIOM, not downloaded"
+   },
+   "license": "private",
+   "tests": [],
+   "resources": {
+    "cpu_seconds": 600,
+    "memory_mb": 2048,
+    "tokens": 0
+   },
+   "metric": "pass@1 on held-out repair tasks",
+   "known_failures": [],
+   "rollback": "previous promoted version, else disabled",
+   "models": {
+    "needs_llm": false
+   }
+  },
+  {
+   "id": "se.distributed-systems",
+   "version": "0.1.0",
+   "domain": "distributed systems",
+   "summary": "Leases, idempotency, retries, checkpoints and recovery for long jobs.",
+   "keywords": [
+    "lease",
+    "queue",
+    "idempotent",
+    "checkpoint",
+    "recovery",
+    "distributed"
+   ],
+   "prerequisites": [],
+   "inputs": {
+    "type": "object"
+   },
+   "outputs": {
+    "type": "object"
+   },
+   "tools": [
+    "compute/engine"
+   ],
+   "permissions": {
+    "network": "none",
+    "secrets": false,
+    "write": "own project folder"
+   },
+   "source": {
+    "author": "axiom",
+    "provenance": "written in AXIOM, not downloaded"
+   },
+   "license": "private",
+   "tests": [
+    "compute/tests/test_engine.py"
+   ],
+   "resources": {
+    "cpu_seconds": 600,
+    "memory_mb": 2048,
+    "tokens": 0
+   },
+   "metric": "recovery tests pass",
+   "known_failures": [],
+   "rollback": "previous promoted version, else disabled",
+   "models": {
+    "needs_llm": false
+   }
+  },
+  {
+   "id": "se.security-review",
+   "version": "0.1.0",
+   "domain": "security",
+   "summary": "Find secret leaks, injection paths and missing isolation before code runs.",
+   "keywords": [
+    "security",
+    "secret",
+    "injection",
+    "sandbox",
+    "audit"
+   ],
+   "prerequisites": [],
+   "inputs": {
+    "type": "object"
+   },
+   "outputs": {
+    "type": "object"
+   },
+   "tools": [
+    "compute/frontier/sandbox.py"
+   ],
+   "permissions": {
+    "network": "none",
+    "secrets": false,
+    "write": "own project folder"
+   },
+   "source": {
+    "author": "axiom",
+    "provenance": "written in AXIOM, not downloaded"
+   },
+   "license": "private",
+   "tests": [
+    "compute/tests/test_frontier.py::Sandbox"
+   ],
+   "resources": {
+    "cpu_seconds": 600,
+    "memory_mb": 2048,
+    "tokens": 0
+   },
+   "metric": "issues found by adversarial tests",
+   "known_failures": [],
+   "rollback": "previous promoted version, else disabled",
+   "models": {
+    "needs_llm": false
+   }
+  },
+  {
+   "id": "ui.accessibility",
+   "version": "0.1.0",
+   "domain": "design",
+   "summary": "Mobile-first, low-end Android friendly, accessible interfaces.",
+   "keywords": [
+    "ui",
+    "mobile",
+    "android",
+    "accessibility",
+    "dashboard"
+   ],
+   "prerequisites": [],
+   "inputs": {
+    "type": "object"
+   },
+   "outputs": {
+    "type": "object"
+   },
+   "tools": [
+    "browser"
+   ],
+   "permissions": {
+    "network": "none",
+    "secrets": false,
+    "write": "own project folder"
+   },
+   "source": {
+    "author": "axiom",
+    "provenance": "written in AXIOM, not downloaded"
+   },
+   "license": "private",
+   "tests": [],
+   "resources": {
+    "cpu_seconds": 600,
+    "memory_mb": 2048,
+    "tokens": 0
+   },
+   "metric": "Lighthouse accessibility and load time",
+   "known_failures": [],
+   "rollback": "previous promoted version, else disabled",
+   "models": {
+    "needs_llm": false
+   }
+  },
+  {
+   "id": "data.engineering",
+   "version": "0.1.0",
+   "domain": "data engineering",
+   "summary": "Point-in-time datasets, schemas, deduplication and provenance.",
+   "keywords": [
+    "dataset",
+    "schema",
+    "pipeline",
+    "provenance",
+    "leakage"
+   ],
+   "prerequisites": [],
+   "inputs": {
+    "type": "object"
+   },
+   "outputs": {
+    "type": "object"
+   },
+   "tools": [
+    "python"
+   ],
+   "permissions": {
+    "network": "none",
+    "secrets": false,
+    "write": "own project folder"
+   },
+   "source": {
+    "author": "axiom",
+    "provenance": "written in AXIOM, not downloaded"
+   },
+   "license": "private",
+   "tests": [],
+   "resources": {
+    "cpu_seconds": 600,
+    "memory_mb": 2048,
+    "tokens": 0
+   },
+   "metric": "reproducible builds of the dataset",
+   "known_failures": [],
+   "rollback": "previous promoted version, else disabled",
+   "models": {
+    "needs_llm": false
+   }
+  },
+  {
+   "id": "chain.evm-gas",
+   "version": "0.1.0",
+   "domain": "blockchain",
+   "summary": "EVM gas profiling, differential tests and formal checks of contracts.",
+   "keywords": [
+    "ethereum",
+    "evm",
+    "gas",
+    "solidity",
+    "contract"
+   ],
+   "prerequisites": [],
+   "inputs": {
+    "type": "object"
+   },
+   "outputs": {
+    "type": "object"
+   },
+   "tools": [
+    "foundry (not installed)"
+   ],
+   "permissions": {
+    "network": "none",
+    "secrets": false,
+    "write": "own project folder"
+   },
+   "source": {
+    "author": "axiom",
+    "provenance": "written in AXIOM, not downloaded"
+   },
+   "license": "private",
+   "tests": [],
+   "resources": {
+    "cpu_seconds": 600,
+    "memory_mb": 2048,
+    "tokens": 0
+   },
+   "metric": "gas saved with identical behaviour",
+   "known_failures": [],
+   "rollback": "previous promoted version, else disabled",
+   "models": {
+    "needs_llm": false
+   }
+  },
+  {
+   "id": "quant.backtest",
+   "version": "0.1.0",
+   "domain": "quantitative finance",
+   "summary": "Walk-forward backtests with costs and slippage, leakage checks and an independent risk veto. Paper only.",
+   "keywords": [
+    "trading",
+    "backtest",
+    "walk-forward",
+    "slippage",
+    "drawdown",
+    "compounding"
+   ],
+   "prerequisites": [],
+   "inputs": {
+    "type": "object"
+   },
+   "outputs": {
+    "type": "object"
+   },
+   "tools": [
+    "python"
+   ],
+   "permissions": {
+    "network": "none",
+    "secrets": false,
+    "write": "own project folder"
+   },
+   "source": {
+    "author": "axiom",
+    "provenance": "written in AXIOM, not downloaded"
+   },
+   "license": "private",
+   "tests": [],
+   "resources": {
+    "cpu_seconds": 600,
+    "memory_mb": 2048,
+    "tokens": 0
+   },
+   "metric": "out-of-sample results after costs",
+   "known_failures": [
+    "overfitting",
+    "look-ahead leakage"
+   ],
+   "rollback": "previous promoted version, else disabled",
+   "models": {
+    "needs_llm": false
+   }
+  },
+  {
+   "id": "market.token-screening",
+   "version": "0.1.0",
+   "domain": "market data",
+   "summary": "Authorized market data with freshness, liquidity and security checks and calibrated ranking.",
+   "keywords": [
+    "gemradar",
+    "token",
+    "liquidity",
+    "market",
+    "ranking",
+    "candles"
+   ],
+   "prerequisites": [],
+   "inputs": {
+    "type": "object"
+   },
+   "outputs": {
+    "type": "object"
+   },
+   "tools": [
+    "authorized market APIs"
+   ],
+   "permissions": {
+    "network": "allowlist",
+    "secrets": false,
+    "write": "own project folder"
+   },
+   "source": {
+    "author": "axiom",
+    "provenance": "written in AXIOM, not downloaded"
+   },
+   "license": "private",
+   "tests": [],
+   "resources": {
+    "cpu_seconds": 600,
+    "memory_mb": 2048,
+    "tokens": 0
+   },
+   "metric": "calibration of ranking against later outcomes",
+   "known_failures": [],
+   "rollback": "previous promoted version, else disabled",
+   "models": {
+    "needs_llm": false
+   }
+  },
+  {
+   "id": "intel.evidence-graph",
+   "version": "0.1.0",
+   "domain": "intelligence analysis",
+   "summary": "Evidence graphs with provenance, independent evaluators and stated uncertainty.",
+   "keywords": [
+    "telegraph",
+    "intelmesh",
+    "evidence",
+    "provenance",
+    "uncertainty",
+    "graph"
+   ],
+   "prerequisites": [],
+   "inputs": {
+    "type": "object"
+   },
+   "outputs": {
+    "type": "object"
+   },
+   "tools": [
+    "python"
+   ],
+   "permissions": {
+    "network": "none",
+    "secrets": false,
+    "write": "own project folder"
+   },
+   "source": {
+    "author": "axiom",
+    "provenance": "written in AXIOM, not downloaded"
+   },
+   "license": "private",
+   "tests": [],
+   "resources": {
+    "cpu_seconds": 600,
+    "memory_mb": 2048,
+    "tokens": 0
+   },
+   "metric": "claims traced to sources",
+   "known_failures": [
+    "no fabricated intelligence"
+   ],
+   "rollback": "previous promoted version, else disabled",
+   "models": {
+    "needs_llm": false
+   }
+  },
+  {
+   "id": "or.frontieror",
+   "version": "0.1.0",
+   "domain": "operations research",
+   "summary": "FrontierOR tasks: generated solver programs checked for feasibility and compared to a reference solver on hidden instances.",
+   "keywords": [
+    "frontieror",
+    "operations",
+    "research",
+    "milp",
+    "solver",
+    "instances"
+   ],
+   "prerequisites": [],
+   "inputs": {
+    "type": "object"
+   },
+   "outputs": {
+    "type": "object"
+   },
+   "tools": [
+    "ortools",
+    "highs"
+   ],
+   "permissions": {
+    "network": "none",
+    "secrets": false,
+    "write": "own project folder"
+   },
+   "source": {
+    "author": "axiom",
+    "provenance": "written in AXIOM, not downloaded"
+   },
+   "license": "private",
+   "tests": [],
+   "resources": {
+    "cpu_seconds": 600,
+    "memory_mb": 2048,
+    "tokens": 0
+   },
+   "metric": "feasible objective gap and time on dev instances",
+   "known_failures": [
+    "dev instances only until rules are read"
+   ],
+   "rollback": "previous promoted version, else disabled",
+   "models": {
+    "needs_llm": false
+   }
+  },
+  {
+   "id": "compliance.competition",
+   "version": "0.1.0",
+   "domain": "competition compliance",
+   "summary": "Read the official rules, eligibility, deadlines, data and AI-use terms before any use or submission.",
+   "keywords": [
+    "rules",
+    "eligibility",
+    "deadline",
+    "submission",
+    "license",
+    "kaggle",
+    "prize"
+   ],
+   "prerequisites": [],
+   "inputs": {
+    "type": "object"
+   },
+   "outputs": {
+    "type": "object"
+   },
+   "tools": [
+    "web search"
+   ],
+   "permissions": {
+    "network": "allowlist",
+    "secrets": false,
+    "write": "own project folder"
+   },
+   "source": {
+    "author": "axiom",
+    "provenance": "written in AXIOM, not downloaded"
+   },
+   "license": "private",
+   "tests": [],
+   "resources": {
+    "cpu_seconds": 600,
+    "memory_mb": 2048,
+    "tokens": 0
+   },
+   "metric": "every requirement linked to the rule text",
+   "known_failures": [
+    "rules change; recheck before each submission"
+   ],
+   "rollback": "previous promoted version, else disabled",
+   "models": {
+    "needs_llm": false
+   }
+  }
+ ]
+}

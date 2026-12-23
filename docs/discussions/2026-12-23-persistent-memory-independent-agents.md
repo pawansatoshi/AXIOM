@@ -1,0 +1,20 @@
+# AXIOM — Persistent memory and independent agent runtime
+Date: 2026-12-23
+Owner requirement: AXIOM must continue authorized autonomous work after Claude subscription expiry, using its own orchestration, intelligence layer and supporting specialist agents. This is an implementation requirement, not a verified capability.
+
+## Google Drive and Google Cloud
+Use the existing authorized Drive root and Google infrastructure; discover actual configuration rather than creating duplicate roots. Drive is durable project memory and artifact storage; GitHub is versioned source; Google Apps Script/Cloud and other approved free execution resources are scheduling and compute, not unlimited resources. Do not provision billable services or use trial credits without separate approval.
+
+Maintain one folder per repository, with stable project IDs and a registry. Under each: Context/, Missions/, Research/, Skills/, Agents/, Tasks/, Experiments/, Checkpoints/, Verified-Results/, Reports/, Backups/, and Campaigns/<campaign-id>/ with separate rules, permitted datasets, experiments, validation and submission candidates. Keep a system-level registry, resource ledger, approved shared skills and audit records. Do not copy confidential datasets where competition rules prohibit it. Keep credentials out of Drive documents, logs and GitHub.
+
+Persist PROJECT_CONTEXT.md, CURRENT_STATE.json, TASK_QUEUE.json, BEST_RESULTS.json, EXPERIMENT_HISTORY.jsonl, LESSONS_LEARNED.md, RESOURCE_USAGE.json and RECOVERY_MANIFEST.json. Use versioned checkpoints, checksums, atomic manifest publication, idempotent task IDs, leases, retry/backoff, bounded retention, incremental backups and periodic restore tests. Sync at meaningful checkpoints, not every token; track failed backups and retry without skipping. Reconcile existing folders rather than destructive migration.
+
+## Independent intelligence and agents
+AXIOM owns the planner, task decomposition, scheduler, memory retrieval, skill registry, model routing, execution, validation and learning loop. Specialist agents include coordinator, researcher, mathematician, optimizer, developer, designer, security reviewer, independent validator, memory manager and resource/recovery manager. Agents must execute real tasks with structured inputs/outputs and evidence, not simulated roleplay. Use deterministic algorithms for suitable work and approved model APIs for reasoning. Own orchestration does not imply an independently trained foundation model. Optional local/open-weight inference requires verified compatible free compute, license and privacy constraints.
+
+Claude is an optional development/reasoning provider, never a required runtime dependency. Do not automate consumer subscriptions or bypass quotas. Provider adapters must enforce project privacy, approved endpoints, free limits, timeout and empty-response handling. If no approved model is available, continue eligible deterministic tasks, checkpoint and resume reasoning when quota returns. No confidential fallback to unapproved providers.
+
+## Acceptance before subscription expiry
+Demonstrate a scheduler-triggered task with Claude session closed and Claude provider disabled: restore project context from Drive, plan, delegate to specialist agents, execute, independently validate, persist results, and create an authorized branch/PR if needed. Simulate interruption, quota exhaustion and provider failure; demonstrate restart and no duplicate writes. Verify backup and restore for all authorized repositories, including previously failed backups. Record actual timestamps, provider, resource consumption, costs, task IDs, checksums and evidence. Run repeated independent scheduled cycles and report remaining blockers. No claims of continuous autonomy until proven.
+
+Preserve active PARL/FrontierOR workloads and existing privacy policies. Prioritize runtime independence over cosmetic dashboard changes. No unauthorized deployment, external submission, trading or spending. This document supplements existing governing missions.
