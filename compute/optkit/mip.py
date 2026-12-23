@@ -126,11 +126,15 @@ def exact(build, decode, start=None, **options):
     return bnb
 
 
-def lns(build, decode, neighbourhoods, start, sub=1.5, seed=1):
+def lns(build, decode, neighbourhoods, start, sub=1.5, seed=1, give=None, take=None):
     """Free a part of the integer variables, keep the others, solve, repeat.
 
     neighbourhoods(instance, model, extra, rng, size, x) returns (kind, variables to free). size[kind] is a share of the
     problem. It grows while parts of that kind are easy to solve and shrinks when they are not.
+
+    Without give and take, workers exchange the variables themselves. give(x, *extra) turns them into a state that other
+    kinds of worker understand; take(instance, extra, state) returns (x, model, *extra) for one, with new columns if needed.
+    Such a model is only part of the problem, so solving all of it proves nothing.
     """
     def fix_and_solve(instance, report, deadline):
         import highspy
@@ -142,15 +146,23 @@ def lns(build, decode, neighbourhoods, start, sub=1.5, seed=1):
         got = decode(instance, x, *extra)
         if got:
             report(*got)
+
+        def load():
+            cost, lo, hi = np.array(m.cost), np.array(m.lo, float), np.array(m.hi, float)
+            return (cost, lo, hi, np.array(m.integer), np.arange(len(lo), dtype=np.int32),
+                    m.highs(mip_rel_gap=1e-5, mip_heuristic_effort=0.2))
         x = np.array(x, float)
-        cost, lo, hi = np.array(m.cost), np.array(m.lo, float), np.array(m.hi, float)
-        ints = np.array(m.integer)
-        every = np.arange(len(lo), dtype=np.int32)
-        h = m.highs(mip_rel_gap=1e-5, mip_heuristic_effort=0.2)
+        cost, lo, hi, ints, every, h = load()
         value, sizes = float(cost @ x), defaultdict(lambda: 0.1)
         while time.time() < deadline - 0.5:
             other = report.news()
-            if other and cost @ other[1] < value - 1e-6:
+            if other and take:
+                x2, m2, *extra2 = take(instance, extra, other[1])
+                if float(np.array(m2.cost) @ x2) < value - 1e-6:
+                    x, m, extra = np.array(x2, float), m2, extra2
+                    cost, lo, hi, ints, every, h = load()
+                    value = float(cost @ x)
+            elif other and cost @ other[1] < value - 1e-6:
                 x, value = other[1], float(cost @ other[1])
             kind, free = neighbourhoods(instance, m, extra, rng, sizes, x)
             held = ints.copy()
@@ -176,8 +188,8 @@ def lns(build, decode, neighbourhoods, start, sub=1.5, seed=1):
                 x, value = y, float(cost @ y)
                 got = decode(instance, x, *extra)
                 if got:
-                    report(*got, state=x)
-            if done and size >= 1.0 and len(free) >= ints.sum():
+                    report(*got, state=give(x, *extra) if give else x)
+            if done and take is None and size >= 1.0 and len(free) >= ints.sum():
                 got = decode(instance, x, *extra)
                 if got:
                     report(*got, final=True)

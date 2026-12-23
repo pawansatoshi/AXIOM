@@ -1,10 +1,18 @@
-"""Unsplittable flow with rejection: column generation on paths, then whole-number search over the generated paths."""
+"""Unsplittable flow with rejection.
+
+Two workers anneal in compiled code: a rejected commodity takes the cheapest path, those in its way are thrown out and
+look for free paths elsewhere. A third generates paths from the relaxation and searches over them with an exact solver.
+"""
+import math
+import time
+
 import numpy as np
+from numba import njit
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 
-from mip import INF, Mip, exact, lns
-from optkit import main
+from mip import INF, Mip, lns
+from optkit import main, spare
 
 
 def build(d):
@@ -78,33 +86,52 @@ def build(d):
             bound = float(worth.sum() + h.getInfo().objective_function_value)
             break
     rng = np.random.default_rng(1)
-    for turn in range(12):
+    for turn in range(100):
         noisy = price * rng.uniform(0.5, 1.5, A) + rng.exponential(0.02 + price.mean() * 0.1, A)
         for k, got in enumerate(shortest(noisy, big)):
             if got:
                 add(k, got[1])
+    return model(d, paths), paths, bound
+
+
+def model(d, paths):
+    arcs, ks = d["network"]["arcs"], d["commodities"]["commodity_list"]
+    worth, cap = [k["artificial_arc_cost"] * k["demand"] for k in ks], [e["capacity"] for e in arcs]
     m = Mip()
     use, one = [[] for _ in arcs], [[] for _ in ks]
     for k, way in paths:
         v = m.var(0, 1, -worth[k], True)
         one[k].append((v, 1))
         for e in way:
-            use[e].append((v, q[k]))
-    for e in range(A):
+            use[e].append((v, ks[k]["demand"]))
+    for e in range(len(arcs)):
         if use[e]:
             m.row(use[e], hi=cap[e])
     for r in one:
         if r:
             m.row(r, hi=1)
-    return m, paths, bound
+    return m
+
+
+def routing(x, paths, bound):
+    return {k: p for v, (k, p) in enumerate(paths) if x[v] > 0.5}
+
+
+def adopt(d, extra, way):
+    """Another worker's routing in terms of the path model, which gets the paths it does not have yet."""
+    paths, bound = extra
+    known = set(paths)
+    paths = paths + [i for i in way.items() if i not in known]
+    return [float(way.get(k) == p) for k, p in paths], model(d, paths), paths, bound
 
 
 def decode(d, x, paths, bound):
+    return tell(d, routing(x, paths, bound))
+
+
+def tell(d, way):
+    """Check and write down a routing {commodity: arcs}."""
     arcs, ks = d["network"]["arcs"], d["commodities"]["commodity_list"]
-    way = {}
-    for v, (k, p) in enumerate(paths):
-        if x[v] > 0.5:
-            way[k] = p
     load = [0] * len(arcs)
     for k, p in way.items():
         for e in p:
@@ -149,6 +176,196 @@ def parts(d, m, extra, rng, sizes, x):
     return kind, [v for v, (k, _) in enumerate(paths) if k in some]
 
 
+@njit(cache=False)
+def route(s, t, q, w, load, cap, head, to, arc, strict, dist, via, back, done):
+    """Dijkstra from s to t. w is the price per arc and unit of overload. False if there is no way."""
+    n = len(head) - 1
+    for v in range(n):
+        dist[v], done[v] = 1e18, False
+    dist[s] = 0.0
+    while True:
+        u, d = -1, 1e17
+        for v in range(n):
+            if not done[v] and dist[v] < d:
+                u, d = v, dist[v]
+        if u < 0:
+            return False
+        if u == t:
+            return True
+        done[u] = True
+        for e in range(head[u], head[u + 1]):
+            a, v = arc[e], to[e]
+            over = load[a] + q - cap[a]
+            if q > cap[a] or (strict and over > 0) or done[v]:
+                continue
+            c = d + 0.02 + 0.05 * (load[a] + q) / cap[a] * w[a]
+            if over > 0:
+                c += over * w[a]
+            if c < dist[v]:
+                dist[v], via[v], back[v] = c, a, u
+
+
+@njit(cache=False)
+def anneal(seed, iters, way, size, bway, bsize, o, t, q, worth, cap, head, to, arc, hot, cold):
+    np.random.seed(seed)
+    K, A, n = len(o), len(cap), len(head) - 1
+    load, w = np.zeros(A, np.int64), np.zeros(A)
+    dist, via, back, done = np.zeros(n), np.zeros(n, np.int64), np.zeros(n, np.int64), np.zeros(n, np.bool_)
+    cur, top = 0, 0
+    for k in range(K):
+        for i in range(size[k]):
+            load[way[k, i]] += q[k]
+        cur += 0 if size[k] else worth[k]
+        top += 0 if bsize[k] else worth[k]
+    log, lsize, lway = np.zeros(K, np.int64), np.zeros(K, np.int64), np.zeros_like(way)
+    mark, out = np.zeros(K, np.bool_), np.zeros(K, np.int64)
+
+    def put(k):
+        m, v = 0, t[k]
+        while v != o[k] and m < way.shape[1]:
+            way[k, m] = via[v]
+            m += 1
+            v = back[v]
+        if v != o[k]:
+            return False
+        size[k] = m
+        for i in range(m):
+            load[way[k, i]] += q[k]
+        return True
+
+    for it in range(iters):
+        temp = hot * (cold / hot) ** (it / iters)
+        changed, no, new = 0, 0, cur
+        k = np.random.randint(K)
+        if size[k] == 0 or np.random.random() < 0.8:
+            for _i in range(3 * K):
+                if size[k] == 0:
+                    break
+                k = np.random.randint(K)
+        # remember k, then take it in (or out, if everything is served)
+        mark[k] = True
+        log[changed], lsize[changed], lway[changed] = k, size[k], way[k]
+        changed += 1
+        if size[k]:
+            for i in range(size[k]):
+                load[way[k, i]] -= q[k]
+            size[k] = 0
+            new += worth[k]
+            out[no] = k
+            no += 1
+        else:
+            for a in range(A):
+                w[a] = np.random.random() ** 2 * 2 + 0.05
+            if route(o[k], t[k], q[k], w, load, cap, head, to, arc, False, dist, via, back, done) and put(k):
+                new -= worth[k]
+                for i in range(size[k]):
+                    a = way[k, i]
+                    while load[a] > cap[a]:
+                        pick, best = -1, 1e18
+                        for h in range(K):
+                            if size[h] and h != k:
+                                for x in range(size[h]):
+                                    if way[h, x] == a:
+                                        over = load[a] - cap[a]
+                                        v = (worth[h] + 0.3 * abs(q[h] - over)) * (0.3 + np.random.random())
+                                        if v < best:
+                                            pick, best = h, v
+                                        break
+                        if not mark[pick]:
+                            mark[pick] = True
+                            log[changed], lsize[changed], lway[changed] = pick, size[pick], way[pick]
+                            changed += 1
+                        for x in range(size[pick]):
+                            load[way[pick, x]] -= q[pick]
+                        size[pick] = 0
+                        new += worth[pick]
+                        out[no] = pick
+                        no += 1
+        for x in range(min(4, K - no)):  # others who were out may now fit
+            h = np.random.randint(K)
+            if size[h] == 0 and h != k:
+                out[no] = h
+                no += 1
+        for a in range(A):
+            w[a] = 1.0
+        for x in range(no):  # most valuable first
+            b = x
+            for y in range(x + 1, no):
+                if worth[out[y]] > worth[out[b]]:
+                    b = y
+            out[x], out[b] = out[b], out[x]
+            h = out[x]
+            if size[h] == 0 and route(o[h], t[h], q[h], w, load, cap, head, to, arc, True, dist, via, back, done):
+                if not mark[h]:
+                    mark[h] = True
+                    log[changed], lsize[changed], lway[changed] = h, 0, way[h]
+                    changed += 1
+                if put(h):
+                    new -= worth[h]
+        for x in range(changed):
+            mark[log[x]] = False
+        if new <= cur or np.random.random() < math.exp((cur - new) / temp):
+            cur = new
+            if cur < top:
+                top = cur
+                bway[:], bsize[:] = way, size
+        else:
+            for x in range(changed):
+                h = log[x]
+                for i in range(size[h]):
+                    load[way[h, i]] -= q[h]
+                size[h] = 0
+            for x in range(changed):
+                h = log[x]
+                size[h] = lsize[x]
+                way[h] = lway[x]
+                for i in range(size[h]):
+                    load[way[h, i]] += q[h]
+    return top
+
+
+def walk(seed):
+    def work(d, report, deadline):
+        arcs, ks = d["network"]["arcs"], d["commodities"]["commodity_list"]
+        ids = {v: i for i, v in enumerate(d["network"]["nodes"])}
+        n, A, K = len(ids), len(arcs), len(ks)
+        order = sorted(range(A), key=lambda e: ids[arcs[e]["from_node"]])
+        head = np.zeros(n + 1, np.int64)
+        for e in arcs:
+            head[ids[e["from_node"]] + 1] += 1
+        head = head.cumsum()
+        to, arc = np.array([ids[arcs[e]["to_node"]] for e in order]), np.array(order)
+        o, t, q = (np.array([f(k) for k in ks], np.int64) for f in (lambda k: ids[k["origin"]], lambda k: ids[k["destination"]],
+                                                                   lambda k: k["demand"]))
+        worth = np.array([k["demand"] * k["artificial_arc_cost"] for k in ks], np.int64)
+        cap = np.array([e["capacity"] for e in arcs], np.int64)
+        long = min(n, 40)
+        way, bway, size, bsize = (np.zeros(s, np.int64) for s in ((K, long), (K, long), K, K))
+        top, iters, turn, unit = int(worth.sum()), 500, 0, float(np.median(worth))
+        while time.time() < deadline - 0.7:
+            other = report.news()
+            if other and other[0] < top:
+                top = int(round(other[0]))
+                bsize[:] = 0
+                for k, p in other[1].items():
+                    if len(p) <= long:
+                        bsize[k] = len(p)
+                        bway[k, :len(p)] = p[::-1]
+            t0, warm = time.time(), turn % 3 != 0
+            way[:], size[:] = (bway, bsize) if warm else (0, 0)
+            best = anneal(seed * 1000 + turn, iters, way, size, bway, bsize, o, t, q, worth, cap, head, to, arc,
+                          unit * (0.3 if warm else 1.0), unit * 0.03)
+            if best < top:
+                top = best
+                mine = {k: tuple(int(e) for e in bway[k, :bsize[k]][::-1]) for k in range(K) if bsize[k]}
+                report(*tell(d, mine), state=mine)
+            turn += 1
+            spent = time.time() - t0
+            iters = max(200, int(iters * min(5, min(8, (deadline - 0.7 - time.time()) * 0.9) / max(spent, 0.02))))
+    work.__name__ = f"walk{seed}"
+    return work
+
+
 def reject(d):
     ks = d["commodities"]["commodity_list"]
     return {"objective_value": sum(c["demand"] * c["artificial_arc_cost"] for c in ks),
@@ -156,4 +373,4 @@ def reject(d):
 
 
 if __name__ == "__main__":
-    main([exact(build, decode, greedy), lns(build, decode, parts, greedy)], "min", reject)
+    main([lns(build, decode, parts, greedy, give=routing, take=adopt), walk(1)], "min", reject)
