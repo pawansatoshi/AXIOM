@@ -64,5 +64,6 @@ isolated container without network or secrets measures them. An idea goes on to 
 puzzles, it adds more than one more ordinary solver run. `team.json` holds the roles. One generalist working alone is
 the control group. The state is on the `lab-state` branch.
 
-The lab asks nothing while AXIOM has a provider enabled that may keep or train on prompts, because a task cannot be
-held to one provider. It also pauses when this month's estimated GitHub minutes reach the limit in the workflow.
+Prompts are marked confidential, and AXIOM sends them only to providers approved for that, now Cloudflare. The lab asks
+nothing if the running engine cannot promise it (`privacy_routing` in `provider_list`) and another provider is enabled.
+It also pauses when this month's estimated GitHub minutes reach the limit in the workflow.
