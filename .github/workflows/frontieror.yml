@@ -1,0 +1,92 @@
+# The FrontierOR campaign without Claude: fetches the open round, lets the agent team write solvers for problems that
+# have none, measures everything in the challenge's sandbox image and backs the state up to Google Drive.
+# State: the frontieror-state branch. Stop it: set the repository variable FRONTIEROR_BACKGROUND to off.
+# It never submits by itself. The owner submits by running it by hand with "submit" set to yes.
+name: FrontierOR
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: Work on this one problem, also if it already has a solver
+      minutes:
+        description: Minutes for the agent team, 0 to skip it
+        default: '30'
+      submit:
+        description: Type yes to send the algorithms to the competition. Uses one of today's submissions.
+  schedule:
+    - cron: '23 6 * * *'
+  push:
+    paths: ['compute/workers/frontieror/team/**', '.github/workflows/frontieror.yml']  # a rehearsal on one problem
+permissions:
+  contents: write
+  actions: read
+  id-token: write
+concurrency:
+  group: frontieror
+  cancel-in-progress: false
+jobs:
+  round:
+    if: vars.FRONTIEROR_BACKGROUND != 'off'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Stop if this repository is not private
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = true
+      - uses: actions/checkout@v5
+      - name: Stay inside the free minutes
+        id: quota
+        run: python3 compute/engine/quota.py 1800
+      - name: Fetch the open round
+        env:
+          FRONTIEROR_TOKEN: ${{ secrets.FRONTIEROR_TOKEN }}
+        run: |
+          python3 compute/workers/frontieror/api.py whoami
+          python3 compute/workers/frontieror/api.py sync problems
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frontieror-problems
+          path: problems
+          retention-days: 30
+      - name: Open the state
+        run: |
+          if [ -n "$(git ls-remote --heads origin frontieror-state)" ]; then
+            git fetch -q --depth 1 origin frontieror-state
+            git worktree add -q -B frontieror-state state FETCH_HEAD
+          else
+            git worktree add -q --orphan -b frontieror-state state
+          fi
+          printf '%s\n' 'extra/*.json' '*.new' incumbent > state/.gitignore
+      - name: Let the team work
+        if: steps.quota.outputs.ok == 'true' && inputs.minutes != '0'
+        env:
+          ONLY: ${{ inputs.only || (github.event_name == 'push' && 'hoffman1993') || '' }}
+          MINUTES: ${{ inputs.minutes || (github.event_name == 'push' && '15') || '30' }}
+        run: python3 compute/workers/frontieror/team/team.py run problems state --minutes "$MINUTES" ${ONLY:+--only "$ONLY"}
+      - name: Save
+        if: always() && hashFiles('state/.gitignore') != ''
+        working-directory: state
+        run: |
+          git add -A
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git diff --cached --quiet || git commit -qm "Record FrontierOR work"
+          git push -q origin frontieror-state
+      - name: Back up to Drive and test the backup
+        run: |
+          git -C state archive HEAD | (mkdir saved && tar x -C saved)
+          python3 compute/engine/backup.py save frontieror saved
+          python3 compute/engine/backup.py restore frontieror restored
+          diff -r saved restored
+      - name: Collect the algorithms
+        run: python3 compute/workers/frontieror/team/team.py collect problems state algorithms
+      - name: Measure them in the challenge's sandbox before sending them
+        if: inputs.submit == 'yes'
+        run: python3 compute/workers/frontieror/bench.py run problems algorithms
+      - name: Submit
+        if: inputs.submit == 'yes' && github.actor == github.repository_owner
+        env:
+          FRONTIEROR_TOKEN: ${{ secrets.FRONTIEROR_TOKEN }}
+          FRONTIEROR_AUTHORIZED: ${{ inputs.submit }}
+        run: python3 compute/workers/frontieror/api.py submit algorithms

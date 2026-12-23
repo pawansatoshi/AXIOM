@@ -2,6 +2,8 @@
 
 api.py whoami            team, track, stage, round and submissions left; no personal details
 api.py sync FOLDER       problems, public instances and checkers of the open round, and the sandbox images
+api.py submit FOLDER     send the packed algorithms; only with FRONTIEROR_AUTHORIZED=yes, which only the owner sets
+api.py result ID         status and scores of a submission
 """
 import io
 import json
@@ -10,6 +12,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import uuid
 import zipfile
 from pathlib import Path
 
@@ -92,5 +95,36 @@ def sync(folder):
     return found
 
 
+def submit(folder):
+    """Upload folder/<slug>/ for every problem of the round. This uses one of the few submissions of the day."""
+    import bench
+    if os.environ.get("FRONTIEROR_AUTHORIZED") != "yes":
+        raise ApiError("not submitted: the owner has not authorized this submission")
+    wanted = [p["slug"] for p in get("/problems")]
+    missing = [s for s in wanted if not (Path(folder) / s / "solve.py").is_file()]
+    extra = [d.name for d in Path(folder).iterdir() if d.name not in wanted]
+    if missing or extra:
+        raise ApiError(f"not submitted: missing {missing}, not in this round {extra}")
+    if not (get("/me").get("submissions_left_today") or 0):
+        raise ApiError("not submitted: no submission left today")
+    mark, body = uuid.uuid4().hex, b""
+    for name, value in {"docker_image": bench.IMAGE, "requirements": "\n".join(bench.requirements())}.items():
+        body += f'--{mark}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode()
+    body += (f'--{mark}\r\nContent-Disposition: form-data; name="file"; filename="submission.zip"\r\n'
+             "Content-Type: application/zip\r\n\r\n").encode() + bench.archive(folder) + f"\r\n--{mark}--\r\n".encode()
+    return json.loads(call("/main/submissions", body, f"multipart/form-data; boundary={mark}"))
+
+
+def result(name):
+    x = get(f"/submissions/{int(name) if name.isdigit() else uuid.UUID(name)}")
+    return {**{k: x.get(k) for k in ("id", "status", "score", "error", "progress")}, "problems": [
+        {"slug": p["slug"], "score": p["score"], "instances": [{k: i.get(k) for k in ("name", "set", "score", "error")}
+                                                               for i in p.get("instances", [])]} for p in x.get("problems") or []]}
+
+
 if __name__ == "__main__":
-    print(json.dumps(whoami() if sys.argv[1] == "whoami" else sync(sys.argv[2]), indent=1))
+    commands = {"whoami": whoami, "sync": sync, "submit": submit, "result": result}
+    try:
+        print(json.dumps(commands[sys.argv[1]](*sys.argv[2:]), indent=1))
+    except ApiError as e:
+        sys.exit(str(e))
