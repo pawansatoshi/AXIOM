@@ -1,0 +1,38 @@
+# Keeps PARL optimizing on a free, private Kaggle CPU notebook without anyone being online.
+# Stop it: set the repository variable PARL_BACKGROUND to off, or disable this workflow.
+name: PARL background run
+on:
+  workflow_dispatch:
+    inputs:
+      restart:
+        description: Start again after a cancelled or failed run
+        type: boolean
+        default: false
+  schedule:
+    - cron: '23 */3 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: parl-background
+  cancel-in-progress: false
+jobs:
+  cycle:
+    if: vars.PARL_BACKGROUND != 'off'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Collect the last run and start the next one
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          RESTART: ${{ inputs.restart && '--restart' || '' }}
+        run: python3 compute/workers/parl/cloud_cycle.py results $RESTART
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parl-run-${{ github.run_id }}
+          path: results/
+          if-no-files-found: ignore
+          retention-days: 90

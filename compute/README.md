@@ -1,0 +1,55 @@
+# Compute engine
+
+Python 3.11+, standard library only. Run the tests with `python3 -m unittest discover -s compute/tests` from the repository root.
+
+Heavy, resumable computation in Python. It is separate from the Google engine, gateway and dashboard in pull request 1,
+and does not depend on them.
+
+## Where things live
+
+| What | Where |
+|---|---|
+| Code | `compute/` in this private repository |
+| State, checkpoints, competition data | the private workspace folder, never a repository |
+| Kaggle credential | the Claude environment's network secret, or the repository secret for background runs |
+
+Each repository gets one folder with `CURRENT_STATE.json`, `TASK_QUEUE.json`, `BEST_RESULTS.json`,
+`EXPERIMENT_HISTORY.jsonl`, `RECOVERY_MANIFEST.json`, `RESOURCE_USAGE.json` and its campaigns.
+
+## Guarantees
+
+* JSON state is replaced atomically. History is append-only.
+* `Project.promote` runs the verifier under a lease and accepts only a strictly better score. Older checkpoints stay.
+* `Project.recover` checks the SHA-256 and falls back to the next best intact checkpoint.
+* A queue job has one owner. If its heartbeat lapses it is retried, at most three times.
+* Adding a job key twice does nothing.
+
+## PARL
+
+```sh
+W="<workspace folder>"; S="<private santa-2026 folder with official/ and solver/>"
+python3 compute/workers/parl/campaign.py "$W" "$S" import     # take in new checkpoints from other agents
+python3 compute/workers/parl/campaign.py "$W" "$S" local --out /tmp/run --seconds 900
+python3 compute/workers/parl/campaign.py "$W" "$S" publish    # refresh compute/workers/parl/job/, then commit it
+python3 compute/workers/parl/campaign.py "$W" "$S" pull       # merge results from the background job
+```
+
+`import` reads only `checkpoints/` and skips files it has already merged. `local` resumes with the same `--out`.
+Every program is replayed before it is merged.
+
+## Background runs without Claude
+
+`.github/workflows/parl-background.yml` runs every three hours for about a minute. It checks one private Kaggle CPU
+notebook with internet off. If the notebook has finished, it saves the results as an artifact for 90 days and starts the
+next 11-hour run from the shortest lengths known. The first run is a five-minute trial.
+
+* Setup: add the repository secret `KAGGLE_API_TOKEN`, then merge to `main`. Schedules only run on the default branch.
+* Stop: set the repository variable `PARL_BACKGROUND` to `off`, or cancel the notebook on Kaggle.
+* Continue after a cancelled or failed run: run the workflow by hand with "restart" ticked.
+* `job/` holds the solver, lengths and helper values. It is private competition work, so this repository must stay private.
+* Nothing here can submit to the competition.
+
+## Cost rules
+
+Kaggle CPU notebooks, about 240 GitHub Actions minutes a month, and this container. Google Cloud is not used: its
+billing state has not been verified, and its free machine is far smaller than a Kaggle session.
