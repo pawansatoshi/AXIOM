@@ -233,12 +233,13 @@ class Engine(unittest.TestCase):
             self.assertIsNone(ideas.to_program(puzzle, bad))
 
     def test_research_round_compares_specialists_with_a_control(self):
-        tasks, providers = {}, [{"id": "cloudflare", "enabled": True}]
+        tasks, providers, engine = {}, [{"id": "cloudflare", "enabled": True}], {}
 
         def tool(name, repeat=False, **a):
             if name == "provider_list":
-                return {"providers": providers}
+                return {"providers": providers, **engine}
             if name == "task_create":
+                self.assertEqual(a["input"]["privacy"], "confidential")
                 tasks[a["idempotency_key"]] = a["input"]["prompt"]
                 return {"id": a["idempotency_key"]}
             broken = "idea-1-1" in a["id"]
@@ -260,7 +261,7 @@ class Engine(unittest.TestCase):
             winner = state["ideas"][1]["role"]
             providers.append({"id": "gemini", "enabled": True})
             self.assertIn("not asking", step())
-            providers.pop()
+            engine["privacy_routing"] = True
             self.assertIn("round 2", step())
         self.assertNotIn(state["ideas"][0]["role"], [w["role"] for w in state["waiting"]])  # untried ones go first
         for x in state["ideas"][:]:
