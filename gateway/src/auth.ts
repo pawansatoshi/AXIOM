@@ -125,7 +125,9 @@ async function githubActions(env: Env, token: string): Promise<Principal | null>
 
 // ---- one-time codes for owner setup and engine pairing ----
 export async function issueCode(env: Env, name: "claim" | "pair", days: number): Promise<string> {
-  const code = random(32);
-  await setSetting(env, name, JSON.stringify({ hash: await sha256(code), expires: now() + days * 86400000 }));
+  const code = random(32), fresh = { hash: await sha256(code), expires: now() + days * 86400000 };
+  // On a phone the setup page often reloads between two copies. Code that was already pasted must keep working.
+  const old = name === "pair" ? parse<any>(await getSetting(env, name), null) : null;
+  await setSetting(env, name, JSON.stringify({ ...fresh, older: old ? [{ hash: old.hash, expires: old.expires }, ...(old.older ?? [])].slice(0, 4) : undefined }));
   return code;
 }

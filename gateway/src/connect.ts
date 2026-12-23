@@ -60,7 +60,7 @@ export async function telegramWebhook(env: Env, req: Request, ctx: ExecutionCont
   return new Response("ok");
 }
 
-/** The two files the owner installs once, with a fresh one-time pairing code. Asking again cancels the previous code. */
+/** The two files the owner installs once, with a one-time pairing code. The last five codes stay valid until one of them is used. */
 export async function engineFiles(env: Env) {
   const config = { gateway: env.PUBLIC_ORIGIN, pairingCode: await issueCode(env, "pair", 7), cloudProject: env.GOOGLE_CLOUD_PROJECT ?? "" };
   return { files: [

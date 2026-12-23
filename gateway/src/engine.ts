@@ -36,8 +36,10 @@ export const callTool = (env: Env, who: Principal, tool: string, args: Json) => 
 const EXEC = /^https:\/\/script\.google\.com\/(a\/macros\/[\w.-]+|macros)\/s\/[\w-]{20,}\/exec$/;
 
 export async function checkPairingCode(env: Env, code: unknown): Promise<void> {
-  const c = parse<{ hash: string; expires: number } | null>(await getSetting(env, "pair"), null);
-  if (typeof code !== "string" || !c || c.expires < now() || !(await safeEqual(await sha256(code), c.hash))) throw new AppError(403, "bad_code", "This setup code is not valid any more. Get a new one from the workspace page.");
+  const c = parse<any>(await getSetting(env, "pair"), null);
+  const hash = await sha256(String(code));
+  for (const x of c ? [c, ...(c.older ?? [])] : []) if (typeof x.hash === "string" && x.expires > now() && (await safeEqual(hash, x.hash))) return;
+  throw new AppError(403, "bad_code", "This setup code is not valid any more. Get a new one from the workspace page.");
 }
 /** First contact from the engine. It proves itself with the one-time code that was placed in its Config file. */
 export async function pair(env: Env, req: Request, ip: string): Promise<Response> {
