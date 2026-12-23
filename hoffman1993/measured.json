@@ -2,5 +2,86 @@
  "make/make-97a9eaa39306-1": true,
  "make/make-97a9eaa39306-2": true,
  "make/make-97a9eaa39306-3": true,
- "make/make-97a9eaa39306-4": true
+ "make/make-97a9eaa39306-4": true,
+ "1d605b2ba859/tiny_instance": {
+  "problem": "hoffman1993",
+  "instance": "tiny_instance",
+  "feasible": false,
+  "objective": null,
+  "seconds": 0.6,
+  "error": "exit code 1",
+  "log": "Traceback (most recent call last):\n  File \"/work/algorithm/optkit.py\", line 55, in _child\n    worker(instance, report, deadline)\n    ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/work/algorithm/optkit.py\", line 65, in work\n    importlib.import_module(name).work(*a)\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^\n  File \"/work/algorithm/part_scheduler.py\", line 22, in work\n    from mip import Model, xsum, BINARY, MINIMIZE, OptimizationStatus\nImportError: cannot import name 'Model' from 'mip' (/work/algorithm/mip.py)\nno worker reported a solution\n"
+ },
+ "1d605b2ba859/make-97a9eaa39306-1": {
+  "problem": "hoffman1993",
+  "instance": "make-97a9eaa39306-1",
+  "feasible": false,
+  "objective": null,
+  "seconds": 0.6,
+  "error": "exit code 1",
+  "log": "Traceback (most recent call last):\n  File \"/work/algorithm/optkit.py\", line 55, in _child\n    worker(instance, report, deadline)\n    ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/work/algorithm/optkit.py\", line 65, in work\n    importlib.import_module(name).work(*a)\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^\n  File \"/work/algorithm/part_scheduler.py\", line 22, in work\n    from mip import Model, xsum, BINARY, MINIMIZE, OptimizationStatus\nImportError: cannot import name 'Model' from 'mip' (/work/algorithm/mip.py)\nno worker reported a solution\n"
+ },
+ "1d605b2ba859/make-97a9eaa39306-2": {
+  "problem": "hoffman1993",
+  "instance": "make-97a9eaa39306-2",
+  "feasible": false,
+  "objective": null,
+  "seconds": 0.6,
+  "error": "exit code 1",
+  "log": "Traceback (most recent call last):\n  File \"/work/algorithm/optkit.py\", line 55, in _child\n    worker(instance, report, deadline)\n    ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/work/algorithm/optkit.py\", line 65, in work\n    importlib.import_module(name).work(*a)\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^\n  File \"/work/algorithm/part_scheduler.py\", line 22, in work\n    from mip import Model, xsum, BINARY, MINIMIZE, OptimizationStatus\nImportError: cannot import name 'Model' from 'mip' (/work/algorithm/mip.py)\nno worker reported a solution\n"
+ },
+ "6904cc1e299e/tiny_instance": {
+  "problem": "hoffman1993",
+  "instance": "tiny_instance",
+  "feasible": false,
+  "objective": null,
+  "seconds": 0.9,
+  "error": "exit code 1",
+  "log": "Traceback (most recent call last):\n  File \"/work/algorithm/optkit.py\", line 55, in _child\n    worker(instance, report, deadline)\n    ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/work/algorithm/optkit.py\", line 65, in work\n    importlib.import_module(name).work(*a)\n    ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^\n  File \"/usr/local/lib/python3.14/importlib/__init__.py\", line 88, in import_module\n    return _bootstrap._gcd_import(name[level:], package, level)\n           ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<frozen importlib._bootstrap>\", line 1406, in _gcd_import\n  File \"<frozen importlib._bootstrap>\", line 1371, in _find_and_load\n  File \"<frozen importlib._bootstrap>\", line 1342, in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 938, in _load_unlocked\n  File \"<frozen importlib._bootstrap_external>\", line 759, in exec_module\n  File \"<frozen importlib._bootstrap>\", line 491, in _call_with_frames_removed\n  File \"/work/algorithm/part_decomposer.py\", line 23, in <module>\n    from mip import Model, xsum, BINARY, MINIMIZE, OptimizationStatus\nImportError: cannot import name 'Model' from 'mip' (/work/algorithm/mip.py)\nno worker reported a solution\n"
+ },
+ "6904cc1e299e/make-97a9eaa39306-1": {
+  "problem": "hoffman1993",
+  "instance": "make-97a9eaa39306-1",
+  "feasible": false,
+  "objective": null,
+  "seconds": 0.9,
+  "error": "exit code 1",
+  "log": "Traceback (most recent call last):\n  File \"/work/algorithm/optkit.py\", line 55, in _child\n    worker(instance, report, deadline)\n    ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/work/algorithm/optkit.py\", line 65, in work\n    importlib.import_module(name).work(*a)\n    ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^\n  File \"/usr/local/lib/python3.14/importlib/__init__.py\", line 88, in import_module\n    return _bootstrap._gcd_import(name[level:], package, level)\n           ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<frozen importlib._bootstrap>\", line 1406, in _gcd_import\n  File \"<frozen importlib._bootstrap>\", line 1371, in _find_and_load\n  File \"<frozen importlib._bootstrap>\", line 1342, in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 938, in _load_unlocked\n  File \"<frozen importlib._bootstrap_external>\", line 759, in exec_module\n  File \"<frozen importlib._bootstrap>\", line 491, in _call_with_frames_removed\n  File \"/work/algorithm/part_decomposer.py\", line 23, in <module>\n    from mip import Model, xsum, BINARY, MINIMIZE, OptimizationStatus\nImportError: cannot import name 'Model' from 'mip' (/work/algorithm/mip.py)\nno worker reported a solution\n"
+ },
+ "6904cc1e299e/make-97a9eaa39306-2": {
+  "problem": "hoffman1993",
+  "instance": "make-97a9eaa39306-2",
+  "feasible": false,
+  "objective": null,
+  "seconds": 0.7,
+  "error": "exit code 1",
+  "log": "Traceback (most recent call last):\n  File \"/work/algorithm/optkit.py\", line 55, in _child\n    worker(instance, report, deadline)\n    ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/work/algorithm/optkit.py\", line 65, in work\n    importlib.import_module(name).work(*a)\n    ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^\n  File \"/usr/local/lib/python3.14/importlib/__init__.py\", line 88, in import_module\n    return _bootstrap._gcd_import(name[level:], package, level)\n           ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<frozen importlib._bootstrap>\", line 1406, in _gcd_import\n  File \"<frozen importlib._bootstrap>\", line 1371, in _find_and_load\n  File \"<frozen importlib._bootstrap>\", line 1342, in _find_and_load_unlocked\n  File \"<frozen importlib._bootstrap>\", line 938, in _load_unlocked\n  File \"<frozen importlib._bootstrap_external>\", line 759, in exec_module\n  File \"<frozen importlib._bootstrap>\", line 491, in _call_with_frames_removed\n  File \"/work/algorithm/part_decomposer.py\", line 23, in <module>\n    from mip import Model, xsum, BINARY, MINIMIZE, OptimizationStatus\nImportError: cannot import name 'Model' from 'mip' (/work/algorithm/mip.py)\nno worker reported a solution\n"
+ },
+ "4b206e97b221/tiny_instance": {
+  "problem": "hoffman1993",
+  "instance": "tiny_instance",
+  "feasible": false,
+  "objective": null,
+  "seconds": 0.8,
+  "error": "exit code 1",
+  "log": "Traceback (most recent call last):\n  File \"/work/algorithm/optkit.py\", line 55, in _child\n    worker(instance, report, deadline)\n    ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/work/algorithm/optkit.py\", line 65, in work\n    importlib.import_module(name).work(*a)\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^\n  File \"/work/algorithm/mip.py\", line 104, in bnb\n    m, *extra = build(instance)\n                ~~~~~^^^^^^^^^^\n  File \"/work/algorithm/part_searcher.py\", line 27, in build\n    from mip import Model, xsum, BINARY\nImportError: cannot import name 'Model' from 'mip' (/work/algorithm/mip.py)\nno worker reported a solution\n"
+ },
+ "4b206e97b221/make-97a9eaa39306-1": {
+  "problem": "hoffman1993",
+  "instance": "make-97a9eaa39306-1",
+  "feasible": false,
+  "objective": null,
+  "seconds": 0.8,
+  "error": "exit code 1",
+  "log": "Traceback (most recent call last):\n  File \"/work/algorithm/optkit.py\", line 55, in _child\n    worker(instance, report, deadline)\n    ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/work/algorithm/optkit.py\", line 65, in work\n    importlib.import_module(name).work(*a)\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^\n  File \"/work/algorithm/mip.py\", line 104, in bnb\n    m, *extra = build(instance)\n                ~~~~~^^^^^^^^^^\n  File \"/work/algorithm/part_searcher.py\", line 27, in build\n    from mip import Model, xsum, BINARY\nImportError: cannot import name 'Model' from 'mip' (/work/algorithm/mip.py)\nno worker reported a solution\n"
+ },
+ "4b206e97b221/make-97a9eaa39306-2": {
+  "problem": "hoffman1993",
+  "instance": "make-97a9eaa39306-2",
+  "feasible": false,
+  "objective": null,
+  "seconds": 0.6,
+  "error": "exit code 1",
+  "log": "Traceback (most recent call last):\n  File \"/work/algorithm/optkit.py\", line 55, in _child\n    worker(instance, report, deadline)\n    ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/work/algorithm/optkit.py\", line 65, in work\n    importlib.import_module(name).work(*a)\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^\n  File \"/work/algorithm/mip.py\", line 104, in bnb\n    m, *extra = build(instance)\n                ~~~~~^^^^^^^^^^\n  File \"/work/algorithm/part_searcher.py\", line 27, in build\n    from mip import Model, xsum, BINARY\nImportError: cannot import name 'Model' from 'mip' (/work/algorithm/mip.py)\nno worker reported a solution\n"
+ }
 }
