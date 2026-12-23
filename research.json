@@ -112,36 +112,60 @@
     "error": null
    },
    "promoted": false
+  },
+  {
+   "id": "3-1",
+   "role": "innovator",
+   "kind": "helpers",
+   "note": "One short sentence: Use frequent modular residues of the targets across several small primes, combine them with CRT to synthesize \u201calmost\u2011common\u201d numbers, then rank those candidates by divisor/near\u2011mu",
+   "code": "import math, itertools, collections\n\ndef _crt(pairs):\n    \"\"\"Chinese remainder for pairwise coprime moduli, returns smallest \u22650.\"\"\"\n    x, m = 0, 1\n    for mod, rem in pairs:\n        # solve m*k + x \u2261 rem (mod mod)\n        inv = pow(m, -1, mod)\n        k = (rem - x) * inv % mod\n        x += m * k\n        m *= mod\n    return x % m\n\ndef helpers(start, targets, limit):\n    start = set(start)\n    cand = set(start)\n\n    # one\u2011step results from start (as before)\n    for a, b in itertools.combinations_with_replacement(start, 2):\n        for v in (a + b, a - b, b - a, a * b):\n            if 1 <= v <= limit:\n                cand.add(v)\n        if b and a % b == 0:\n            cand.add(a // b)\n        if a and b % a == 0:\n            cand.add(b // a)\n\n    # ---- modular\u2011residue synthesis ---------------------------------\n    primes = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29]\n    top_res = {}\n    for p in primes:\n        cnt = collections.Counter(t % p for t in targets)\n        most = cnt.most_common(2)          # keep up to two frequent residues\n        top_res[p] = [r for r, _ in most if _ > 1] or [cnt.most_common(1)[0][0]]\n\n    # generate CRT combinations (\u22641024)\n    for residues in itertools.product(*top_res.values()):\n        pairs = list(zip(primes, residues))\n        v = _crt(pairs)\n        while v <= limit:\n            cand.add(v)\n            v += math.prod(primes)          # next solution in same class\n\n    # ---- scoring ---------------------------------------------------\n    score = collections.Counter()\n    mult_range = range(1, 9)\n    off = 2000\n    for h in cand:\n        if not (1 <= h <= limit):\n            continue\n        for t in targets:\n            if t % h == 0:\n                score[h] += 1\n                continue\n            for m in mult_range:\n                if abs(t - h * m) <= off:\n                    score[h] += 1\n                    break\n\n    best = [h for h, _ in score.most_common(24) if score[h] > 1]\n    return best[:24] if best else []",
+   "status": "review"
+  },
+  {
+   "id": "3-2",
+   "role": "scholar",
+   "kind": "solver",
+   "note": "Use a shared pool that first builds 1 (by a self\u2011division) and all needed powers of two, then each target is obtained by a binary addition chain over those powers \u2013 a classic Brauer addition\u2011chain con",
+   "code": "from typing import List, Tuple\n\ndef solve(start: List[int], targets: List[int], limit: int) -> List[Tuple[str, int, int]]:\n    # pool holds all numbers we already have\n    pool = set(start)\n    steps: List[Tuple[str, int, int]] = []\n\n    # helper to record a new value\n    def add_step(op: str, a: int, b: int, val: int) -> None:\n        if val not in pool:\n            pool.add(val)\n            steps.append((op, a, b))\n\n    # 1. create 1 if missing (a/a)\n    if 1 not in pool:\n        a = start[0]\n        add_step('/', a, a, 1)\n\n    # 2. generate powers of two up to the largest target\n    max_t = max(targets)\n    pw = 1\n    while pw * 2 <= max_t:\n        add_step('*', pw, 2, pw * 2)\n        pw *= 2\n\n    # 3. binary addition chains for each target\n    for t in targets:\n        if t in pool:\n            continue\n        # decompose t into sum of distinct powers of two\n        needed = [1 << i for i in range(t.bit_length()) if (t >> i) & 1]\n        # build the sum incrementally, always using the smallest available pair\n        cur = needed[0]\n        for nxt in needed[1:]:\n            # ensure both operands exist\n            if cur not in pool: raise RuntimeError\n            if nxt not in pool: raise RuntimeError\n            add_step('+', cur, nxt, cur + nxt)\n            cur = cur + nxt\n        # now cur == t\n    return steps",
+   "status": "review"
+  },
+  {
+   "id": "3-3",
+   "role": "architect",
+   "kind": "solver",
+   "note": "Build a shared pool of 1 and all needed powers of two, then each target is obtained by adding the appropriate powers sequentially.",
+   "code": "from typing import List, Tuple\n\ndef solve(start: List[int], targets: List[int], limit: int) -> List[Tuple[str, int, int]]:\n    steps: List[Tuple[str, int, int]] = []\n    known = set(start)\n\n    # ensure we have 1\n    if 1 not in known:\n        a = start[0]\n        steps.append(('/', a, a))\n        known.add(1)\n\n    # generate powers of two up to the largest target (and limit)\n    max_t = max(targets)\n    p = 1\n    while p * 2 <= max_t and p * 2 <= limit:\n        steps.append(('+', p, p))          # p + p = 2p\n        p <<= 1\n        known.add(p)\n\n    # helper to add a value if not already known\n    def add_val(x: int, y: int):\n        if x + y <= limit and (x + y) not in known:\n            steps.append(('+', x, y))\n            known.add(x + y)\n        return x + y\n\n    # construct each target from the power\u2011of\u2011two pool\n    for t in targets:\n        if t in known:\n            continue\n        # bits that are set in t\n        bits = [1 << i for i in range(p.bit_length()) if (t >> i) & 1]\n        cur = bits[0]                     # smallest set bit already exists\n        for b in bits[1:]:\n            cur = add_val(cur, b)         # cur becomes cur+b\n        # now cur == t and is in known\n    return steps",
+   "status": "review"
+  },
+  {
+   "id": "3-4",
+   "role": "generalist",
+   "kind": "helpers",
+   "note": "Use divisors of target differences as extra candidates and score helpers by small remainders and near\u2011multiples, then keep the top\u2011scoring ones.",
+   "code": "import math, itertools, collections\n\ndef helpers(start, targets, limit):\n    start = set(start)\n    cand = set(start)\n\n    # one\u2011step results from start values\n    for a, b in itertools.combinations_with_replacement(start, 2):\n        for v in (a + b, a - b, b - a):\n            if 1 <= v <= limit: cand.add(v)\n        v = a * b\n        if 1 <= v <= limit: cand.add(v)\n        if b and a % b == 0:\n            v = a // b\n            if 1 <= v <= limit: cand.add(v)\n        if a and b % a == 0:\n            v = b // a\n            if 1 <= v <= limit: cand.add(v)\n\n    # common gcds of target pairs\n    for x, y in itertools.combinations(targets, 2):\n        g = math.gcd(x, y)\n        if 1 <= g <= limit: cand.add(g)\n\n    # small factors of each target\n    for t in targets:\n        r = int(t**0.5) + 1\n        for d in range(2, min(r, 2000)):\n            if t % d == 0:\n                if d <= limit: cand.add(d)\n                q = t // d\n                if q <= limit: cand.add(q)\n\n    # divisors of a limited set of target differences\n    diffs = set()\n    for x, y in itertools.combinations(targets, 2):\n        d = abs(x - y)\n        if d and d <= 5_000_000:      # keep work bounded\n            diffs.add(d)\n    for d in diffs:\n        for f in range(2, min(int(d**0.5)+1, 2000)):\n            if d % f == 0:\n                if f <= limit: cand.add(f)\n                q = d // f\n                if q <= limit: cand.add(q)\n\n    # scoring\n    score = collections.Counter()\n    mults = range(1, 9)          # multipliers for near\u2011multiple test\n    off = 2000                   # allowed offset\n    for h in cand:\n        if not (1 <= h <= limit): continue\n        for t in targets:\n            if t % h == 0:\n                score[h] += 2                     # exact divisor gets higher weight\n                continue\n            r = t % h\n            if r <= off or h - r <= off:          # small remainder either way\n                score[h] += 1\n                continue\n            for m in mults:\n                diff = t - h * m\n                if abs(diff) <= off:\n                    score[h] += 1\n                    break\n\n    best = [h for h, _ in score.most_common(24) if score[h] > 1]\n    return best[:24] if best else []",
+   "status": "review"
   }
  ],
  "waiting": [
   {
-   "what": "idea",
+   "what": "review",
    "idea": "3-1",
-   "role": "innovator",
-   "kind": "helpers",
-   "task": "task_9f883a14444c45ceb8b0"
+   "task": "task_b81fff59a786439ab1c9"
   },
   {
-   "what": "idea",
+   "what": "review",
    "idea": "3-2",
-   "role": "scholar",
-   "kind": "solver",
-   "task": "task_a6642f28521a42afb5c2"
+   "task": "task_bb4bf0e673074766a3d0"
   },
   {
-   "what": "idea",
+   "what": "review",
    "idea": "3-3",
-   "role": "architect",
-   "kind": "solver",
-   "task": "task_907e17b84f5046d89a26"
+   "task": "task_9d77b424b91e4ee6aa38"
   },
   {
-   "what": "idea",
+   "what": "review",
    "idea": "3-4",
-   "role": "generalist",
-   "kind": "helpers",
-   "task": "task_fe5d1a3bdf3f4db58f07"
+   "task": "task_5b02df8782e242d58788"
   }
  ]
 }
