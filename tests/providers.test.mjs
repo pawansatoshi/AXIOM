@@ -280,6 +280,13 @@ test('the regular check renews tokens, survives outages, warns before access end
   await page((await consent('youtube')).back);
 });
 
+test('the setup page names the stored secret only by its last four characters', async () => {
+  const { html } = await page('/connect/google');
+  assert.match(html, /secret that ends in <b>\S{4}<\/b>, saved here on/);
+  for (const x of G.secrets) assert.ok(!html.includes(x));
+  assert.ok(!html.includes('GOCSPX-'));
+});
+
 test('site ownership: only the value the owner entered is shown', async () => {
   assert.equal((await f('/google123456789abc.html')).status, 404);
   assert.equal((await send('/connect/google/proof', { proof: '<script>' })).status, 400);

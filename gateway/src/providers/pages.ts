@@ -65,6 +65,7 @@ ${on && x.id === "youtube" ? `<p><a href="/connect/youtube/media-kit">Open your 
   const steps = `<ol class="steps"><li>Open <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">your OAuth clients</a> and choose your existing project, then your <b>Web application</b> client.</li>
 <li>Under Authorized redirect URIs, add this address exactly:<pre class="code">${esc(callbackUrl(env, p))}</pre></li>
 <li>Tap <b>Add secret</b> and copy the new secret. It is shown only once. Save the client.</li><li>Enter the client ID and the new secret here.</li></ol>`;
+  const secretAt = (await env.DB.prepare("SELECT updated_at FROM secrets WHERE name=?").bind(`client:${p.id}`).first<number>("updated_at")) ?? 0;
   const temporary = (await Promise.all(p.services.map((x) => info(env, x)))).some((i) => i?.ends_at);
   const at = (x: string) => `https://console.cloud.google.com/auth/${x}?project=${esc(client?.id.split("-")[0] ?? "")}`;
   const value = (label: string, v: string) => `<p><span class="soft">${label}</span></p><pre class="code">${esc(v)}</pre>`;
@@ -76,7 +77,10 @@ ${on && x.id === "youtube" ? `<p><a href="/connect/youtube/media-kit">Open your 
 <form method="post" action="${`/connect/${p.id}/proof`}">${csrfField(s)}<label class="field"><span>HTML tag from Search Console</span><input type="text" name="proof" autocomplete="off" autocapitalize="off"></label><button class="quiet">Save</button></form></details>` : "";
   return page("Connect Google", `${done === "client" ? `<p class="state">Saved. Now connect YouTube and Gmail.</p>` : done === "proof" ? `<p class="state">Saved. Now tap Verify in Search Console.</p>` : done ? `<p class="state">Sign-in finished.</p>` : ""}
 ${waiting ? `<a class="button wide" href="/connect/approvals">Decide now (${waiting})</a>` : ""}
-${client ? cards.join("") + permanent + `<details><summary>Replace the client secret</summary><p>Add a new secret in Google Cloud, save it here, check that YouTube and Gmail still work, then disable the old one in Google Cloud.</p>${save}</details>` : `<section class="card"><h2>1. Your Google client</h2>${steps}${save}</section>${cards.join("")}`}
+${client ? cards.join("") + permanent + `<details id="secret"><summary>Replace the client secret</summary><p>AXIOM uses the secret that ends in <b>${esc(client.secret.slice(-4))}</b>, saved here on ${when(secretAt)}. Google shows the same last four characters.</p>
+<ol class="steps"><li>Open <a href="https://console.cloud.google.com/auth/clients/${esc(client.id)}?project=${esc(client.id.split("-")[0]!)}" target="_blank" rel="noopener">your client in Google Cloud</a>.</li>
+<li><b>If another secret is listed there</b> and it is the exposed one, tap <b>Disable</b> next to it. AXIOM does not use it.</li>
+<li><b>If the exposed secret is the one ending in ${esc(client.secret.slice(-4))}</b>, tap <b>Add secret</b>, copy the new one and save it below. YouTube and Gmail stay connected. Then disable the old one.</li></ol>${save}</details>` : `<section class="card"><h2>1. Your Google client</h2>${steps}${save}</section>${cards.join("")}`}
 <section class="card"><h2>Connect an AI app</h2><p>Add this address as a custom connector or MCP server in Claude or ChatGPT, then sign in:</p><pre class="code">${esc(env.PUBLIC_ORIGIN)}/mcp</pre></section>
 <p><a href="/">Workspace</a> · <a href="/connect/approvals">Approvals</a></p>`);
 }
