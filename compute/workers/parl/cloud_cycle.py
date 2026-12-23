@@ -3,6 +3,9 @@
 cloud_cycle.py collect STATE OUT   if the private Kaggle notebook finished, verify its programs and save the best
 cloud_cycle.py launch STATE        start the next run from the best saved programs
 cloud_cycle.py trial STATE OUT     try the current code for ten minutes in a separate notebook, or show its result
+cloud_cycle.py bench STATE OUT --results FOLDER
+                                   run the frontier benchmark in its own notebook, or collect its report into FOLDER
+cloud_cycle.py absorb STATE FILE...  merge the shorter programs a benchmark found, each replayed, into STATE
 
 STATE is a checkout of the parl-state branch. The workflow pushes it between the two steps, so results are safe
 before the next run replaces them. The first run is a five-minute trial. A failed run is retried; after three
@@ -11,6 +14,7 @@ failures in a row the loop stops with an error, and cancelling the notebook on K
 """
 import argparse
 import datetime
+import hashlib
 import json
 import lzma
 import os
@@ -28,6 +32,8 @@ import worker  # noqa: E402
 JOB = HERE / "job"
 COMPETITION = "santa-2026"
 TITLE, TRIAL = "Santa 2026 optimizer worker", "Santa 2026 worker trial"
+BENCH = "AXIOM frontier bench"
+BENCH_ARGS = "--panel 40 --heldout 20 --seconds 180"  # 60 puzzles x 2 arms x 180 s on 4 cores: about 1.5 hours
 PACKAGES = "Santa 2026 offline packages"
 WHEELS = ["ortools==9.15.6755", "absl-py", "immutabledict"]
 TRIAL_SECONDS, LONG, HOURS_12, MAX_FAILURES = 300, 39600, 43200, 3
@@ -176,13 +182,84 @@ def trial(state, out, restart=False):
     return f"trial {now}\n{load_json(out / 'ideas.json')}\n{log[-3000:]}"
 
 
+def bench(state, out, results, restart=False):
+    """The frontier benchmark in its own private notebook, next to the real run. Never replaces a better program."""
+    owner = kaggle.username()
+    slug = f"{owner}/{BENCH.lower().replace(' ', '-')}"
+    try:
+        now = str(kaggle.status(slug).get("status", "QUEUED")).split(".")[-1].upper()
+    except kaggle.NotFound:
+        now = "NONE"
+    if now in ("QUEUED", "RUNNING", "CANCEL_REQUESTED"):
+        return f"bench is {now.lower()}"
+    results.mkdir(parents=True, exist_ok=True)
+    done = load_json(results / "collected.json")
+    if now != "NONE" and not restart:
+        kaggle.outputs(slug, out)
+        report = load_json(out / "bench.json")
+        if not report:
+            return f"bench {now}, no report; run with restart to try again\n" + (
+                (out / "kernel.log").read_text()[-3000:] if (out / "kernel.log").exists() else "")
+        key = hashlib.sha256(json.dumps(report, sort_keys=True).encode()).hexdigest()[:16]
+        if key in done:
+            return f"bench result {key} was already collected; run with restart for a new one"
+        improved = load_json(out / "improved.json")
+        (results / f"improved-{key}.json").write_text(json.dumps(improved, separators=(",", ":")) + "\n")
+        summary = {"key": key, "kaggle": now, "collected": datetime.datetime.now(datetime.timezone.utc).isoformat(
+            timespec="seconds"), "shorter_programs": len(improved),
+            **{p: report[p]["compare"] for p in ("online", "held_out") if p in report},
+            **{k: report.get(k) for k in ("seed", "cpus", "seconds_per_puzzle", "evaluations", "wall_seconds",
+                                          "learned", "beat_reference")}}
+        (results / f"bench-{key}.json").write_text(json.dumps(summary, indent=1) + "\n")
+        (results / "collected.json").write_text(json.dumps({**done, key: summary["collected"]}, indent=1) + "\n")
+        return f"collected bench {key} with {len(improved)} programs shorter than the start; absorb merges them"
+    if now != "NONE" and done and not restart:
+        return "bench was collected; run with restart for a new one"
+    seed = len(done) + 1
+    command = ("set -e; g++ -O2 -march=native -o solve solve.cpp; "
+               "P=$(find /kaggle/input -name puzzles.csv | head -1); "
+               f"python3 frontier_bench.py --puzzles \"$P\" --solver ./solve --programs best.csv.xz --hubs hubs.json "
+               f"--out /kaggle/working {BENCH_ARGS} --seed {seed}")
+    files = {n: (JOB / n).read_bytes() for n in ("solve.cpp", "hubs.json")}
+    files |= {n: (HERE / n).read_bytes() for n in ("worker.py", "recombine.py", "ideas.py", "frontier_bench.py")}
+    files |= {f"frontier/{f.name}": f.read_bytes() for f in sorted((HERE.parents[1] / "frontier").glob("*.py"))}
+    files["best.csv.xz"] = lzma.compress((state / "best.csv").read_bytes(), preset=9)
+    run = kaggle.push(owner, BENCH, kaggle.bundle(files, command), 3 * 3600, [COMPETITION])
+    if not kaggle.is_private(slug):
+        raise SystemExit("the notebook is not private; open it on Kaggle and fix its sharing now")
+    return f"started private bench run {run['version']} with seed {seed}"
+
+
+def absorb(state, files):
+    """Merge the shorter programs of benchmark runs into STATE/best.csv after replaying each. Safe to repeat."""
+    out = state.parent / "absorb-tmp"
+    out.mkdir(exist_ok=True)
+    puzzles_file = out / "puzzles.csv"
+    puzzles_file.write_bytes(kaggle.competition_file(COMPETITION, "puzzles.csv"))
+    puzzles = worker.load(puzzles_file)
+    puzzles_file.unlink()
+    best = campaign.read_submission(state / "best.csv")
+    before = sum(map(len, best.values()))
+    wins, bad = campaign.improve(best, puzzles, [load_json(f) for f in files])
+    if set(best) != set(puzzles):
+        raise SystemExit("the saved programs do not cover every puzzle")
+    total = sum(worker.replay(puzzles[i], best[i]) for i in puzzles)
+    if total > before:
+        raise SystemExit("refusing to replace a better result")
+    if wins:
+        campaign.write_submission(state / "best.csv", best)
+        add(state, total=total, note="frontier bench programs", wins=wins, invalid=bad)
+    return f"merged {wins} shorter programs ({bad} invalid), total {before} -> {total}"
+
+
 def main():
     a = argparse.ArgumentParser()
-    a.add_argument("cmd", choices=["collect", "launch", "trial"])
+    a.add_argument("cmd", choices=["collect", "launch", "trial", "bench", "absorb"])
     a.add_argument("state", type=Path)
-    a.add_argument("out", type=Path, nargs="?")
+    a.add_argument("out", type=Path, nargs="*")
     a.add_argument("--seconds", type=int, default=LONG)
     a.add_argument("--restart", action="store_true")
+    a.add_argument("--results", type=Path, help="bench: the folder that keeps benchmark reports")
     a = a.parse_args()
     if not os.environ.get("KAGGLE_API_TOKEN"):
         raise SystemExit("add the repository secret KAGGLE_API_TOKEN first")
@@ -190,6 +267,13 @@ def main():
         if not 60 <= a.seconds <= HOURS_12 - 1500:
             raise SystemExit("seconds must be between 60 and 41700")
         print(launch(a.state, a.seconds))
+        return
+    if a.cmd == "absorb":
+        print(absorb(a.state, a.out))
+        return
+    a.out = a.out[0] if a.out else None
+    if a.cmd == "bench":
+        print(bench(a.state, a.out, a.results, a.restart))
         return
     if a.cmd == "trial":
         print(trial(a.state, a.out, a.restart))
