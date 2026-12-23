@@ -1,5 +1,34 @@
 {
- "round": 0,
+ "round": 1,
  "ideas": [],
- "waiting": []
+ "waiting": [
+  {
+   "what": "idea",
+   "idea": "1-1",
+   "role": "scientist",
+   "kind": "helpers",
+   "task": "task_d2e1db5369ad4e96b854"
+  },
+  {
+   "what": "idea",
+   "idea": "1-2",
+   "role": "mathematician",
+   "kind": "helpers",
+   "task": "task_3eb6ff7541c048a28883"
+  },
+  {
+   "what": "idea",
+   "idea": "1-3",
+   "role": "strategist",
+   "kind": "solver",
+   "task": "task_870cf3949ec4484a9a0b"
+  },
+  {
+   "what": "idea",
+   "idea": "1-4",
+   "role": "generalist",
+   "kind": "helpers",
+   "task": "task_6a6d30444aee4eada301"
+  }
+ ]
 }
