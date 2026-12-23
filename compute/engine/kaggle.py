@@ -87,6 +87,7 @@ def bundle(files, command):
             f"files = json.loads({json.dumps(json.dumps(packed))})\n"
             "os.makedirs('/tmp/job', exist_ok=True)\n"
             "for name, data in files.items():\n"
+            "    os.makedirs(os.path.dirname('/tmp/job/' + name), exist_ok=True)\n"
             "    open('/tmp/job/' + name, 'wb').write(base64.b64decode(data))\n"
             f"sys.exit(subprocess.call(['bash', '-c', {json.dumps(command)}], cwd='/tmp/job'))\n")
 

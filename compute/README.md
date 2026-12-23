@@ -52,6 +52,12 @@ ones, saves them on the `parl-state` branch and starts the next 11-hour run. The
 * Both places hold private competition work, so the workflow refuses to run if this repository is not private.
 * Nothing here can submit to the competition.
 
+## Frontier intelligence
+
+`compute/frontier/` holds the roles, skill registry, evolutionary search, sandbox, ledger and equal-budget benchmark
+harness. See [frontier/README.md](frontier/README.md). `.github/workflows/frontier-bench.yml` runs the PARL benchmark
+in its own private Kaggle notebook and never touches the background run's notebook.
+
 ## Cost rules
 
 Kaggle CPU notebooks, about 240 GitHub Actions minutes a month, and this container. Google Cloud is not used: its

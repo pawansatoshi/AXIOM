@@ -1,0 +1,85 @@
+# AXIOM frontier benchmark on PARL: evolutionary solver search against the current worker at an equal CPU budget,
+# in its own private Kaggle CPU notebook next to the real run, which it does not touch.
+# Every four hours it collects a finished run, merges shorter programs and starts the next run with the next seed,
+# up to MAX_BENCH runs in compute/workers/parl/cloud_cycle.py. Also on a push to compute/frontier/requests/bench.txt.
+# Reports go to the frontier-state branch. Shorter programs, replayed, are merged into parl-state like any other run.
+name: Frontier bench
+on:
+  workflow_dispatch:
+    inputs:
+      restart:
+        description: Start a new benchmark even if the last one was collected
+        type: boolean
+        default: false
+  push:
+    paths: [compute/frontier/requests/bench.txt]
+  schedule:
+    - cron: '41 */4 * * *'
+permissions:
+  contents: write
+concurrency:
+  group: frontier-bench
+  cancel-in-progress: false
+jobs:
+  bench:
+    if: vars.PARL_BACKGROUND != 'off'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Stop if this repository is not private
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = true
+      - uses: actions/checkout@v4
+      - name: Open parl-state and frontier-state
+        run: |
+          git fetch -q --depth 1 origin parl-state
+          git worktree add -q -B parl-state state FETCH_HEAD
+          if [ -n "$(git ls-remote --heads origin frontier-state)" ]; then
+            git fetch -q --depth 1 origin frontier-state
+            git worktree add -q -B frontier-state fstate FETCH_HEAD
+          else
+            git worktree add -q --orphan -b frontier-state fstate
+          fi
+      - name: Collect a finished benchmark
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: python3 compute/workers/parl/cloud_cycle.py bench state results --results fstate --collect-only
+      - name: Save the report
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C fstate add -A
+          git -C fstate diff --cached --quiet || git -C fstate commit -qm "Save frontier benchmark result"
+          git -C fstate rev-parse -q --verify HEAD >/dev/null || exit 0  # nothing collected yet
+          git -C fstate push -q origin frontier-state
+      - name: Merge shorter programs into parl-state
+        # The background run also writes parl-state. On a rejected push, start again from its newest commit.
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          ls fstate/improved-*.json >/dev/null 2>&1 || exit 0
+          for n in 1 2 3; do
+            git -C state fetch -q --depth 1 origin parl-state && git -C state reset -q --hard FETCH_HEAD
+            python3 compute/workers/parl/cloud_cycle.py absorb state fstate/improved-*.json
+            git -C state add best.csv history.jsonl
+            git -C state diff --cached --quiet && exit 0
+            git -C state commit -qm "Save verified PARL results from the frontier benchmark"
+            git -C state push -q origin parl-state && exit 0
+            sleep 20
+          done
+          exit 1
+      - name: Start the next benchmark run from the newest saved programs
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          RESTART: ${{ (inputs.restart || contains(github.event.head_commit.message, '[restart]')) && '--restart' || '' }}
+        run: |
+          git -C state fetch -q --depth 1 origin parl-state && git -C state reset -q --hard FETCH_HEAD
+          python3 compute/workers/parl/cloud_cycle.py bench state results --results fstate $RESTART
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frontier-bench-${{ github.run_id }}
+          path: results/
+          if-no-files-found: ignore
+          retention-days: 30
