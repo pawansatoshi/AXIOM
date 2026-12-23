@@ -19,7 +19,7 @@ struct Solver {
     struct R1 { char op; int i, j; };
     unordered_map<u64,R1> V1;               // value -> recipe from two pool regs
     vector<u64> S; vector<char> Sc; unordered_set<u64> Sset;         // sorted values with cost 0/1
-    mt19937_64 rng; vector<u64> hubs; int boot = getenv("BOOT") ? atoi(getenv("BOOT")) : 0; double bootFrac = getenv("BF") ? atof(getenv("BF")) : 0.5; unordered_set<u64> isTarget; bool keepT = getenv("KT") != nullptr;
+    mt19937_64 rng; vector<u64> hubs; int boot = getenv("BOOT") ? atoi(getenv("BOOT")) : 0; double bootFrac = getenv("BF") ? atof(getenv("BF")) : 0.5; unordered_set<u64> isTarget; bool keepT = getenv("KT") != nullptr; bool keepH = getenv("KH") != nullptr; unordered_set<u64> isHub; bool keepHP = getenv("KHP") != nullptr; bool hubProd(u64 v) { for (u64 h : hubs) { if (h < 2) continue; u64 q = (v + h / 2) / h; u64 m = q * h; u64 d = m > v ? m - v : v - m; if (d < 16384 && isHub.count(q)) return true; for (u64 dq : {q - 1, q + 1}) if (isHub.count(dq)) { u64 mm = dq * h; u64 dd = mm > v ? mm - v : v - mm; if (dd < 16384) return true; } } return false; }
     struct HRec { char op; u64 x, y; bool xfirst; };
     vector<pair<u64,uint32_t>> H; vector<HRec> HR; bool useH = true;
     // cost of v using P, V1 and H (0,1,2) or 9
@@ -308,7 +308,7 @@ struct Solver {
         for (int r = 0; r < NR; r++) {
             if (pinned[r]) continue; if (!def[r]) return r;
             double b = log2((double)reg[r]);
-            long long key = used[r] - (b > lb - bigcut ? 1000000000LL : 0) + (keepT && isTarget.count(reg[r]) ? 4000000000LL : 0);
+            long long key = used[r] - (b > lb - bigcut ? 1000000000LL : 0) + (keepT && isTarget.count(reg[r]) ? 4000000000LL : 0) + (keepH && isHub.count(reg[r]) ? 4000000000LL : 0) + (keepHP && hubProd(reg[r]) ? 2000000000LL : 0);
             if (key < bu) { bu = key; bestr = r; }
         }
         return bestr;
@@ -361,6 +361,7 @@ struct Solver {
                 rebuild(); Plan p; int x = leaf(p, a), y = (a == b) ? x : leaf(p, b); int root = bin(p, op, x, y, val); emit(p, root);
             }
         }
+        for (u64 h : hubs) isHub.insert(h);
         for (u64 h : hubs) { if (covered.count(h)) continue; rebuild(); Plan p; int root = plan(h, p, 0); emit(p, root); }
         while (true) {
             vector<u64> rem; for (u64 t : todo) if (!covered.count(t)) rem.push_back(t);
