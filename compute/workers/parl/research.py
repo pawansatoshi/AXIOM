@@ -111,7 +111,7 @@ def step(state, tasks, problem, count=3):
         t = gateway.tool("task_get", repeat=True, id=w["task"])
         if t["status"] not in ("done", "failed", "cancelled"):
             left.append(w)
-            open_.append(f"{w['idea']} {t['status']} {t.get('error') or ''}".strip())
+            open_.append(f"{w['idea']} {t['status']} until {t.get('next_run')} {t.get('error') or ''}".strip())
             continue
         # The engine names the provider in its checkpoint, so the log proves where a prompt went.
         print(w["what"], w["idea"], t["status"], *[c["summary"] for c in t.get("checkpoints") or []][-1:], t.get("error") or "")
@@ -127,6 +127,11 @@ def step(state, tasks, problem, count=3):
             why = problem(idea["kind"], idea["code"])
             idea.update(status="rejected", note=why) if why else idea.update(status="ready")
     state["waiting"] = left
+    if any(" paused" in x for x in open_):
+        for p in gateway.tool("provider_list", repeat=True)["providers"]:
+            if p["enabled"]:
+                print("provider", {k: p.get(k) for k in ("id", "confidential", "available", "used_today", "daily_requests",
+                                                         "resume_at", "last_error")})
     if left:
         return f"{len(left)} answers still open: " + "; ".join(open_)
     proposed = [x for x in state["ideas"] if x["status"] == "proposed"]
