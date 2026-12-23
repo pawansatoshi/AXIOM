@@ -149,7 +149,7 @@ def main():
 
     hubs = json.loads(Path(a.hubs).read_text()) if a.hubs else {}
     at = {}  # where the last walk of a puzzle ended, a program as short as its best
-    misses = {}  # clean-ups of a puzzle since its last gain
+    records = {}  # (kind, puzzle) -> [instructions saved, fading with every try, seconds]
     authors, measured = {}, {}  # which ideas proposed a helper list, and how each idea did
 
     def text_of(i, h):
@@ -227,7 +227,8 @@ def main():
         book = state.setdefault("kinds", {}).setdefault(kind, [0, 0, 0])  # runs, seconds, instructions saved
         book[0] += 1
         book[1] = round(book[1] + sec, 2)
-        misses[i] = misses.get(i, 0) + (kind in ("polish", "walk"))
+        record = records.setdefault((kind, i), [0, 0])
+        record[0], record[1] = record[0] * 0.7, record[1] + sec
         if out is None:
             state["timeouts"] += type(env) is dict
             return None
@@ -248,7 +249,7 @@ def main():
         if n < best[i]:
             gain = best[i] - n
             book[2] += gain
-            misses[i] = 0
+            record[0] += gain
             if env == "recombine":
                 state["recombine_saved"] += gain
             for name in authors.get((i, tuple(h)), ()):
@@ -310,6 +311,11 @@ def main():
         rates = [(saved + 1) / (seconds + 20) for _, seconds, saved in books]
         return rng.choices(kinds, [max(r, 0.05 * max(rates)) for r in rates])[0]
 
+    def promise(kind, i):
+        """Instructions a clean-up of this puzzle may save per second, from its own record. Untried puzzles look alike."""
+        gain, sec = records.get((kind, i), (0, 0))
+        return (gain + best[i] * 0.004) / (sec + best[i] * WALK) * rng.uniform(0.5, 1)
+
     def next_job():
         ready = [x for x in P if fresh[x] >= FRESH and x not in busy] if recombining else []
         kind = share(["solver", *["walk"] * bool(a.walk), *["polish"] * recombining, *["recombine"] * bool(ready)])
@@ -318,7 +324,7 @@ def main():
             fresh[i] = 0
             return i, pool.submit(combine, i, list(pools[i]), state["runs"])
         if kind in ("polish", "walk"):
-            i = max((x for x in P if x not in busy), key=lambda x: best[x] / (1 + misses.get(x, 0)) * rng.random())
+            i = max((x for x in P if x not in busy), key=lambda x: promise(kind, x))
             if kind == "walk":  # mostly from where the last walk ended, else from another program of the pool
                 prog = at.get(i) if i in at and rng.random() < 0.7 else rng.choice(pools[i][:5])
                 return i, pool.submit(wander, i, prog, rng.randrange(1, 10**9))
