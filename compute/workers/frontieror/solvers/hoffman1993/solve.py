@@ -10,7 +10,7 @@ import time
 import numpy as np
 from scipy.sparse import csc_matrix, csr_matrix, vstack
 
-from mip import INF, Mip, cpsat
+from intmodel import INF, Mip, cpsat
 from optkit import main, spare
 
 SCALE = 10000

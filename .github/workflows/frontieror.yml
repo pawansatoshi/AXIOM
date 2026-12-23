@@ -18,7 +18,7 @@ on:
       note:
         description: What changed in this submission
   schedule:
-    - cron: '23 6 * * *'
+    - cron: '23 */4 * * *'
 permissions:
   contents: write
   actions: read
@@ -60,6 +60,11 @@ jobs:
             git worktree add -q --orphan -b frontieror-state state
           fi
           printf '%s\n' '*/extra/*.json' '*.new' incumbent > state/.gitignore
+      - name: Keep the sandbox image and packages between runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/frontieror
+          key: frontieror-${{ hashFiles('problems/images.json', 'compute/workers/frontieror/requirements.txt') }}
       - name: Let the team work
         if: steps.quota.outputs.ok == 'true' && format('{0}', inputs.minutes) != '0'
         env:

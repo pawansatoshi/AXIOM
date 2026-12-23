@@ -296,6 +296,16 @@ class Engine(unittest.TestCase):
         research.record(state, {"lab-3-1": {"puzzles": 9, "shorter": 0, "change_percent": 30.0, "saved": 0}})
         self.assertEqual(research.for_run(state), [])
 
+    def test_relations_and_middles_find_steps_no_program_has(self):
+        known = {2, 3, 6, 9, 12}
+        self.assertIn(("*", 3, 3, 9), recombine.relations(9, known))
+        self.assertEqual(sorted(recombine.relations(6, {3, 12, 18, 6})),
+                         [("+", 3, 3, 6), ("-", 18, 12, 6), ("/", 18, 3, 6)])
+        for op, a, b, v in recombine.relations(12, known):
+            self.assertEqual({"+": a + b, "-": a - b, "*": a * b, "/": a // b}[op], v)
+        found = recombine.middles({40, 44}, {2, 3, 40, 44}, 1000, 50, 1)
+        self.assertTrue(found and not set(found) & {2, 3, 40, 44})
+
     def test_quota_estimate_rounds_every_run_up(self):
         run = {"run_started_at": "2026-12-23T10:00:00Z", "updated_at": "2026-12-23T10:01:10Z"}
         self.assertEqual(quota.estimate([run] * 3), 8)
