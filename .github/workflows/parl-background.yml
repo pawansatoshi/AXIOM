@@ -57,11 +57,13 @@ jobs:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
           RESTART: ${{ inputs.restart && '--restart' || '' }}
         run: python3 compute/workers/parl/cloud_cycle.py collect state results $RESTART
-      - name: Take the next research step with free AI
+      - name: Take over ideas that the lab has proven
         if: ${{ !inputs.trial }}
         # Research must never hold up the optimizer.
         continue-on-error: true
-        run: python3 compute/workers/parl/research.py state
+        run: |
+          if git fetch -q --depth 1 origin lab-state; then git show FETCH_HEAD:promoted.json > promoted.json; fi
+          python3 compute/workers/parl/research.py state promoted.json
       - name: Save the results
         if: ${{ !inputs.trial }}
         working-directory: state

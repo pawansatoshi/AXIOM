@@ -158,6 +158,7 @@ def launch(state, seconds, title=TITLE):
     files = {n: (JOB / n).read_bytes() for n in ("solve.cpp", "hubs.json")}
     files |= {n: (HERE / n).read_bytes() for n in ("worker.py", "recombine.py", "ideas.py")}
     files["best.csv.xz"] = lzma.compress((state / "best.csv").read_bytes(), preset=9)
+    files["sandbox.py"] = (HERE / "lab/sandbox.py").read_bytes()
     files["ideas.json"] = json.dumps(research.for_run(research.load(state))).encode()
     # The worker stops itself; the margin covers runs already in progress, up to ten minutes each.
     run = kaggle.push(owner, title, kaggle.bundle(files, command), min(seconds + 1500, HOURS_12), [COMPETITION],
