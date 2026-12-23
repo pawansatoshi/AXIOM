@@ -71,9 +71,11 @@ def fetch(url, method, body, tries=8):
             text = e.read()[:500].decode(errors="replace")
             if e.code == 404:
                 raise NotFound(f"Kaggle {method} returned 404") from None
-            if e.code == 403:
-                raise Denied(f"Kaggle {method} returned 403: {text}") from None
-            if e.code != 429 or n == tries - 1:
+            # A 403 without an explanation comes from Kaggle's front door, not from a permission check, and passes.
+            passing = e.code == 429 or (e.code == 403 and not text.strip() and n < 3)
+            if e.code == 403 and not passing:
+                raise Denied(f"Kaggle {method} returned 403: {text or 'no reason given'}") from None
+            if not passing or n == tries - 1:
                 raise RuntimeError(f"Kaggle {method} returned {e.code}: {text}") from None
             time.sleep(int(e.headers.get("Retry-After") or 30) + random.uniform(1, 15))
 

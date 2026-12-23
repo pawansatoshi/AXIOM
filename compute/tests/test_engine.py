@@ -1,4 +1,5 @@
 import base64
+import io
 import json
 import os
 import subprocess
@@ -7,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.request
 from pathlib import Path
 from unittest import mock
@@ -166,6 +168,18 @@ class Engine(unittest.TestCase):
             with mock.patch.object(kaggle, "call", side_effect=[kaggle.Denied("403"), {"kernels": mine}]):
                 with self.assertRaises(error):
                     kaggle.status("me/job")
+
+    def test_unexplained_403_is_retried_but_a_real_denial_is_not(self):
+        def answers(*bodies):
+            errors = [urllib.error.HTTPError("u", 403, "", {}, io.BytesIO(b)) for b in bodies]
+            opener = mock.Mock(open=mock.Mock(side_effect=[*errors, io.BytesIO(b"{}")]))
+            with mock.patch.object(kaggle.urllib.request, "build_opener", return_value=opener), \
+                    mock.patch.object(kaggle.time, "sleep"):
+                return kaggle.post("https://api.kaggle.com/x", "x", {})
+        self.assertEqual(answers(b"", b""), {})
+        for bodies in ([b"Permission denied"], [b""] * 4):
+            with self.assertRaises(kaggle.Denied):
+                answers(*bodies)
 
     def test_redirects_do_not_carry_the_key(self):
         req = urllib.request.Request("https://api.kaggle.com/x", b"{}", {"Authorization": "Bearer k"})
