@@ -1,0 +1,14 @@
+{
+ "specialists": {
+  "ideas": 0,
+  "usable": 0,
+  "promoted": 0,
+  "mean_gain_percent": null
+ },
+ "generalist alone": {
+  "ideas": 0,
+  "usable": 0,
+  "promoted": 0,
+  "mean_gain_percent": null
+ }
+}
