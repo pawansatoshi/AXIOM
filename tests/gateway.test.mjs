@@ -13,7 +13,7 @@ const EXEC = 'https://script.google.com/macros/s/AKfycbTESTTESTTESTTESTTEST/exec
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const b64u = (v) => Buffer.from(v).toString('base64url');
 const PASS = 'a'.repeat(64);
-let mf, db, google, ghKeys, cookie, csrf;
+let mf, db, google, app, ghKeys, cookie, csrf;
 const outside = new Map();
 
 const f = (path, init = {}) => mf.dispatchFetch(path.startsWith('http') ? path : ORIGIN + path, { redirect: 'manual', ...init });
@@ -32,7 +32,7 @@ before(async () => {
 
     outboundService: async (req) => {
       const u = new URL(req.url);
-      if (u.href === EXEC) return new MfResponse(google.engine.handle(await req.text()), { headers: { 'content-type': 'application/json' } });
+      if (u.href === EXEC) return new MfResponse(app.post(await req.text()), { headers: { 'content-type': 'application/json' } });
       if (u.hostname === 'token.actions.githubusercontent.com') return MfResponse.json({ keys: [{ ...ghKeys.publicKey.export({ format: 'jwk' }), kid: 'k1', alg: 'RS256', use: 'sig' }] });
       if (outside.has(u.href)) return MfResponse.json(outside.get(u.href));
       return new MfResponse('unexpected ' + u.href, { status: 599 });
@@ -74,12 +74,16 @@ test('the Google engine pairs with a one-time code and then answers tool calls',
   assert.equal((await tool('status', {})).error, 'engine_not_connected');
   const files = (await (await owner('/api/owner/engine-files', {})).json()).files;
   const code = /"pairingCode": "([\w-]{43})"/.exec(files[0].source)[1];
-  assert.match(files[0].source, /function doPost/);
+  assert.ok(files[0].source.length < 8000, 'short enough to paste on a phone');
   assert.match(JSON.parse(files[1].source).webapp.access, /ANYONE_ANONYMOUS/);
   assert.equal((await post('/engine/pair', { code, key: 'b'.repeat(64), url: 'https://evil.example/exec' })).status, 400);
+  assert.equal((await f('/engine/code?code=wrong')).status, 403);
+  const download = await (await f('/engine/code?code=' + code)).json();
   let paired;
+  google.route('GET', /\/engine\/code/, () => download);
   google.route('POST', /\/engine\/pair$/, (_u, r) => { paired = JSON.parse(r.payload); google.key = paired.key; return {}; });
-  google.engine.setup({ ...google.config, pairingCode: code }, EXEC);
+  app = google.paste(files[0].source);
+  assert.match(app.open(), /connected and running/);
   assert.equal((await post('/engine/pair', paired)).status, 200);
   assert.equal((await post('/engine/pair', paired)).status, 403, 'the code works once');
   google.quiet();
@@ -228,6 +232,26 @@ test('the watchdog repairs a lost Google trigger and runs overdue work', async (
   await new Promise((r) => setTimeout(r, 1500));
   assert.equal(google.triggers.length, 1);
   assert.equal((await tool('task_get', { id: t.result.id })).result.status, 'done');
+});
+
+test('the watchdog brings the engine to the deployed version, and a broken version falls back', async () => {
+  const good = google.props.get('engine:sha');
+  google.context.console = { error() {} };
+  const run = async () => { await (await mf.getWorker()).scheduled({ cron: '*/10 * * * *' }); await new Promise((r) => setTimeout(r, 1200)); };
+  // An installed engine with another hash is updated.
+  const parts = Number(google.props.get('engine:parts'));
+  let code = ''; for (let i = 0; i < parts; i++) code += google.props.get('engine:' + i);
+  const older = code + ' ';
+  for (let i = 0; i * 8000 < older.length; i++) google.props.set('engine:' + i, older.substr(i * 8000, 8000));
+  google.props.set('engine:parts', String(Math.ceil(older.length / 8000)));
+  google.props.set('engine:sha', sha(older));
+  await run();
+  assert.equal(google.props.get('engine:sha'), good);
+  assert.equal(google.props.get('previous:sha'), sha(older));
+  // Damaged storage: the loader starts the previous engine.
+  google.props.set('engine:0', 'broken');
+  assert.equal((await tool('status', {})).status, 200);
+  await run();
 });
 
 test('the audit log cannot be rewritten, and secrets never reach it', async () => {

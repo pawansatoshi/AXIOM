@@ -69,7 +69,7 @@ async function production() {
     assert.equal(h.ok, true);
     assert.equal((await (await fetch(PROD + '/.well-known/oauth-authorization-server')).json()).issuer, PROD);
     assert.equal((await post(PROD + '/mcp', {})).status, 401);
-    assert.equal((await post(PROD + '/api/auth/staging-claim', {}, { authorization: 'Bearer ' + (await oidc(PROD)) })).status, 403);
+    assert.equal((await post(PROD + '/api/auth/staging-claim', {}, { authorization: 'Bearer ' + (await oidc(PROD)) })).status, 404);
     return { version: h.version };
   });
   const ci = { authorization: 'Bearer ' + (await oidc(PROD)) };

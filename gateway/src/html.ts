@@ -7,7 +7,7 @@ a{color:var(--go)}input[type=text],input[type=password],textarea,select{width:10
 button,.button{min-height:48px;padding:.65rem 1.1rem;border:0;border-radius:.6rem;background:var(--go);color:var(--goink);font:inherit;font-weight:600;text-decoration:none;display:inline-block;cursor:pointer}
 button.quiet{background:none;color:var(--ink);border:1px solid var(--line)}button[disabled]{opacity:.55}:focus-visible{outline:3px solid var(--go);outline-offset:2px}
 .row{display:flex;gap:.6rem;flex-wrap:wrap;margin-top:1rem}.pick{display:flex;gap:.7rem;padding:.8rem;border:1px solid var(--line);border-radius:.6rem;margin:.5rem 0;background:var(--card)}.pick input{width:1.25rem;height:1.25rem;flex:none}
-.err{color:var(--bad)}.soft{color:var(--soft)}pre{white-space:pre-wrap;overflow-wrap:anywhere}`;
+ol.steps{padding-left:1.3rem}ol.steps li{margin:0 0 1rem;padding-left:.3rem}ol.steps li>span{display:block;margin-top:.5rem}.err{color:var(--bad)}.soft{color:var(--soft)}pre{white-space:pre-wrap;overflow-wrap:anywhere}`;
 
 /** A small server-rendered page. Scripts are allowed only by hash or from this origin. */
 export function page(title: string, body: string, status = 200, formTarget = "", script = ""): Response {

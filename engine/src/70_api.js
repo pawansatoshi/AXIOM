@@ -86,7 +86,8 @@ function handle(raw) {
     let result;
     if (b.op === 'call') result = call(b.tool, b.args || {}, b.who);
     else if (b.op === 'telegram') result = telegramUpdate(b.update);
-    else if (b.op === 'health') result = { version: VERSION, trigger_existed: ensureTrigger(), trigger_at: Number(props().getProperty('trigger_at') || 0), stopped: !!props().getProperty('estop') };
+    else if (b.op === 'health') result = { version: VERSION, sha: props().getProperty('engine:sha'), trigger_existed: ensureTrigger(), trigger_at: Number(props().getProperty('trigger_at') || 0), stopped: !!props().getProperty('estop') };
+    else if (b.op === 'update') { withLock(() => install_(b.code, b.sha)); log('gateway', 'engine_updated', b.sha); result = { installed: b.sha }; }
     else if (b.op === 'tick') result = tick('gateway', 60000);
     else throw new AppError('not_found', 'Unknown operation');
     return reply({ ok: true, result });

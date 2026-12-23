@@ -67,18 +67,22 @@ async function home() {
     h('div', { class: 'row' }, !s.connections.github_app && h('a', { class: 'button', href: '/connect/github' }, 'Connect GitHub'), act('Sign out', async () => { await api('/api/auth/logout', {}); start(); }, 'quiet')));
 }
 function engineSetup() {
-  const step = (n, ...t) => h('li', {}, ...t);
+  const step = (text, ...t) => h('li', {}, text, ...t);
   const copy = (name) => act('Copy ' + (name === 'Code' ? 'the code' : 'the manifest'), async (b) => {
     copy.files = copy.files || (await api('/api/owner/engine-files', {})).files;
     await navigator.clipboard.writeText(copy.files.find((f) => f.name === name).source); b.textContent = 'Copied';
   });
   show(h('h1', {}, 'Connect your Google account'),
     h('p', {}, 'The engine runs in your own Google account. It stores everything in your Drive and keeps working when your phone is off.'),
-    h('ol', {}, step(1, 'Open ', h('a', { href: 'https://script.new', target: '_blank', rel: 'noopener' }, 'script.new'), ' and delete the text in Code.gs.'),
-      step(2, copy('Code'), h('br'), 'Paste it there and save.'),
-      step(3, 'In Project settings, turn on “Show appsscript.json”. Open that file and replace its text. ', h('br'), copy('appsscript')),
-      step(4, 'Tap Deploy, New deployment, Web app. Execute as: Me. Who has access: Anyone. Deploy, then allow access.'),
-      step(5, 'Open the web app address that Google shows. It connects by itself.')),
+    h('ol', { class: 'steps' },
+      step('Open ', h('a', { href: 'https://script.google.com/home/projects/create', target: '_blank', rel: 'noopener' }, 'a new Apps Script project'), ' with your Google account. If the editor looks cut off, choose “Desktop site” in the Chrome menu.'),
+      step('Copy the code. In Code.gs, select everything, paste, and save.', copy('Code')),
+      step('Open Project Settings (the gear) and tick “Show "appsscript.json" manifest file in editor”.'),
+      step('Copy the manifest. In appsscript.json, select everything, paste, and save.', copy('appsscript')),
+      step('Tap Deploy, then New deployment. Choose the type Web app. Keep “Execute as: Me” and “Anyone”. Tap Deploy and allow access.'),
+      step('If Google says it has not verified the app: this is your own script. Tap Advanced, then continue to it.'),
+      step('Open the Web app URL that Google shows. It says “connected and running”.')),
+    h('p', { class: 'soft' }, '“Anyone” only means that this workspace can reach the script. It refuses every request without your workspace\'s signature.'),
     act('Check connection', async () => { const o = await api('/api/owner/overview'); if (!o.engine) throw new Error('Not connected yet.'); home(); }));
 }
 async function start() {

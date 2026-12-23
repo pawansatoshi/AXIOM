@@ -1,6 +1,8 @@
-// Builds dist/engine (three Apps Script files) from engine/src and shared/registry.js.
+// Builds dist/engine.json (from engine/src and shared/registry.js) and dist/gateway.js, which carries it.
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { createHash } from 'node:crypto';
+import { transformSync } from 'esbuild';
 const root = new URL('..', import.meta.url);
 const read = (p) => readFileSync(new URL(p, root), 'utf8');
 export function engineSource() {
@@ -12,11 +14,12 @@ export function engineSource() {
 export function build() {
   const src = engineSource();
   new vm.Script(src, { filename: 'Engine.gs' }); // syntax check
-  mkdirSync(new URL('dist/engine/', root), { recursive: true });
-  writeFileSync(new URL('dist/engine/Engine.gs', root), src);
-  writeFileSync(new URL('dist/engine/Main.gs', root), read('engine/Main.gs'));
-  for (const n of ['json', 'txt']) writeFileSync(new URL('dist/engine/appsscript.' + n, root), read('engine/appsscript.json'));
-  return src.length;
+  // ASCII output, because Apps Script limits stored values by bytes.
+  const code = transformSync(src, { minify: true, target: 'es2022', charset: 'ascii', legalComments: 'none' }).code.trim();
+  const engine = { sha: createHash('sha256').update(code).digest('hex'), code };
+  mkdirSync(new URL('dist/', root), { recursive: true });
+  writeFileSync(new URL('dist/engine.json', root), JSON.stringify(engine));
+  return engine;
 }
 /** Bundles the gateway into one module. */
 export async function buildGateway() {
@@ -24,7 +27,7 @@ export async function buildGateway() {
   const { build: bundle } = await import('esbuild');
   const r = await bundle({
     entryPoints: [new URL('gateway/src/index.ts', root).pathname], outfile: new URL('dist/gateway.js', root).pathname,
-    bundle: true, format: 'esm', target: 'es2024', minify: true, loader: { '.gs': 'text', '.txt': 'text' }, legalComments: 'none', metafile: true,
+    bundle: true, format: 'esm', target: 'es2024', minify: true, loader: { '.gs': 'text' }, legalComments: 'none', metafile: true,
     plugins: [{ name: 'ui', setup(b) { b.onResolve({ filter: /ui\/app\.txt$/ }, () => ({ path: new URL('ui/app.js', root).pathname, namespace: 'ui' })); b.onLoad({ filter: /.*/, namespace: 'ui' }, (a) => ({ contents: readFileSync(a.path, 'utf8'), loader: 'text' })); } }],
   });
   return Object.values(r.metafile.outputs)[0].bytes;

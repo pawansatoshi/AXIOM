@@ -2,6 +2,7 @@ import { AppError, type Env, type Json, type Principal } from "./types";
 import { audit, getSecret, getSetting, hex, json, now, parse, putSecret, random, rateLimit, readBody, readJson, safeEqual, setSetting, sha256, utf8 } from "./util";
 import { outbound } from "./policy";
 import { runModel } from "./ai";
+import engineBuild from "../../dist/engine.json";
 
 // Signed channel to the Google Apps Script engine. Apps Script cannot read request headers,
 // so requests to it carry the signature inside the body.
@@ -34,12 +35,15 @@ export const callTool = (env: Env, who: Principal, tool: string, args: Json) => 
 /** Google's web app addresses: script.google.com/macros/s/<id>/exec, with /a/macros/<domain> for Workspace accounts. */
 const EXEC = /^https:\/\/script\.google\.com\/(a\/macros\/[\w.-]+|macros)\/s\/[\w-]{20,}\/exec$/;
 
+export async function checkPairingCode(env: Env, code: unknown): Promise<void> {
+  const c = parse<{ hash: string; expires: number } | null>(await getSetting(env, "pair"), null);
+  if (typeof code !== "string" || !c || c.expires < now() || !(await safeEqual(await sha256(code), c.hash))) throw new AppError(403, "bad_code", "This setup code is not valid any more. Get a new one from the workspace page.");
+}
 /** First contact from the engine. It proves itself with the one-time code that was placed in its Config file. */
 export async function pair(env: Env, req: Request, ip: string): Promise<Response> {
   await rateLimit(env, `pair:${ip}`, 20, 900000);
   const b = await readJson(req, 5000);
-  const c = parse<{ hash: string; expires: number } | null>(await getSetting(env, "pair"), null);
-  if (typeof b.code !== "string" || !c || c.expires < now() || !(await safeEqual(await sha256(b.code), c.hash))) throw new AppError(403, "bad_code", "This setup code is not valid any more. Get a new one from the workspace page.");
+  await checkPairingCode(env, b.code);
   if (!EXEC.test(b.url ?? "") || !/^[0-9a-f]{64}$/.test(b.key ?? "")) throw new AppError(400, "bad_request", "Open the web app address that ends in /exec");
   if (!(await env.DB.prepare("DELETE FROM settings WHERE key='pair' RETURNING key").first())) throw new AppError(403, "bad_code", "This setup code was already used");
   await putSecret(env, "engine", JSON.stringify({ key: b.key, url: b.url }));
@@ -60,16 +64,22 @@ export async function fromEngine(env: Env, req: Request, path: string): Promise<
 }
 export const engineAI = async (env: Env, req: Request) => json(await runModel(env, await fromEngine(env, req, "/engine/ai")));
 
-/** Every 10 minutes: checks Google's trigger, repairs it if it vanished, and runs the queue itself if Google's schedule is late. */
+/** Every 10 minutes: updates the engine to the version this gateway was deployed with, checks Google's trigger, repairs it if it vanished, and runs the queue itself if Google's schedule is late. */
 export async function watchdog(env: Env): Promise<void> {
   if (!(await env.DB.prepare("SELECT 1 AS x FROM secrets WHERE name='engine'").first())) return;
   const before = parse<Json>(await getSetting(env, "watchdog"), {});
   let state: Json;
   try {
     const h = await engine(env, { op: "health" }, 30000);
+    // A version that failed to start is not offered again: the engine keeps running its previous one.
+    if (h.sha !== engineBuild.sha && before.failed_sha !== engineBuild.sha) {
+      await engine(env, { op: "update", ...engineBuild }, 60000);
+      h.sha = (await engine(env, { op: "health" }, 30000)).sha;
+      await audit(env, "watchdog", "engine_updated", engineBuild.sha, h.sha === engineBuild.sha ? "ok" : "rolled_back");
+    }
     const late = !h.stopped && h.trigger_at < now() - 20 * 60000;
     if (late) await engine(env, { op: "tick" }, 90000);
-    state = { at: now(), ok: true, late, repaired: !h.trigger_existed, version: h.version };
+    state = { at: now(), ok: true, late, repaired: !h.trigger_existed, version: h.version, sha: h.sha, failed_sha: h.sha === engineBuild.sha ? undefined : engineBuild.sha };
     if (late && !before.late) await audit(env, "watchdog", "schedule_late", "", "warning");
     if (!h.trigger_existed) await audit(env, "watchdog", "trigger_repaired");
   } catch (e) {

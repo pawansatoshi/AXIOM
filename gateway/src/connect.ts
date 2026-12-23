@@ -1,12 +1,12 @@
 import { AppError, type Env } from "./types";
 import { OWNER, issueCode, session } from "./auth";
-import { callTool, engine } from "./engine";
-import { audit, getSetting, json, parse, random, readBody, readJson, safeEqual, setSetting, sha256 } from "./util";
+import { callTool, checkPairingCode, engine } from "./engine";
+import engineBuild from "../../dist/engine.json";
+import { audit, getSetting, json, parse, random, rateLimit, readBody, readJson, safeEqual, setSetting, sha256 } from "./util";
 import { outbound } from "./policy";
 import { esc, page } from "./html";
-import engineCode from "../../dist/engine/Engine.gs";
-import mainCode from "../../dist/engine/Main.gs";
-import manifest from "../../dist/engine/appsscript.txt";
+import mainCode from "../../engine/Main.gs";
+import manifest from "../../engine/appsscript.json";
 
 const GH = { accept: "application/vnd.github+json", "user-agent": "universal-ai-workspace" };
 
@@ -60,12 +60,17 @@ export async function telegramWebhook(env: Env, req: Request, ctx: ExecutionCont
   return new Response("ok");
 }
 
-/** The engine files with a fresh one-time pairing code. Asking again cancels the previous code. */
+/** The two files the owner installs once, with a fresh one-time pairing code. Asking again cancels the previous code. */
 export async function engineFiles(env: Env) {
-  const code = await issueCode(env, "pair", 7);
-  const config = `/** Written for this workspace. The pairing code works once. */\nvar CONFIG = ${JSON.stringify({ gateway: env.PUBLIC_ORIGIN, pairingCode: code, cloudProject: env.GOOGLE_CLOUD_PROJECT ?? "" }, null, 2)};\n`;
+  const config = { gateway: env.PUBLIC_ORIGIN, pairingCode: await issueCode(env, "pair", 7), cloudProject: env.GOOGLE_CLOUD_PROJECT ?? "" };
   return { files: [
-    { name: "Code", type: "server_js", source: `${config}\n${mainCode}\n${engineCode}` },
-    { name: "appsscript", type: "json", source: manifest },
+    { name: "Code", source: `// Written for this workspace. The pairing code works once.\nvar CONFIG = ${JSON.stringify(config, null, 2)};\n\n${mainCode}` },
+    { name: "appsscript", source: JSON.stringify(manifest, null, 2) },
   ] };
+}
+/** Hands the engine to an installation that holds the pairing code. The code is spent later, by /engine/pair. */
+export async function engineCode(env: Env, url: URL, ip: string): Promise<Response> {
+  await rateLimit(env, `pair:${ip}`, 20, 900000);
+  await checkPairingCode(env, url.searchParams.get("code"));
+  return json(engineBuild);
 }

@@ -2,6 +2,7 @@
 // GitHub behind UrlFetchApp. Used by tests only. Nothing here ships.
 import crypto from 'node:crypto';
 import vm from 'node:vm';
+import { readFileSync } from 'node:fs';
 import { engineSource } from '../scripts/build.mjs';
 
 const bytes = (v) => (Buffer.isBuffer(v) ? v : Array.isArray(v) ? Buffer.from(v.map((x) => x & 255)) : Buffer.from(String(v ?? ''), 'utf8'));
@@ -72,7 +73,7 @@ export function makeGoogle(opts = {}) {
   g.locks = 0;
   const globals = {
     console, URL: undefined,
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (g.props.has(k) ? g.props.get(k) : null), setProperty: (k, v) => { if (String(v).length > 9000) throw new Error('Property value too large'); g.props.set(k, String(v)); }, deleteProperty: (k) => g.props.delete(k), getKeys: () => [...g.props.keys()] }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (g.props.has(k) ? g.props.get(k) : null), setProperty: (k, v) => { if (String(v).length > 9000) throw new Error('Property value too large'); g.props.set(k, String(v)); }, deleteProperty: (k) => g.props.delete(k), getKeys: () => [...g.props.keys()], getProperties: () => Object.fromEntries(g.props), setProperties: (o) => { for (const [k, v] of Object.entries(o)) { if (Buffer.byteLength(v) > 9000) throw new Error('Property value too large'); g.props.set(k, v); } } }) },
     CacheService: { getScriptCache: () => ({ get: (k) => { const e = g.cache.get(k); return e && e.until > g.clock ? e.v : null; }, put: (k, v, s) => { if (v.length > 100000) throw new Error('Argument too large: value'); g.cache.set(k, { v, until: g.clock + s * 1000 }); } }) },
     // Not reentrant, like a second execution would see it. A nested lock in the engine is a bug.
     LockService: { getScriptLock: () => ({ tryLock: () => { if (locked) throw new Error('nested lock'); if (g.busy) return false; locked = true; g.locks++; return true; }, releaseLock: () => { locked = false; } }) },
@@ -99,6 +100,8 @@ export function makeGoogle(opts = {}) {
   vm.runInContext('(function(f){const D=Date;Date=class extends D{constructor(...a){super(...(a.length?a:[f()]))}static now(){return f()}};})', context)(() => g.clock);
   vm.runInContext(engineSource().replace('return { setup: setup', 'return { call: call, askAI: askAI, readState: readState, tx: tx, http: http, redact: redact, firstJson: firstJson, runApproved: runApproved, setup: setup'), context);
   g.engine = vm.runInContext('Engine', context);
+  /** Installs the real Main.gs, as the owner would paste it. */
+  g.paste = (source) => { vm.runInContext(source ?? 'var CONFIG = ' + JSON.stringify(g.config) + ';\n' + readFileSync(new URL('../engine/Main.gs', import.meta.url), 'utf8'), context); return { open: () => vm.runInContext('doGet()', context).text, post: (raw) => { context.__e = { postData: { contents: raw } }; return vm.runInContext('doPost(__e)', context).text; }, schedule: () => vm.runInContext('onSchedule()', context), engine: () => vm.runInContext('engine_()', context) }; };
   g.context = context;
   g.config = { gateway: opts.gateway || 'https://gateway.test', pairingCode: 'code', cloudProject: 'cs-test' };
   /** Runs setup against a gateway that always accepts the pairing. */

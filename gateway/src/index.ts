@@ -4,7 +4,7 @@ import { audit, day, getSetting, json, parse, rateLimit, readJson, setSetting } 
 import { OWNER, authState, bearer, claim, createPrincipal, issueCode, login, logout, requireSession, session } from "./auth";
 import { authorize, register, resourceMetadata, revoke, serverMetadata, token } from "./oauth";
 import { callTool, cleanup, engineAI, pair, watchdog } from "./engine";
-import { engineFiles, githubCallback, githubStart, telegramConnect, telegramWebhook } from "./connect";
+import { engineCode, engineFiles, githubCallback, githubStart, telegramConnect, telegramWebhook } from "./connect";
 import { mcp, originAllowed, toolList, VERSION } from "./mcp";
 import { adapter, openapi } from "./openapi";
 import { aiUsage } from "./ai";
@@ -31,6 +31,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   if (is("POST", "/oauth/token")) return token(env, req, ip);
   if (is("POST", "/oauth/register")) return register(env, req, ip);
   if (is("POST", "/oauth/revoke")) return revoke(env, req, ip);
+  if (is("GET", "/engine/code")) return engineCode(env, url, ip);
   if (is("POST", "/engine/pair")) return pair(env, req, ip);
   if (is("POST", "/engine/ai")) return engineAI(env, req);
   if (is("POST", "/telegram/webhook")) return telegramWebhook(env, req, ctx);
