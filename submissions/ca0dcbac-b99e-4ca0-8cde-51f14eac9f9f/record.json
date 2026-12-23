@@ -1,0 +1,18 @@
+{
+ "id": "ca0dcbac-b99e-4ca0-8cde-51f14eac9f9f",
+ "at": "2026-12-23T14:43:53+00:00",
+ "note": "first versions of all eight solvers",
+ "result": {
+  "id": "ca0dcbac-b99e-4ca0-8cde-51f14eac9f9f",
+  "status": "pending",
+  "score": null,
+  "error": null,
+  "progress": {
+   "ahead": 142,
+   "instances_done": null,
+   "instances_total": null,
+   "results_in_minutes": 795
+  },
+  "problems": []
+ }
+}
