@@ -178,7 +178,7 @@ def main():
         state["tries"][i] = state["tries"].get(i, 0) + 1
         state["cpu"][i] = round(state["cpu"].get(i, 0) + sec, 2)
         if out is None:
-            state["timeouts"] += env != "recombine"
+            state["timeouts"] += type(env) is dict
             return None
         try:
             name, cell = out.strip().split("\t", 1)
@@ -191,7 +191,7 @@ def main():
             return None
         if prog not in pools[i]:
             pools[i] = sorted([*pools[i], prog], key=len)[:POOL]
-            fresh[i] += env != "recombine"
+            fresh[i] += type(env) is dict
         if n < best[i]:
             gain = best[i] - n
             if env == "recombine":
@@ -211,17 +211,43 @@ def main():
         for x in listed:
             if stop or time.time() - begun > a.seconds * 0.5:
                 break
-            made, error = ideas.helpers(x["code"], P)
-            todo = [i for i in chosen if i in made]
-            mine = dict(zip(todo, map(take, pool.map(lambda i: run(i, made[i], env[i]), todo))))
-            measured[x["id"]] = {**ideas.judge(base, mine), "error": error, "saved": 0, "covers": len(made)}
-            if ideas.useful(measured[x["id"]]):
-                for i, h in made.items():
-                    if h not in hubs.setdefault(i, []):
-                        hubs[i].append(h)
-                    authors.setdefault((i, tuple(h)), []).append(x["id"])
+            result = (try_solver if x["kind"] == "solver" else try_helpers)(x, chosen, base, env)
+            measured[x["id"]] = {**measured.get(x["id"], {"saved": 0}), **result}
             print("idea", x["id"], measured[x["id"]], flush=True)
             checkpoint()
+
+    def try_helpers(x, chosen, base, env):
+        raw, error = ideas.run("helpers", x["code"], P)
+        made = {i: h for i, v in raw.items() if (h := ideas.clean(v, P[i]))}
+        todo = [i for i in chosen if i in made]
+        mine = dict(zip(todo, map(take, pool.map(lambda i: run(i, made[i], env[i]), todo))))
+        result = {**ideas.judge(base, mine), "error": error, "covers": len(made)}
+        if ideas.useful(result):
+            measured[x["id"]] = {"saved": 0}
+            for i, h in made.items():
+                if h not in hubs.setdefault(i, []):
+                    hubs[i].append(h)
+                authors.setdefault((i, tuple(h)), []).append(x["id"])
+        return result
+
+    def try_solver(x, chosen, base, _):
+        """Whole programs count by what they add to our own, so each one is recombined with the pool."""
+        def batch(some):
+            raw, error = ideas.run("solver", x["code"], {i: P[i] for i in some})
+            return {i: prog for i, v in raw.items() if (prog := ideas.to_program(P[i], v))}, error
+
+        def everywhere(some):
+            parts, errors = zip(*pool.map(batch, [some[k::a.cpus] for k in range(a.cpus)]))
+            made = {i: prog for part in parts for i, prog in part.items()}
+            mine = {i: take((i, "idea", f"{i}\t{json.dumps(prog)}", 0, [])) for i, prog in made.items()}
+            old = {i: best[i] for i in made}
+            if recombining:
+                list(map(take, pool.map(lambda i: combine(i, [*pools[i], made[i]], 1), made)))
+            return mine, sum(old[i] - best[i] for i in made), next(filter(None, errors), None)
+        mine, saved, error = everywhere(chosen)
+        if saved and not stop:
+            saved += everywhere([i for i in P if i not in chosen])[1]
+        return {**ideas.judge(base, mine), "error": error, "covers": len(mine), "saved": saved}
 
     def next_job():
         ready = [x for x in P if fresh[x] >= FRESH and x not in busy] if recombining else []
