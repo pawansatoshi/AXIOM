@@ -5,6 +5,7 @@ There is deliberately no competition submission call here.
 """
 import base64
 import json
+import random
 import time
 import urllib.error
 import urllib.request
@@ -27,7 +28,7 @@ def call(method, body, tries=40):
             text = e.read()[:500].decode(errors="replace")
             if e.code != 429 or n == tries - 1:
                 raise RuntimeError(f"Kaggle {method} returned {e.code}: {text}") from None
-            time.sleep(int(e.headers.get("Retry-After") or 30) + 1)
+            time.sleep(int(e.headers.get("Retry-After") or 30) + random.uniform(1, 15))
 
 
 def bundle(files, command):

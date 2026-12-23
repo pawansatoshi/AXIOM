@@ -65,7 +65,7 @@ def save(path, value):
 
 
 def setting(rng):
-    exact = {"HH": "1", "HHMIN": "3.5", "HHD": "2"} if rng.random() < 0.4 else {}
+    exact = {"HH": "1", "HHMIN": "3.5", "HHD": "2"} if rng.random() < 0.7 else {}
     return {**exact, "BK": rng.choice(["8,4,2,1", "12,5,2,1", "16,6,3,1"]), "BC": str(rng.choice([0, 6, 10, 14, 17, 20, 24])),
             "KA": f"{rng.uniform(1.5, 3.5):.2f}", "KB": f"{rng.uniform(0.12, 0.36):.3f}",
             "SEED0": str(rng.randrange(1 << 30)), "NZ": f"{rng.choice([0, 0, 0.3, 0.6, 1.0]):.1f}"}
