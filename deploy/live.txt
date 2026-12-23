@@ -1,0 +1,8 @@
+4 build 89582799
+Google connection build bfae9c1, both
+Pairing code fix, build 147c9e9, both
+5 engine connected
+6 build 257dfa0, drafts and Claude Code
+7 build 8fc20bf, permanent Google access, repository import
+8 live checks with fresh identity tokens
+9 build 58e6dd1, billing status optional, end date read from renewals

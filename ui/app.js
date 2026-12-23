@@ -1,0 +1,551 @@
+'use strict';
+// Setup and control page. No framework: it must stay fast on a low-end 32-bit phone.
+const root = document.getElementById('app');
+let csrf = '';
+let lang = localStorage.lang || (navigator.language.startsWith('hi') ? 'hi' : 'en');
+const t = (en) => (lang === 'hi' && HI[en]) || en;
+/** Builds elements. Text always goes in as text, never as HTML. */
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (v === true) e.setAttribute(k, ''); else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  e.append(...kids.flat().filter((x) => x != null && x !== false));
+  return e;
+}
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf': csrf }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({ message: 'The server answered with HTTP ' + r.status }));
+  if (!r.ok) { const e = new Error(j.message || 'Request failed'); e.code = j.error; throw e; }
+  if (j.csrf) csrf = j.csrf;
+  return j;
+}
+const tool = async (name, args) => (await api('/api/v1/tools/' + name, args || {})).result;
+async function stretch(pass, state) {
+  const enc = new TextEncoder();
+  const k = await crypto.subtle.importKey('raw', enc.encode(pass.normalize('NFKC')), 'PBKDF2', false, ['deriveBits']);
+  const b = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(state.salt), iterations: state.iterations }, k, 256);
+  return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+const show = (...kids) => root.replaceChildren(...kids.flat().filter(Boolean));
+/** Runs an action with the button disabled and its error shown next to it. */
+function act(label, fn, cls) {
+  const err = h('span', { class: 'err', role: 'alert' });
+  const b = h('button', { type: 'button', class: cls, onclick: async () => { b.disabled = true; err.textContent = ''; try { await fn(b); } catch (e) { err.textContent = ' ' + e.message; } b.disabled = false; } }, label);
+  return h('span', {}, b, err);
+}
+
+function passForm(state, code) {
+  const p = h('input', { type: 'password', id: 'p', autocomplete: code ? 'new-password' : 'current-password', required: true, minlength: 12 });
+  const p2 = code && h('input', { type: 'password', id: 'p2', autocomplete: 'new-password', required: true });
+  const err = h('p', { class: 'err', role: 'alert' });
+  const go = h('button', {}, code ? t('Create my login') : t('Sign in'));
+  show(h('h1', {}, code ? t('Set up your workspace') : t('Sign in to your workspace')),
+    code && h('p', {}, t('Choose a passphrase of at least 12 characters. Save it in your password manager. It cannot be shown again.')),
+    h('form', { onsubmit: async (ev) => {
+      ev.preventDefault(); err.textContent = '';
+      if (code && p.value !== p2.value) { err.textContent = t('The two passphrases are different.'); return; }
+      go.disabled = true; go.textContent = t('Checking…');
+      try {
+        const key = await stretch(p.value, state);
+        await api(code ? '/api/auth/claim' : '/api/auth/login', code ? { code, key } : { key });
+        const next = new URLSearchParams(location.search).get('next') || '/';
+        history.replaceState(null, '', '/');
+        // Only paths on this site are followed.
+        if (/^\/(oauth|connect)\/[^\\]*$/.test(next)) location.href = next; else start();
+      } catch (e) { err.textContent = e.message; go.disabled = false; go.textContent = code ? t('Create my login') : t('Sign in'); }
+    } }, h('p', {}, h('label', { for: 'p' }, t('Passphrase')), p), code && h('p', {}, h('label', { for: 'p2' }, t('Repeat passphrase')), p2), err, go));
+}
+
+
+// ---- dashboard ----
+let overview = null;
+const when = (v) => (v ? new Date(v).toLocaleString(lang === 'hi' ? 'hi-IN' : 'en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : t('never'));
+const STATUS = { queued: 'Queued', running: 'Running', paused: 'Paused', waiting_approval: 'Waiting for you', done: 'Done', failed: 'Failed', cancelled: 'Cancelled' };
+const badge = (s) => h('span', { class: 'badge ' + s }, t(STATUS[s] || s));
+const card = (...k) => h('section', { class: 'card' }, ...k);
+const fact = (k, v) => h('div', { class: 'fact' }, h('span', { class: 'soft' }, k), h('b', {}, v));
+const field = (label, el) => h('label', { class: 'field' }, h('span', {}, label), el);
+const input = (attrs) => h('input', Object.assign({ type: 'text' }, attrs));
+const select = (opts, attrs) => h('select', attrs, opts.map(([v, l]) => h('option', { value: v }, l)));
+const empty = (text) => h('p', { class: 'soft' }, text);
+const back = (to, label) => h('p', {}, h('a', { href: '#' + to }, '‹ ' + label));
+const code = (text) => h('pre', { class: 'code', tabindex: 0 }, text);
+/** Two taps for actions that cannot be undone. The browser's own dialogs are blocked in some app views. */
+function careful(label, fn) {
+  let armed = false;
+  return act(label, async (b) => { if (!armed) { armed = true; b.textContent = t('Tap again to confirm'); setTimeout(() => { armed = false; b.textContent = label; }, 4000); return; } await fn(b); }, 'danger');
+}
+const refresh = () => route();
+
+const PERMISSIONS = [['can_code', 'Autonomous coding', 'The background AI may use the permissions below by itself.'], ['can_branch', 'Branches and commits', 'Never on the default branch.'], ['can_pr', 'Pull requests', 'Open and review them.'], ['can_deploy', 'Deployments', 'Start GitHub workflows.']];
+const rights = (p) => PERMISSIONS.filter(([k]) => p[k]).map(([, n]) => t(n)).join(', ') || t('Read-only');
+
+const PAGES = {
+  async home() {
+    const [s, p, o] = await Promise.all([tool('status'), tool('provider_list'), api('/api/owner/overview')]);
+    overview = o;
+    const goal = h('textarea', { rows: 3, placeholder: t('For example: research free hosting options and save a report') });
+    const w = o.watchdog;
+    return [
+      s.emergency_stop ? card(h('h2', {}, t('Everything is stopped')), h('p', {}, when(s.emergency_stop.at) + ' · ' + s.emergency_stop.by), act(t('Resume work'), async () => { await tool('emergency_resume'); refresh(); }))
+        : h('p', { class: 'state ' + (s.scheduler.healthy || s.scheduler.waiting_for_first_run ? 'good' : 'warn') }, s.scheduler.waiting_for_first_run ? t('Connected. Google starts the first run within 5 minutes.') : s.scheduler.healthy ? t('Running on Google, even when your phone is off') : t('Google has not run the schedule in the last 15 minutes')),
+      ...o.services.filter((x) => x.problem || (x.connected && x.ends_at && x.ends_at < Date.now() + 3 * 864e5)).map((x) => h('p', { class: 'err' }, x.label + ': ' + (x.problem || t('access ends') + ' ' + when(x.ends_at)) + ' ', h('a', { href: x.page }, t('Open')))),
+      o.gateway_approvals > 0 && h('a', { class: 'button wide', href: '/connect/approvals' }, t('Emails waiting for you') + ' (' + o.gateway_approvals + ')'),
+      s.approvals_waiting > 0 && h('a', { class: 'button wide', href: '#approvals' }, t('Decide now') + ' (' + s.approvals_waiting + ')'),
+      card(h('h2', {}, t('Give the AI a task')), goal, act(t('Start'), async () => {
+        if (!goal.value.trim()) throw new Error(t('Write what should be done.'));
+        const r = await tool('task_create', { kind: 'ai_agent', title: goal.value.trim().split('\n')[0].slice(0, 100), input: { prompt: goal.value.trim() } });
+        location.hash = 'task/' + r.id;
+      }), h('p', { class: 'soft' }, t('It starts within 5 minutes and uses only free AI quota.'))),
+      card(h('h2', {}, t('Now')), fact(t('Last scheduled run'), when(s.scheduler.last_trigger_run)), fact(t('Google run time today'), s.scheduler.runtime_today_min + ' / ' + s.scheduler.runtime_limit_min + ' min'),
+        fact(t('Last backup'), when(s.last_backup)), ...Object.entries(s.tasks).map(([k, v]) => fact(t(STATUS[k] || k), v))),
+      card(h('h2', {}, t('Free AI quota today')), ...p.providers.filter((x) => x.enabled).map((x) => h('div', {}, fact(x.label, x.used_today.requests + ' / ' + x.daily_requests), h('progress', { max: x.daily_requests || 1, value: x.used_today.requests, 'aria-label': x.label }), x.blocked_until && h('p', { class: 'soft' }, t('Returns') + ' ' + when(x.blocked_until)))),
+        h('a', { href: '#providers' }, t('Manage providers'))),
+      w && w.ok === false && h('p', { class: 'err' }, t('The last check of the Google engine failed') + ': ' + w.error),
+      !s.emergency_stop && careful(t('Emergency stop'), async () => { await tool('emergency_stop', { reason: 'dashboard' }); refresh(); }),
+    ];
+  },
+  async tasks(status) {
+    const r = await tool('task_list', Object.assign({ limit: 100 }, status ? { status } : {}));
+    return [h('h1', {}, t('Tasks')),
+      select([['', t('All')]].concat(Object.keys(STATUS).map((k) => [k, t(STATUS[k])])), { 'aria-label': t('Status'), onchange: (e) => { location.hash = 'tasks/' + e.target.value; } }),
+      h('ul', { class: 'list' }, r.tasks.map((x) => h('li', {}, h('a', { href: '#task/' + x.id }, h('b', {}, x.title), h('span', { class: 'soft' }, x.kind + ' · ' + when(x.updated)), badge(x.status))))),
+      !r.tasks.length && empty(t('No tasks here yet.')), h('p', {}, h('a', { href: '#schedules' }, t('Recurring work')))];
+  },
+  async task(id) {
+    const x = await tool('task_get', { id });
+    const live = ['queued', 'running', 'paused', 'waiting_approval'].includes(x.status);
+    return [back('tasks', t('Tasks')), h('h1', {}, x.title), badge(x.status),
+      card(fact(t('Created by'), x.created_by), fact(t('Updated'), when(x.updated)), fact(t('Attempts'), x.attempts + ' / ' + x.max_attempts), live && x.next_run && x.status !== 'running' && fact(t('Next run'), when(x.next_run)), x.worker && fact(t('Worker'), x.worker)),
+      x.error && h('p', { class: 'err' }, x.error), x.result && card(h('h2', {}, t('Result')), h('p', { class: 'text' }, x.result)),
+      x.checkpoints.length > 0 && card(h('h2', {}, t('Checkpoints')), h('ol', { class: 'log' }, x.checkpoints.slice().reverse().map((c) => h('li', { value: c.seq }, h('span', { class: 'soft' }, when(c.ts) + ' · ' + c.actor), h('p', { class: 'text' }, c.summary))))),
+      h('details', {}, h('summary', {}, t('Input')), code(JSON.stringify(x.input, null, 2))),
+      h('div', { class: 'row' }, act(t('Refresh'), refresh, 'quiet'), live && careful(t('Cancel task'), async () => { await tool('task_cancel', { id }); refresh(); }), ['failed', 'cancelled'].includes(x.status) && act(t('Run again'), async () => { await tool('task_retry', { id }); refresh(); }))];
+  },
+  async schedules() {
+    const r = await tool('schedule_list');
+    return [back('tasks', t('Tasks')), h('h1', {}, t('Recurring work')), ...r.schedules.map((x) => card(h('h2', {}, x.title), fact(t('Every'), x.every_minutes >= 60 ? x.every_minutes / 60 + ' h' : x.every_minutes + ' min'), fact(t('Last run'), when(x.last_run)), fact(t('Next run'), x.enabled ? when(x.next_run) : t('Off')),
+      act(x.enabled ? t('Turn off') : t('Turn on'), async () => { await tool('schedule_save', { id: x.id, enabled: !x.enabled }); refresh(); }, 'quiet')))];
+  },
+  async approvals() {
+    const [r, o] = await Promise.all([tool('approval_list'), api('/api/owner/overview')]);
+    return [h('h1', {}, t('Approvals')), o.gateway_approvals > 0 && h('a', { class: 'button wide', href: '/connect/approvals' }, t('Emails waiting for you') + ' (' + o.gateway_approvals + ')'), !r.approvals.length && !o.gateway_approvals && empty(t('Nothing is waiting for you.')), ...r.approvals.map((a) => {
+      const decide = (approve) => async () => { await tool('approval_decide', { id: a.id, approve }); refresh(); };
+      return card(h('h2', {}, a.tool), h('p', {}, a.by + ' · ' + when(a.created)), ...Object.entries(a.args).map(([k, v]) => h('div', {}, h('span', { class: 'soft' }, k), h('p', { class: 'text' }, typeof v === 'string' ? v : JSON.stringify(v, null, 2)))),
+        h('div', { class: 'row' }, act(t('Approve'), decide(true)), act(t('Deny'), decide(false), 'quiet')), h('p', { class: 'soft' }, t('Expires') + ' ' + when(a.expires)));
+    })];
+  },
+  async projects() {
+    const [{ projects }, s] = await Promise.all([tool('project_list'), tool('status')]);
+    if (!s.connections.github_app && !projects.length) return [h('h1', {}, t('Projects')), card(h('h2', {}, 'GitHub'), h('p', {}, t('GitHub creates a private app for you. You choose which repositories it sees.')), h('a', { class: 'button', href: '/connect/github' }, t('Connect GitHub')))];
+    const chosen = new Set(), list = h('ul', { class: 'list' }), count = h('p', { class: 'soft', 'aria-live': 'polite' }), bar = h('div', {}), note = h('p', { 'aria-live': 'polite' });
+    const find = input({ type: 'search', placeholder: t('Search repositories'), 'aria-label': t('Search repositories'), autocapitalize: 'off' });
+    const views = { all: (p) => !p.hidden, private: (p) => !p.hidden && p.private, changeable: (p) => !p.hidden && PERMISSIONS.some(([k]) => p[k]), backup: (p) => !p.hidden && p.backup, unreachable: (p) => !p.hidden && p.unreachable, hidden: (p) => p.hidden };
+    const view = select([['all', t('All')], ['private', t('Private')], ['changeable', t('Agents may change')], ['backup', t('Backed up')], ['unreachable', t('No longer reachable')], ['hidden', t('Removed')]], { 'aria-label': t('Show') });
+    const shown = () => { const words = find.value.toLowerCase().split(/\s+/).filter(Boolean); return projects.filter((p) => views[view.value](p) && words.every((w) => [p.name, p.repo, p.description, p.language].join(' ').toLowerCase().includes(w))).sort((x, y) => String(y.pushed || '').localeCompare(String(x.pushed || ''))); };
+    const draw = () => {
+      const rows = shown();
+      count.textContent = rows.length + ' / ' + projects.filter((p) => !p.hidden).length + ' ' + t('repositories') + (chosen.size ? ' · ' + chosen.size + ' ' + t('selected') : '');
+      list.replaceChildren(...rows.map((p) => h('li', { class: 'choose' }, h('input', { type: 'checkbox', checked: chosen.has(p.id), 'aria-label': p.name, onchange: (e) => { if (e.target.checked) chosen.add(p.id); else chosen.delete(p.id); draw(); } }),
+        h('a', { href: '#project/' + p.id }, h('b', {}, p.name), h('span', { class: 'soft' }, [p.repo && t(p.private ? 'Private' : 'Public'), rights(p), p.backup && t('Backed up'), p.archived && t('Archived'), p.unreachable && t('No longer reachable')].filter(Boolean).join(' · '))))));
+      bar.hidden = !chosen.size;
+    };
+    find.addEventListener('input', draw); view.addEventListener('change', () => { chosen.clear(); draw(); });
+    const change = select([['can_code:1', t('Allow') + ': ' + t('Autonomous coding')], ['can_branch:1', t('Allow') + ': ' + t('Branches and commits')], ['can_pr:1', t('Allow') + ': ' + t('Pull requests')], ['can_deploy:1', t('Allow') + ': ' + t('Deployments')], ['read', t('Make read-only')], ['backup:1', t('Back up to Drive every day')], ['backup:0', t('Stop backups')], ['hidden:1', t('Remove from workspace')], ['hidden:0', t('Add back')]], { 'aria-label': t('Change') });
+    bar.append(card(h('h2', {}, t('Change the selected repositories')), change, careful(t('Apply'), async () => {
+      const [k, v] = change.value.split(':');
+      await tool('project_bulk', Object.assign({ ids: [...chosen] }, k === 'read' ? Object.fromEntries(PERMISSIONS.map(([x]) => [x, false])) : { [k]: v === '1' })); refresh();
+    })));
+    const sync = act(t(projects.some((p) => p.github_id) ? 'Sync now' : 'Import all repositories'), async () => {
+      const r = await tool('github_sync');
+      if (!r.connected) throw new Error(t('Connect GitHub first.'));
+      if (r.added.length || r.renamed.length || r.unreachable.length) return refresh();
+      note.textContent = t('Everything is up to date.');
+    });
+    draw();
+    return [h('h1', {}, t('Projects')), h('p', { class: 'soft' }, t('New repositories appear here by themselves within an hour. They are read-only until you allow more.') + (s.scheduler.repositories_synced ? ' ' + t('Last sync') + ': ' + when(s.scheduler.repositories_synced) + '.' : '')),
+      sync, note, find, view, h('div', { class: 'row' }, h('button', { class: 'quiet', type: 'button', onclick: () => { shown().forEach((p) => chosen.add(p.id)); draw(); } }, t('Select all shown')), h('button', { class: 'quiet', type: 'button', onclick: () => { chosen.clear(); draw(); } }, t('Clear selection'))), count, bar, list, !projects.length && empty(t('No projects yet.'))];
+  },
+  async project(id) {
+    const p = (await tool('project_list')).projects.find((x) => x.id === id);
+    if (!p) return [back('projects', t('Projects')), empty(t('No projects yet.'))];
+    const rules = h('textarea', { rows: 4, maxlength: 8000 }); rules.value = p.instructions;
+    const boxes = PERMISSIONS.concat([['backup', 'Back up to Drive every day']]).map(([k, label, hint]) => { const i = h('input', { type: 'checkbox', checked: !!p[k] }); return [k, i, h('label', { class: 'pick' }, i, h('span', {}, t(label), hint && h('span', { class: 'soft' }, t(hint))))]; });
+    return [back('projects', t('Projects')), h('h1', {}, p.name), p.description && h('p', {}, p.description), p.unreachable && h('p', { class: 'err' }, t('GitHub no longer shows this repository to the workspace. It was deleted, or access was removed.')),
+      p.repo && card(fact(t('Repository'), p.repo), fact(t('Visibility'), t(p.private ? 'Private' : 'Public')), p.language && fact(t('Language'), p.language), p.pushed && fact(t('Last change'), when(p.pushed)), !p.hidden && !p.unreachable && h('a', { class: 'button', href: '#repo/' + p.repo }, t('Open the repository'))),
+      p.hidden ? act(t('Add back'), async () => { await tool('project_bulk', { ids: [id], hidden: false }); refresh(); })
+        : [card(h('h2', {}, t('What agents may do')), h('p', { class: 'soft' }, t('Reading is always allowed. Merging and deployments also ask you each time.')), ...boxes.map((b) => b[2]), field(t('Rules for every agent'), rules), act(t('Save'), async (b) => { await tool('project_save', Object.assign({ id, instructions: rules.value }, Object.fromEntries(boxes.map(([k, i]) => [k, i.checked])))); b.textContent = t('Saved'); })),
+          careful(t('Remove from workspace'), async () => { await tool('project_bulk', { ids: [id], hidden: true }); location.hash = 'projects'; }), h('p', { class: 'soft' }, t('This only hides it from agents here. Nothing changes on GitHub.'))]];
+  },
+  async repo(...path) {
+    const repo = path.slice(0, 2).join('/'), dir = path.slice(2).join('/');
+    if (!dir) {
+      const [prs, runs] = await Promise.all([tool('github_prs', { repo }), tool('github_runs', { repo })]);
+      return [back('projects', t('Projects')), h('h1', {}, repo), h('a', { class: 'button', href: '#repo/' + repo + '/.' }, t('Browse files')),
+        card(h('h2', {}, t('Open pull requests')), h('ul', { class: 'list' }, prs.pull_requests.map((p) => h('li', {}, h('a', { href: p.url, rel: 'noopener', target: '_blank' }, h('b', {}, '#' + p.number + ' ' + p.title), h('span', { class: 'soft' }, p.author + ' · ' + when(p.updated)))))), !prs.pull_requests.length && empty(t('None'))),
+        card(h('h2', {}, 'GitHub Actions'), h('ul', { class: 'list' }, runs.runs.slice(0, 10).map((r) => h('li', {}, h('a', { href: r.url, rel: 'noopener', target: '_blank' }, h('b', {}, r.name), h('span', { class: 'soft' }, r.branch + ' · ' + when(r.created)), badge(r.conclusion === 'success' ? 'done' : r.conclusion === 'failure' ? 'failed' : r.status === 'completed' ? 'cancelled' : 'running'))))), !runs.runs.length && empty(t('None')))];
+    }
+    const r = await tool('github_read', { repo, path: dir });
+    const up = dir === '.' ? repo : repo + '/' + (dir.includes('/') ? dir.slice(0, dir.lastIndexOf('/')) : '.');
+    return [back('repo/' + up, up), h('h1', {}, dir === '.' ? repo : dir), r.entries ? h('ul', { class: 'list' }, r.entries.sort((a, b) => (a.type < b.type ? -1 : 1)).map((e) => h('li', {}, h('a', { href: '#repo/' + repo + '/' + e.path }, h('b', {}, e.path.split('/').pop() + (e.type === 'dir' ? '/' : '')), e.type === 'file' && h('span', { class: 'soft' }, e.size + ' B'))))) : code(r.content)];
+  },
+  async files(folder) {
+    folder = folder || 'reports';
+    const r = await tool('drive_list', { folder });
+    const pick = select(['reports', 'research', 'datasets', 'projects', 'archive', 'backups', 'memory', 'checkpoints', 'logs', 'state'].map((x) => [x, x]), { 'aria-label': t('Folder'), onchange: (e) => { location.hash = 'files/' + e.target.value; } });
+    pick.value = folder;
+    return [h('h1', {}, 'Google Drive'), pick, h('ul', { class: 'list' }, r.files.map((x) => h('li', {}, h('a', { href: '#file/' + x.id }, h('b', {}, x.name), h('span', { class: 'soft' }, when(x.modifiedTime) + (x.size ? ' · ' + Math.ceil(x.size / 1024) + ' KB' : '')))))), !r.files.length && empty(t('This folder is empty.'))];
+  },
+  async file(id) { const f = await tool('drive_read', { id }); return [back('files/' + f.folder, f.folder), h('h1', {}, f.name), h('p', {}, h('a', { href: f.url, target: '_blank', rel: 'noopener' }, t('Open in Google Drive'))), code(f.content)]; },
+  async more() {
+    const l = [['memory', 'Shared memory'], ['backups', 'Backups'], ['providers', 'AI providers'], ['connect', 'Connect AI apps'], ['services', 'GitHub, Telegram and Google Cloud'], ['check', 'System test'], ['reconnect', 'Reconnect Google'], ['log', 'Activity log'], ['security', 'Security log']];
+    return [h('h1', {}, t('More')), h('ul', { class: 'list' }, l.map(([k, n]) => h('li', {}, h('a', { href: '#' + k }, h('b', {}, t(n)))))),
+      h('div', { class: 'row' }, h('button', { class: 'quiet', type: 'button', onclick: () => { lang = lang === 'hi' ? 'en' : 'hi'; localStorage.lang = lang; frame(); route(); } }, lang === 'hi' ? 'English' : 'हिन्दी'),
+        act(t('Sign out'), async () => { await api('/api/auth/logout', {}); location.hash = ''; start(); }, 'quiet'), careful(t('Sign out everywhere'), async () => { await api('/api/auth/logout', { everywhere: true }); location.hash = ''; start(); }))];
+  },
+  async memory(project) {
+    const r = await tool('memory_read', project ? { project } : {});
+    const k = input({ maxlength: 120 }), v = h('textarea', { rows: 4 });
+    return [back('more', t('More')), h('h1', {}, t('Shared memory')), ...r.entries.map((e) => card(h('h2', {}, e.key), h('p', { class: 'text' }, e.value), h('p', { class: 'soft' }, e.author + ' · ' + when(e.updated)), careful(t('Delete'), async () => { await tool('memory_delete', Object.assign({ key: e.key }, project && { project })); refresh(); }))), !r.entries.length && empty(t('Nothing saved yet.')),
+      card(h('h2', {}, t('Add')), field(t('Name'), k), field(t('Text'), v), act(t('Save'), async () => { await tool('memory_save', Object.assign({ key: k.value.trim(), value: v.value }, project && { project })); refresh(); }))];
+  },
+  async backups() {
+    const r = await tool('backup_list');
+    return [back('more', t('More')), h('h1', {}, t('Backups')), act(t('Back up now'), async (b) => { await tool('task_create', { kind: 'state_backup', title: 'Manual backup' }); b.textContent = t('Queued'); }), ...r.backups.map((x) => card(h('h2', {}, x.kind === 'state' ? t('Workspace') : x.source), fact(t('Created'), when(x.created)), fact(t('Checked'), x.verified ? when(x.verified) : t('not yet')), fact(t('Size'), Math.ceil(x.size / 1024) + ' KB'),
+      h('div', { class: 'row' }, act(t('Check'), async () => { await tool('backup_verify', { id: x.id }); refresh(); }, 'quiet'), careful(t('Restore'), async (b) => { const d = await tool('backup_restore', { id: x.id }); b.textContent = d.url ? t('Restored to a new branch') : t('Restored'); })))), !r.backups.length && empty(t('No backups yet. The first one runs with the schedule.'))];
+  },
+  async providers() {
+    const r = await tool('provider_list');
+    return [back('more', t('More')), h('h1', {}, t('AI providers')), h('p', {}, t('Only free quota is used. When it runs out, work pauses and continues after the reset.')), ...r.providers.map((p) => {
+      const key = input({ type: 'password', autocomplete: 'off' }), ok = h('input', { type: 'checkbox' });
+      return card(h('h2', {}, p.label), h('p', {}, p.free_terms + ' ', h('a', { href: p.source, target: '_blank', rel: 'noopener' }, t('Source'))), fact(t('Today'), p.used_today.requests + ' / ' + p.daily_requests), p.last_error && h('p', { class: 'err' }, p.last_error),
+        p.connected ? act(p.enabled ? t('Turn off') : t('Turn on'), async () => { await tool('provider_set', { id: p.id, enabled: !p.enabled }); refresh(); }, 'quiet')
+          : h('details', {}, h('summary', {}, t('Add a key')), field(t('API key'), key), h('label', { class: 'pick' }, ok, h('span', {}, t('This key belongs to an account without billing, so it can never cost money.'))), act(t('Save'), async () => {
+            if (!ok.checked) throw new Error(t('Please confirm that no billing is linked.'));
+            await tool('connector_set', { name: p.id, value: { key: key.value.trim() } }); await tool('provider_set', { id: p.id, enabled: true, no_billing_confirmed: true }); refresh();
+          })));
+    }), ...Object.entries(r.never_available).map(([k, why]) => card(h('h2', {}, k === 'openai' ? 'OpenAI API' : 'Anthropic API'), h('p', {}, why)))];
+  },
+  async connect() {
+    const o = overview = await api('/api/owner/overview');
+    const name = input({ placeholder: 'Codex' }), role = select([['agent', t('Can work')], ['reader', t('Can only read')]]), out = h('div', {});
+    const grants = [['youtube:read', 'YouTube: see channel and audience numbers'], ['gmail:read', 'Gmail: search and read your mail'], ['gmail:draft', 'Gmail: write drafts, and ask you before sending']].map(([g, label]) => { const i = h('input', { type: 'checkbox', value: g }); return [i, h('label', { class: 'pick' }, i, h('span', {}, t(label)))]; });
+    return [back('more', t('More')), h('h1', {}, t('Connect AI apps')), card(h('p', {}, t('Add this address as a remote MCP server or custom connector in Claude, ChatGPT or another MCP app. Then sign in and allow it.')), code(o.mcp_url), act(t('Copy address'), async (b) => { await navigator.clipboard.writeText(o.mcp_url); b.textContent = t('Copied'); }, 'quiet')),
+      card(h('h2', {}, t('Create an API key')), h('p', { class: 'soft' }, t('For tools without sign-in, such as command-line agents and scripts. Valid for 90 days.')), field(t('Name'), name), field(t('Access'), role), ...grants.map((g) => g[1]), act(t('Create'), async () => { const k = await api('/api/owner/identities', { name: name.value, role: role.value, grants: grants.filter((g) => g[0].checked).map((g) => g[0].value) }); out.replaceChildren(h('p', {}, t('Copy it now. It is not shown again.')), code(k.token)); }), out),
+      card(h('h2', {}, t('Connected')), ...o.identities.filter((i) => !i.disabled).map((i) => h('div', { class: 'item' }, h('div', {}, h('b', {}, i.name), h('p', { class: 'soft' }, i.role + ' · ' + t('last used') + ' ' + when(i.last_used_at))), careful(t('Remove'), async () => { await api('/api/owner/identities/remove', { id: i.id }); refresh(); }))), !o.identities.some((i) => !i.disabled) && empty(t('No app is connected yet.')))];
+  },
+  async check() {
+    const { projects } = await tool('project_list');
+    const repo = select([['', t('Without GitHub')]].concat(projects.filter((p) => p.repo && p.can_branch && p.can_pr && !p.hidden).map((p) => [p.repo, p.repo])));
+    return [back('more', t('More')), h('h1', {}, t('System test')), h('p', {}, t('Tests Drive, backup and restore, and Google Cloud with your real account. It also runs by itself every week.')),
+      card(field(t('Repository'), repo), h('p', { class: 'soft' }, t('With a repository it makes a test branch and a pull request, then closes and deletes them. Your default branch is not touched.')),
+        act(t('Start'), async () => { const r = await tool('task_create', { kind: 'self_test', title: 'System test', input: repo.value ? { repo: repo.value } : {}, max_attempts: 1 }); location.hash = 'task/' + r.id; }))];
+  },
+  async reconnect() { overview = await api('/api/owner/overview'); return [back('more', t('More')), ...engineSetup()]; },
+  async services() {
+    const s = await tool('status'), c = s.connections, token = input({ type: 'password', autocomplete: 'off' }), out = h('div', {});
+    const link = h('div', {});
+    return [back('more', t('More')), h('h1', {}, t('Services')), card(h('h2', {}, 'YouTube, Gmail'), h('a', { class: 'button', href: '/connect/google' }, t('Open'))), card(h('h2', {}, 'GitHub'), c.github_app ? h('p', {}, t('Connected')) : h('a', { class: 'button', href: '/connect/github' }, t('Connect GitHub'))),
+      card(h('h2', {}, 'Telegram'), c.telegram ? h('p', {}, t('Connected')) : [h('p', {}, t('In Telegram, open @BotFather, send /newbot and copy the token it gives you.')), field(t('Bot token'), token), act(t('Connect'), async () => { const r = await api('/api/owner/telegram', { token: token.value.trim() }); token.value = ''; link.replaceChildren(h('p', {}, h('a', { class: 'button', href: r.open, target: '_blank', rel: 'noopener' }, t('Open the bot and tap Start')))); }), link]),
+      card(h('h2', {}, 'Google Cloud'), act(t('Check now'), async () => { const r = await tool('cloud_overview'); out.replaceChildren(...r.projects.map((p) => h('div', {}, fact(t('Project'), p.id), fact(t('Billing'), p.billing_enabled === null ? t('unknown') : p.billing_enabled ? t('LINKED: costs are possible') : t('not linked')), fact(t('Enabled services'), p.services.length), p.billable_services.length > 0 && h('p', {}, t('Could cost money if billing is linked') + ': ' + p.billable_services.join(', ')), ...p.notes.map((n) => h('p', { class: 'err' }, n))))); }, 'quiet'), out)];
+  },
+  async log() { const r = await tool('log_read', { limit: 200 }); return [back('more', t('More')), h('h1', {}, t('Activity log')), logList(r.entries.map((e) => [e.ts, e.actor, e.action + ' ' + e.target, e.outcome, e.detail])), !r.entries.length && empty(t('Nothing today.'))]; },
+  async security() { const r = await api('/api/owner/audit'); return [back('more', t('More')), h('h1', {}, t('Security log')), logList(r.entries.map((e) => [e.ts, e.actor, e.action + ' ' + e.target, e.outcome, e.detail]))]; },
+};
+const logList = (rows) => h('ul', { class: 'list' }, rows.map(([ts, who, what, outcome, detail]) => h('li', { class: 'item' }, h('div', {}, h('b', {}, what), h('p', { class: 'soft' }, when(ts) + ' · ' + who + ' · ' + outcome), detail && h('p', { class: 'text soft' }, detail)))));
+
+let body = null, visit = 0;
+function frame() {
+  document.documentElement.lang = lang;
+  body = h('div', { id: 'page', 'aria-live': 'polite' });
+  show(body, h('nav', {}, [['home', 'Home'], ['tasks', 'Tasks'], ['approvals', 'Approvals'], ['projects', 'Projects'], ['files', 'Files'], ['more', 'More']].map(([k, n]) => h('a', { href: '#' + k, 'data-k': k }, t(n)))));
+}
+async function route() {
+  if (!body || !body.isConnected) frame();
+  const mine = ++visit;
+  const [name, ...rest] = (location.hash.slice(1) || 'home').split('/').map(decodeURIComponent);
+  const key = Object.hasOwn(PAGES, name) ? name : 'home';
+  const tab = { task: 'tasks', schedules: 'tasks', repo: 'projects', project: 'projects', file: 'files' }[key] || (['home', 'tasks', 'approvals', 'projects', 'files'].includes(key) ? key : 'more');
+  for (const a of root.querySelectorAll('nav a')) if (a.dataset.k === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  body.classList.add('busy');
+  if (!body.firstChild) body.append(h('p', { class: 'soft' }, t('Loading from Google…')));
+  let kids;
+  try { kids = await PAGES[key](...rest.filter(Boolean)); } catch (e) {
+    if (e.code === 'login_required' || e.code === 'unauthorized') { body = null; return start(); }
+    kids = [h('h1', {}, t('This did not load')), h('p', { class: 'err' }, e.message), act(t('Try again'), refresh), h('p', {}, h('a', { href: '#reconnect' }, t('Reconnect Google')))];
+  }
+  // A slower answer for a page the owner already left is dropped.
+  if (mine !== visit) return;
+  body.classList.remove('busy');
+  body.replaceChildren(...kids.flat(2).filter(Boolean));
+  if (key === 'tasks') body.querySelector('select').value = rest[0] || '';
+}
+window.addEventListener('hashchange', () => { if (body && overview && overview.engine) { window.scrollTo(0, 0); route(); } });
+
+function engineSetup() {
+  const again = !!(overview && overview.engine);
+  const step = (text, ...more) => h('li', {}, t(text), ...more);
+  const copy = (name, label) => act(t(label), async (b) => {
+    copy.files = copy.files || (await api('/api/owner/engine-files', {})).files;
+    await navigator.clipboard.writeText(copy.files.find((f) => f.name === name).source); b.textContent = t('Copied');
+  });
+  return [!again && card(h('h2', {}, 'YouTube, Gmail'), h('p', {}, t('These work without the steps below.')), h('a', { class: 'button', href: '/connect/google' }, t('Open'))),
+    h('h1', {}, t(again ? 'Reconnect Google' : 'Connect your Google account')),
+    h('p', {}, t(again ? 'Use the same Apps Script project as before. A new project cannot open the files of the old one.' : 'The engine runs in your own Google account. It stores everything in your Drive and keeps working when your phone is off.')),
+    h('ol', { class: 'steps' },
+      step('Open Apps Script with your Google account. If the editor looks cut off, choose “Desktop site” in the Chrome menu.', ' ', h('a', { href: again ? 'https://script.google.com/home' : 'https://script.google.com/home/projects/create', target: '_blank', rel: 'noopener' }, t(again ? 'Open my projects' : 'Open a new project'))),
+      step('Copy the code. In Code.gs, select everything, paste, and save.', copy('Code', 'Copy the code')),
+      step('Open Project Settings (the gear) and tick “Show "appsscript.json" manifest file in editor”.'),
+      step('Copy the manifest. In appsscript.json, select everything, paste, and save.', copy('appsscript', 'Copy the manifest')),
+      again && step('Above the code, choose the function onSchedule and tap Run. Allow access if Google asks.'),
+      again ? step('Tap Deploy, then Manage deployments. Tap the pencil, choose “New version”, then Deploy.')
+        : step('Tap Deploy, then New deployment. Choose the type Web app. Keep “Execute as: Me” and “Anyone”. Tap Deploy and allow access.'),
+      step('If Google says it has not verified the app: this is your own script. Tap Advanced, then continue to it.'),
+      step('Open the Web app URL that Google shows. It says “connected and running”.')),
+    h('p', { class: 'soft' }, t('“Anyone” only means that this workspace can reach the script. It refuses every request without your workspace\'s signature.')),
+    act(t('Check connection'), async () => { const before = again && overview.engine.paired; overview = await api('/api/owner/overview'); if (!overview.engine || overview.engine.paired === before) throw new Error(t('Not connected yet.')); location.hash = ''; body = null; route(); })];
+}
+async function start() {
+  try {
+    const s = await api('/api/auth/state');
+    const code = location.pathname === '/setup' && location.hash.slice(1);
+    if (!s.claimed && code) return passForm(s, code);
+    if (!s.claimed) return show(h('h1', {}, 'AI Workspace'), h('p', {}, t('This workspace waits for its owner. Open the setup link you received.')));
+    if (!s.signed_in) return passForm(s);
+    overview = await api('/api/owner/overview');
+    if (!overview.engine) return show(engineSetup());
+    route();
+  } catch (e) { show(h('h1', {}, 'AI Workspace'), h('p', { class: 'err' }, e.message), act(t('Try again'), start)); }
+}
+
+const HI = {
+  "Open": "खोलें",
+  "access ends": "पहुँच समाप्त होगी",
+  "Emails waiting for you": "आपकी मंज़ूरी का इंतज़ार करते ईमेल",
+  "These work without the steps below.": "ये नीचे दिए चरणों के बिना भी काम करते हैं।",
+  "YouTube: see channel and audience numbers": "YouTube: चैनल और दर्शकों के आँकड़े देखना",
+  "Gmail: search and read your mail": "Gmail: आपके ईमेल खोजना और पढ़ना",
+  "Gmail: write drafts, and ask you before sending": "Gmail: ड्राफ़्ट लिखना, और भेजने से पहले आपसे पूछना",
+  "Above the code, choose the function onSchedule and tap Run. Allow access if Google asks.": "कोड के ऊपर onSchedule फ़ंक्शन चुनें और Run दबाएँ। Google पूछे तो अनुमति दें।",
+  "Search repositories": "रिपॉज़िटरी खोजें",
+  "Private": "निजी",
+  "Public": "सार्वजनिक",
+  "Agents may change": "एजेंट बदल सकते हैं",
+  "Backed up": "बैकअप चालू",
+  "No longer reachable": "अब पहुँच में नहीं",
+  "Removed": "हटाए गए",
+  "Show": "दिखाएँ",
+  "repositories": "रिपॉज़िटरी",
+  "selected": "चुने गए",
+  "Archived": "आर्काइव",
+  "Allow": "अनुमति दें",
+  "Autonomous coding": "अपने आप कोडिंग",
+  "Branches and commits": "ब्रांच और कमिट",
+  "Pull requests": "पुल रिक्वेस्ट",
+  "Deployments": "डिप्लॉयमेंट",
+  "Make read-only": "सिर्फ़ पढ़ने योग्य बनाएँ",
+  "Stop backups": "बैकअप बंद करें",
+  "Remove from workspace": "वर्कस्पेस से हटाएँ",
+  "Add back": "वापस जोड़ें",
+  "Change": "बदलाव",
+  "Change the selected repositories": "चुनी हुई रिपॉज़िटरी बदलें",
+  "Apply": "लागू करें",
+  "Sync now": "अभी सिंक करें",
+  "Import all repositories": "सभी रिपॉज़िटरी जोड़ें",
+  "Connect GitHub first.": "पहले GitHub जोड़ें।",
+  "Everything is up to date.": "सब कुछ अद्यतन है।",
+  "New repositories appear here by themselves within an hour. They are read-only until you allow more.": "नई रिपॉज़िटरी एक घंटे के अंदर अपने आप यहाँ आ जाती हैं। आपकी अनुमति तक वे सिर्फ़ पढ़ी जा सकती हैं।",
+  "Last sync": "पिछला सिंक",
+  "Select all shown": "दिख रही सभी चुनें",
+  "Clear selection": "चयन हटाएँ",
+  "GitHub no longer shows this repository to the workspace. It was deleted, or access was removed.": "GitHub अब यह रिपॉज़िटरी वर्कस्पेस को नहीं दिखाता। यह हटा दी गई है या पहुँच बंद कर दी गई है।",
+  "Visibility": "दृश्यता",
+  "Language": "भाषा",
+  "Last change": "पिछला बदलाव",
+  "Open the repository": "रिपॉज़िटरी खोलें",
+  "What agents may do": "एजेंट क्या कर सकते हैं",
+  "Reading is always allowed. Merging and deployments also ask you each time.": "पढ़ने की अनुमति हमेशा है। मर्ज और डिप्लॉयमेंट के लिए हर बार आपसे पूछा जाता है।",
+  "This only hides it from agents here. Nothing changes on GitHub.": "यह इसे सिर्फ़ यहाँ के एजेंटों से छिपाता है। GitHub पर कुछ नहीं बदलता।",
+  "The background AI may use the permissions below by itself.": "बैकग्राउंड AI नीचे की अनुमतियाँ अपने आप इस्तेमाल कर सकता है।",
+  "Never on the default branch.": "मुख्य ब्रांच पर कभी नहीं।",
+  "Open and review them.": "उन्हें खोलना और उनकी समीक्षा करना।",
+  "Start GitHub workflows.": "GitHub वर्कफ़्लो शुरू करना।",
+  "Read-only": "सिर्फ़ पढ़ना",
+  "System test": "सिस्टम जाँच",
+  "Without GitHub": "GitHub के बिना",
+  "Tests Drive, backup and restore, and Google Cloud with your real account. It also runs by itself every week.": "आपके असली खाते से Drive, बैकअप, रीस्टोर और Google Cloud की जाँच करता है। यह हर हफ़्ते अपने आप भी चलता है।",
+  "With a repository it makes a test branch and a pull request, then closes and deletes them. Your default branch is not touched.": "रिपॉज़िटरी चुनने पर यह एक टेस्ट ब्रांच और पुल रिक्वेस्ट बनाता है, फिर उन्हें बंद करके हटा देता है। आपकी मुख्य ब्रांच नहीं बदलती।",
+  "Connected. Google starts the first run within 5 minutes.": "जुड़ गया। Google 5 मिनट के अंदर पहली बार चलाएगा।",
+  "Reconnect Google": "Google दोबारा जोड़ें",
+  "Use the same Apps Script project as before. A new project cannot open the files of the old one.": "पहले वाला ही Apps Script प्रोजेक्ट इस्तेमाल करें। नया प्रोजेक्ट पुराने की फ़ाइलें नहीं खोल सकता।",
+  "Open my projects": "मेरे प्रोजेक्ट खोलें",
+  "Open a new project": "नया प्रोजेक्ट खोलें",
+  "Copy the code": "कोड कॉपी करें",
+  "Copy the manifest": "मैनिफ़ेस्ट कॉपी करें",
+  "Open Apps Script with your Google account. If the editor looks cut off, choose “Desktop site” in the Chrome menu.": "अपने Google खाते से Apps Script खोलें। एडिटर कटा हुआ दिखे तो Chrome मेनू में “Desktop site” चुनें।",
+  "Copy the code. In Code.gs, select everything, paste, and save.": "कोड कॉपी करें। Code.gs में सब कुछ चुनें, पेस्ट करें और सेव करें।",
+  "Open Project Settings (the gear) and tick “Show \"appsscript.json\" manifest file in editor”.": "Project Settings (गियर) खोलें और “Show \"appsscript.json\" manifest file in editor” पर टिक करें।",
+  "Copy the manifest. In appsscript.json, select everything, paste, and save.": "मैनिफ़ेस्ट कॉपी करें। appsscript.json में सब कुछ चुनें, पेस्ट करें और सेव करें।",
+  "Tap Deploy, then Manage deployments. Tap the pencil, choose “New version”, then Deploy.": "Deploy दबाएँ, फिर Manage deployments। पेंसिल दबाएँ, “New version” चुनें, फिर Deploy दबाएँ।",
+  "Tap Deploy, then New deployment. Choose the type Web app. Keep “Execute as: Me” and “Anyone”. Tap Deploy and allow access.": "Deploy दबाएँ, फिर New deployment। प्रकार Web app चुनें। “Execute as: Me” और “Anyone” रहने दें। Deploy दबाएँ और अनुमति दें।",
+  "If Google says it has not verified the app: this is your own script. Tap Advanced, then continue to it.": "अगर Google कहे कि ऐप सत्यापित नहीं है: यह आपकी अपनी स्क्रिप्ट है। Advanced दबाएँ, फिर आगे बढ़ें।",
+  "Open the Web app URL that Google shows. It says “connected and running”.": "Google जो Web app URL दिखाए उसे खोलें। वहाँ “connected and running” लिखा होगा।",
+  "“Anyone” only means that this workspace can reach the script. It refuses every request without your workspace's signature.": "“Anyone” का मतलब सिर्फ़ यह है कि यह वर्कस्पेस स्क्रिप्ट तक पहुँच सके। वर्कस्पेस के हस्ताक्षर के बिना हर अनुरोध ठुकरा दिया जाता है।",
+  "Create my login": "मेरा लॉगिन बनाएँ",
+  "Sign in": "साइन इन करें",
+  "Set up your workspace": "अपना वर्कस्पेस सेट करें",
+  "Sign in to your workspace": "अपने वर्कस्पेस में साइन इन करें",
+  "Choose a passphrase of at least 12 characters. Save it in your password manager. It cannot be shown again.": "कम से कम 12 अक्षरों का पासफ़्रेज़ चुनें। इसे पासवर्ड मैनेजर में सेव करें। यह दोबारा नहीं दिखाया जा सकता।",
+  "The two passphrases are different.": "दोनों पासफ़्रेज़ अलग हैं।",
+  "Checking…": "जाँच हो रही है…",
+  "Passphrase": "पासफ़्रेज़",
+  "Repeat passphrase": "पासफ़्रेज़ दोबारा लिखें",
+  "Connect your Google account": "अपना Google खाता जोड़ें",
+  "The engine runs in your own Google account. It stores everything in your Drive and keeps working when your phone is off.": "इंजन आपके अपने Google खाते में चलता है। यह सब कुछ आपकी Drive में रखता है और फ़ोन बंद होने पर भी काम करता है।",
+  "Check connection": "कनेक्शन जाँचें",
+  "Not connected yet.": "अभी कनेक्ट नहीं हुआ।",
+  "This workspace waits for its owner. Open the setup link you received.": "यह वर्कस्पेस अपने मालिक का इंतज़ार कर रहा है। मिला हुआ सेटअप लिंक खोलें।",
+  "Try again": "फिर कोशिश करें",
+  "never": "कभी नहीं",
+  "Queued": "कतार में",
+  "Running": "चल रहा है",
+  "Paused": "रुका हुआ",
+  "Waiting for you": "आपका इंतज़ार",
+  "Done": "पूरा",
+  "Failed": "असफल",
+  "Cancelled": "रद्द",
+  "Tap again to confirm": "पक्का करने के लिए फिर टैप करें",
+  "For example: research free hosting options and save a report": "जैसे: मुफ़्त होस्टिंग विकल्प खोजें और रिपोर्ट सेव करें",
+  "Everything is stopped": "सब कुछ रुका हुआ है",
+  "Resume work": "काम फिर शुरू करें",
+  "Running on Google, even when your phone is off": "Google पर चल रहा है, फ़ोन बंद होने पर भी",
+  "Google has not run the schedule in the last 15 minutes": "पिछले 15 मिनट में Google ने शेड्यूल नहीं चलाया",
+  "Decide now": "अभी फ़ैसला करें",
+  "Give the AI a task": "AI को काम दें",
+  "Start": "शुरू करें",
+  "Write what should be done.": "लिखें कि क्या करना है।",
+  "It starts within 5 minutes and uses only free AI quota.": "यह 5 मिनट में शुरू होता है और सिर्फ़ मुफ़्त AI कोटा इस्तेमाल करता है।",
+  "Now": "अभी",
+  "Last scheduled run": "पिछला तय रन",
+  "Google run time today": "आज Google पर चलने का समय",
+  "Last backup": "पिछला बैकअप",
+  "Free AI quota today": "आज का मुफ़्त AI कोटा",
+  "Returns": "वापस मिलेगा",
+  "Manage providers": "प्रोवाइडर सँभालें",
+  "The last check of the Google engine failed": "Google इंजन की पिछली जाँच असफल रही",
+  "Emergency stop": "आपातकालीन रोक",
+  "Tasks": "काम",
+  "All": "सभी",
+  "Status": "स्थिति",
+  "No tasks here yet.": "यहाँ अभी कोई काम नहीं है।",
+  "Recurring work": "बार-बार होने वाले काम",
+  "Created by": "बनाने वाला",
+  "Updated": "अपडेट",
+  "Attempts": "कोशिशें",
+  "Next run": "अगला रन",
+  "Worker": "काम करने वाला",
+  "Result": "नतीजा",
+  "Checkpoints": "चेकपॉइंट",
+  "Input": "इनपुट",
+  "Refresh": "रीफ़्रेश",
+  "Cancel task": "काम रद्द करें",
+  "Run again": "फिर चलाएँ",
+  "Every": "हर",
+  "Last run": "पिछला रन",
+  "Off": "बंद",
+  "Turn off": "बंद करें",
+  "Turn on": "चालू करें",
+  "Approvals": "मंज़ूरी",
+  "Nothing is waiting for you.": "आपके लिए कुछ बाकी नहीं है।",
+  "Approve": "मंज़ूर करें",
+  "Deny": "मना करें",
+  "Expires": "समाप्ति",
+  "Projects": "प्रोजेक्ट",
+  "Agents may create branches and pull requests": "एजेंट ब्रांच और पुल रिक्वेस्ट बना सकते हैं",
+  "Back up to Drive every day": "हर दिन Drive में बैकअप लें",
+  "Settings": "सेटिंग",
+  "Rules for every agent": "हर एजेंट के लिए नियम",
+  "Save": "सेव करें",
+  "Saved": "सेव हो गया",
+  "No projects yet.": "अभी कोई प्रोजेक्ट नहीं है।",
+  "GitHub creates a private app for you. You choose which repositories it sees.": "GitHub आपके लिए एक निजी ऐप बनाता है। आप चुनते हैं कि वह कौन सी रिपॉज़िटरी देखे।",
+  "Connect GitHub": "GitHub जोड़ें",
+  "Add a repository": "रिपॉज़िटरी जोड़ें",
+  "Repository": "रिपॉज़िटरी",
+  "New projects are read-only until you allow changes.": "जब तक आप बदलाव की अनुमति न दें, नए प्रोजेक्ट सिर्फ़ पढ़े जा सकते हैं।",
+  "Add": "जोड़ें",
+  "Show my repositories": "मेरी रिपॉज़िटरी दिखाएँ",
+  "Browse files": "फ़ाइलें देखें",
+  "Open pull requests": "खुली पुल रिक्वेस्ट",
+  "None": "कोई नहीं",
+  "Folder": "फ़ोल्डर",
+  "This folder is empty.": "यह फ़ोल्डर खाली है।",
+  "Open in Google Drive": "Google Drive में खोलें",
+  "More": "और",
+  "Shared memory": "साझा मेमोरी",
+  "Backups": "बैकअप",
+  "AI providers": "AI प्रोवाइडर",
+  "Connect AI apps": "AI ऐप जोड़ें",
+  "GitHub, Telegram and Google Cloud": "GitHub, Telegram और Google Cloud",
+  "Activity log": "गतिविधि लॉग",
+  "Security log": "सुरक्षा लॉग",
+  "Sign out": "साइन आउट",
+  "Sign out everywhere": "हर जगह से साइन आउट",
+  "Delete": "मिटाएँ",
+  "Nothing saved yet.": "अभी कुछ सेव नहीं है।",
+  "Name": "नाम",
+  "Text": "टेक्स्ट",
+  "Back up now": "अभी बैकअप लें",
+  "Workspace": "वर्कस्पेस",
+  "Created": "बनाया गया",
+  "Checked": "जाँचा गया",
+  "not yet": "अभी नहीं",
+  "Size": "आकार",
+  "Check": "जाँचें",
+  "Restore": "वापस लाएँ",
+  "Restored to a new branch": "नई ब्रांच में वापस लाया गया",
+  "Restored": "वापस लाया गया",
+  "No backups yet. The first one runs with the schedule.": "अभी कोई बैकअप नहीं है। पहला बैकअप शेड्यूल के साथ चलेगा।",
+  "Only free quota is used. When it runs out, work pauses and continues after the reset.": "सिर्फ़ मुफ़्त कोटा इस्तेमाल होता है। ख़त्म होने पर काम रुकता है और रीसेट के बाद जारी रहता है।",
+  "Source": "स्रोत",
+  "Today": "आज",
+  "Add a key": "की (key) जोड़ें",
+  "API key": "API की",
+  "This key belongs to an account without billing, so it can never cost money.": "यह की ऐसे खाते की है जिसमें बिलिंग नहीं है, इसलिए इससे कभी पैसे नहीं कटेंगे।",
+  "Please confirm that no billing is linked.": "कृपया पुष्टि करें कि बिलिंग नहीं जुड़ी है।",
+  "Can work": "काम कर सकता है",
+  "Can only read": "सिर्फ़ पढ़ सकता है",
+  "Add this address as a remote MCP server or custom connector in Claude, ChatGPT or another MCP app. Then sign in and allow it.": "Claude, ChatGPT या किसी MCP ऐप में यह पता रिमोट MCP सर्वर या कस्टम कनेक्टर के रूप में जोड़ें। फिर साइन इन करके अनुमति दें।",
+  "Copy address": "पता कॉपी करें",
+  "Copied": "कॉपी हो गया",
+  "Create an API key": "API की बनाएँ",
+  "For tools without sign-in, such as command-line agents and scripts. Valid for 90 days.": "उन टूल के लिए जिनमें साइन इन नहीं है, जैसे कमांड-लाइन एजेंट और स्क्रिप्ट। 90 दिन तक मान्य।",
+  "Access": "पहुँच",
+  "Create": "बनाएँ",
+  "Copy it now. It is not shown again.": "अभी कॉपी करें। यह दोबारा नहीं दिखेगी।",
+  "Connected": "जुड़ा हुआ",
+  "last used": "पिछला उपयोग",
+  "Remove": "हटाएँ",
+  "No app is connected yet.": "अभी कोई ऐप नहीं जुड़ा है।",
+  "Services": "सेवाएँ",
+  "In Telegram, open @BotFather, send /newbot and copy the token it gives you.": "Telegram में @BotFather खोलें, /newbot भेजें और मिला हुआ टोकन कॉपी करें।",
+  "Bot token": "बॉट टोकन",
+  "Connect": "जोड़ें",
+  "Open the bot and tap Start": "बॉट खोलें और Start दबाएँ",
+  "Check now": "अभी जाँचें",
+  "Project": "प्रोजेक्ट",
+  "Billing": "बिलिंग",
+  "unknown": "पता नहीं",
+  "LINKED: costs are possible": "जुड़ी है: खर्च हो सकता है",
+  "not linked": "नहीं जुड़ी",
+  "Enabled services": "चालू सेवाएँ",
+  "Could cost money if billing is linked": "बिलिंग जुड़ी हो तो पैसे लग सकते हैं",
+  "Nothing today.": "आज कुछ नहीं।",
+  "This did not load": "यह लोड नहीं हुआ",
+  "Loading from Google…": "Google से लोड हो रहा है…",
+  "Home": "होम",
+  "Files": "फ़ाइलें"
+  };
+start();
