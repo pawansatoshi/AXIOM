@@ -6,7 +6,7 @@ Last update: 2026-12-23
 
 Everything is live. The engine runs in the owner's Google account since 2026-12-23, 17:18 IST: it stores its data in the real Drive, and Google starts it every five minutes without any device. The owner's 67 repositories, 12 of them private, are imported read-only.
 
-**Waiting for the owner:** one more read-only Google permission, so the engine can see whether billing is linked to the Cloud project (More, "Reconnect Google").
+Nothing is waiting for the owner. Optional: one more read-only Google permission would show whether billing is linked to the Cloud project. It means pasting the manifest again, and the owner asked on 2026-12-23 to leave the working Apps Script project alone, so do not ask for it. The engine cannot change anything in Google Cloud either way.
 
 ## Acceptance
 
@@ -27,7 +27,7 @@ Everything is live. The engine runs in the owner's Google account since 2026-12-
 | Recovery after interruption | Partly | The engine updated itself live. A crashed worker and a paused quota have only been tested automatically. |
 | Handover between agents | **Proven live** between two claims of one identity | [run 51331051951](https://github.com/pawansatoshi/AXIOM/actions/runs/51331051951): checkpoint kept, old claim refused |
 | Quota enforcement | Partly | Real use is counted: an idle run takes about 0.15 seconds of the 90 minutes a day. Reaching a limit has only been tested automatically. |
-| No spending | Proven for Cloudflare | Free plan confirmed, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Google's billing status waits for the permission above. |
+| No spending | Proven for Cloudflare | Free plan confirmed, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Google's billing status cannot be read. The engine has read-only access to Google Cloud, so it cannot cause costs there. |
 | Mobile dashboard, English and Hindi | Opened in Chromium at 360 px with a stand-in engine | not tried on the owner's phone |
 | Security and regression tests | Passing | "Test and publish build" workflow |
 | Setup and recovery documents | Written | recovery steps not carried out for real |
@@ -41,7 +41,7 @@ Everything is live. The engine runs in the owner's Google account since 2026-12-
 
 ## Next steps for whoever continues
 
-1. Read the newest "Live checks" run. The step "Google Cloud" fails until the owner grants the billing permission.
+1. Read the newest "Live checks" run. The step "Google Cloud" reports billing as "not permitted" on purpose.
 2. Give a repository write permission only when the owner asks. The system test needs none, and works in this repository only.
 3. Go on with [ROADMAP.md](ROADMAP.md).
 

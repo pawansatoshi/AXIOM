@@ -388,6 +388,11 @@ test('the system test uses Drive and GitHub, notices damage, and leaves nothing 
   assert.match(run({ id: 'c', name: 'CI', role: 'ci', repos: ['me/other'] }).error, /may not test this repository/);
   assert.equal(JSON.parse(run({ id: 'c', name: 'CI', role: 'ci', repos: ['me/app'] }).result).ok, true, 'the workspace repository may be tested by its own CI');
   g.engine.call('project_save', { id: 'app', can_branch: true, can_pr: true }, OWNER);
+  g.route('GET', /cloudbilling/, () => [403, { error: { message: 'Request had insufficient authentication scopes.' } }]);
+  r = JSON.parse(run(AGENT).result);
+  assert.equal(r.ok, true, 'the billing permission is optional');
+  assert.equal(r.steps[2].detail[0].billing_enabled, 'not permitted');
+  g.route('GET', /cloudbilling/, () => ({ billingEnabled: false }));
   g.zip[0].data = 'damaged';
   r = JSON.parse(run(AGENT).result);
   assert.equal(r.ok, false);
