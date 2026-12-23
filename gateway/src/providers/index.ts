@@ -3,7 +3,7 @@ import { AppError, type Env, type Json, type Principal } from "../types";
 import { audit, delSecret, delSetting, getSecret, getSetting, id, now, parse, putSecret, setSetting } from "../util";
 import { callTool } from "../engine";
 import { OWNER } from "../auth";
-import { SERVICES, api, info, providerOf, verified } from "./connect";
+import { SERVICES, api, info, providerOf, renew, verified } from "./connect";
 import type { Preview } from "./types";
 
 // Every tool call from MCP and REST enters here. Tools of connected services run in the gateway, all others in the Google engine.
@@ -45,7 +45,7 @@ async function connections(env: Env, who: Principal, check: boolean) {
   const services = await Promise.all(SERVICES.map(async (s) => {
     const i = await info(env, s), on = !!(await env.DB.prepare("SELECT 1 AS x FROM secrets WHERE name=?").bind(`oauth:${s.id}`).first());
     const mine = who.role === "owner" ? Object.keys(GRANTS) : who.grants;
-    const out: Json = { service: s.id, connected: on, you_may: mine.filter((g) => g.startsWith(`${s.id}:`)), problem: i?.error, access_ends: i?.ends_at ? new Date(i.ends_at).toISOString() : undefined };
+    const out: Json = { service: s.id, connected: on, you_may: mine.filter((g) => g.startsWith(`${s.id}:`)), problem: i?.error, access_ends: on ? (i?.ends_at ? new Date(i.ends_at).toISOString() : "no end date") : undefined, last_renewed: i?.renewed_at ? new Date(i.renewed_at).toISOString() : undefined };
     if (!on) out.connect_at = `${env.PUBLIC_ORIGIN}/connect/${providerOf(s.id).id}`;
     if (on && check) try { out.live_check = { ok: true, ...(await s.check(api(env, s))) }; await verified(env, s); out.problem = undefined; } catch (e) { out.live_check = { ok: false, message: (e as Error).message }; }
     return out;
@@ -57,9 +57,9 @@ async function connections(env: Env, who: Principal, check: boolean) {
 export async function drill(env: Env, who: Principal): Promise<Json> {
   if (await getSetting(env, "stopped")) throw new AppError(423, "stopped", "Emergency stop is active");
   const out: Json = {};
-  for (const s of SERVICES) if (s.drill) {
+  for (const s of SERVICES) {
     if (!(await getSecret(env, `oauth:${s.id}`))) { out[s.id] = "not connected"; continue; }
-    try { out[s.id] = await s.drill(api(env, s)); await audit(env, who.name, "drill", s.id); }
+    try { await renew(env, s); out[s.id] = { token_renewed: true, ...(await s.drill?.(api(env, s))) }; await audit(env, who.name, "drill", s.id); }
     catch (e) { await audit(env, who.name, "drill", s.id, "error", e instanceof AppError ? e.code : "internal"); throw e; }
   }
   return out;

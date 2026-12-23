@@ -139,19 +139,20 @@ async function services() {
   const ci = { authorization: 'Bearer ' + (await oidc(PROD)) };
   const tool = async (name, args = {}) => { const r = await post(`${PROD}/api/v1/tools/${name}`, args, ci); const j = await r.json(); assert.ok(r.ok, j.message); return j.result; };
   await step('production: public pages and closed Google setup', async () => {
-    assert.match(await (await fetch(PROD + '/privacy')).text(), /Limited Use/);
+    for (const [p, words] of [['/about', /Privacy Policy/], ['/privacy', /Limited Use/], ['/terms', /YouTube Terms of Service/]]) { const r = await fetch(PROD + p); assert.equal(r.status, 200); assert.match(await r.text(), words); }
     assert.match((await fetch(PROD + '/connect/google', { redirect: 'manual' })).headers.get('location'), /^\/login/);
   });
   // Real requests to YouTube and Gmail once the owner has connected them. Prints counts, never content.
   await step('production: connected services', async () => {
     const { services } = await tool('connection_status', { check: true });
     for (const s of services.filter((x) => x.connected)) assert.equal(s.live_check.ok, true, `${s.service}: ${s.live_check.message}`);
-    return services.map((s) => (s.connected ? { [s.service]: s.live_check } : `SKIP ${s.service}: not connected`));
+    for (const s of services) if (s.connected && s.access_ends !== 'no end date') { console.log(`WARN ${s.service}: Google ends this access at ${s.access_ends}`); assert.ok(Date.parse(s.access_ends) > Date.now() + 2 * 864e5, `${s.service} access ends within two days`); }
+    return services.map((s) => (s.connected ? { [s.service]: s.live_check, access_ends: s.access_ends } : `SKIP ${s.service}: not connected`));
   });
-  await step('production: Gmail draft, approval view and cleanup, nothing sent', async () => {
+  await step('production: real token renewal, Gmail draft, approval view and cleanup, nothing sent', async () => {
     const r = await post(PROD + '/api/v1/drill', {}, ci), j = await r.json();
     assert.equal(r.status, 200, j.message);
-    if (typeof j.result.gmail === 'object') assert.ok(Object.values(j.result.gmail).every((x) => x === true), JSON.stringify(j.result));
+    for (const v of Object.values(j.result)) if (typeof v === 'object') assert.ok(Object.values(v).every((x) => x === true), JSON.stringify(j.result));
     return j.result;
   });
 }

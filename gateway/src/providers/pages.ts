@@ -1,5 +1,5 @@
 import { AppError, type Env } from "../types";
-import { getSecret, getSetting, readBody, safeEqual } from "../util";
+import { getSecret, getSetting, readBody, safeEqual, setSetting } from "../util";
 import { session, type Session } from "../auth";
 import { esc, page } from "../html";
 import { PROVIDERS, api, callbackUrl, disconnect, finish, getClient, info, saveClient, start } from "./connect";
@@ -35,6 +35,12 @@ export async function providerPages(env: Env, req: Request, url: URL): Promise<R
   if (req.method === "POST") {
     const f = await formOf(req, s), svc = p.services.find((x) => x.id === f.get("service"));
     if (action === "client") { await saveClient(env, p, (f.get("client_id") ?? "").trim(), (f.get("client_secret") ?? "").trim()); return go(`${home}?done=client`); }
+    if (action === "proof") {
+      const v = (f.get("proof") ?? "").trim(), t = /content="([\w-]{20,100})"/.exec(v)?.[1] ?? /(google[\w-]{8,60}\.html)/.exec(v)?.[1] ?? /^[\w-]{20,100}$/.exec(v)?.[0];
+      if (!t) throw new AppError(400, "invalid_arguments", "Paste the HTML tag or the file name that Search Console shows");
+      await setSetting(env, "site_proof", t);
+      return go(`${home}?done=proof#permanent`);
+    }
     if (action === "disconnect" && svc) { await disconnect(env, p, svc); return go(home); }
   }
   return null;
@@ -47,7 +53,7 @@ async function overview(env: Env, p: Provider, s: Session, done: string | null):
     const off = `<form method="post" action="/connect/${p.id}/disconnect">${csrfField(s)}<input type="hidden" name="service" value="${x.id}"><button class="danger">Disconnect</button></form>`;
     return `<section class="card"><h2>${x.label}</h2>${on ? `<p class="state">Connected${i?.account ? `: ${esc(i.account)}` : ""}</p>` : `<p>${x.why}</p>`}
 ${i?.error ? `<p class="err">${esc(i.error)}</p>` : ""}
-${on && i?.ends_at ? `<p class="err">Google ends this access on ${when(i.ends_at)}, because your app is still in testing. Publish the app under Audience in Google Cloud, then reconnect.</p>` : ""}
+${on ? (i?.ends_at ? `<p class="err">Google ends this access on ${when(i.ends_at)}, because the app was in testing when you connected. <a href="#permanent">Make it permanent</a></p>` : `<p class="soft">This access has no end date.${i?.renewed_at ? ` Last renewed ${when(i.renewed_at)}.` : ""}</p>`) : ""}
 ${client ? `<div class="row"><a class="button" href="/connect/${p.id}/start?service=${x.id}">${on ? "Reconnect" : `Connect ${x.label}`}</a>${on ? off : ""}</div>` : ""}
 ${on && x.id === "youtube" ? `<p><a href="/connect/youtube/media-kit">Open your media kit</a></p>` : ""}</section>`;
   }));
@@ -59,9 +65,18 @@ ${on && x.id === "youtube" ? `<p><a href="/connect/youtube/media-kit">Open your 
   const steps = `<ol class="steps"><li>Open <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">your OAuth clients</a> and choose your existing project, then your <b>Web application</b> client.</li>
 <li>Under Authorized redirect URIs, add this address exactly:<pre class="code">${esc(callbackUrl(env, p))}</pre></li>
 <li>Tap <b>Add secret</b> and copy the new secret. It is shown only once. Save the client.</li><li>Enter the client ID and the new secret here.</li></ol>`;
-  return page("Connect Google", `${done === "client" ? `<p class="state">Saved. Now connect YouTube and Gmail.</p>` : done ? `<p class="state">Sign-in finished.</p>` : ""}
+  const temporary = (await Promise.all(p.services.map((x) => info(env, x)))).some((i) => i?.ends_at);
+  const at = (x: string) => `https://console.cloud.google.com/auth/${x}?project=${esc(client?.id.split("-")[0] ?? "")}`;
+  const value = (label: string, v: string) => `<p><span class="soft">${label}</span></p><pre class="code">${esc(v)}</pre>`;
+  const permanent = client ? `<details id="permanent"${temporary || done === "proof" ? " open" : ""}><summary>Make the access permanent</summary><ol class="steps">
+<li>Open <a href="${at("branding")}" target="_blank" rel="noopener">Branding</a>. Fill in the app name AXIOM, your support email and your contact email. Add the authorized domain first, then the three links, and save.${value("Authorized domain", new URL(env.PUBLIC_ORIGIN).host.split(".").slice(-3).join("."))}${value("Home page", `${env.PUBLIC_ORIGIN}/about`)}${value("Privacy policy", `${env.PUBLIC_ORIGIN}/privacy`)}${value("Terms of service", `${env.PUBLIC_ORIGIN}/terms`)}</li>
+<li>Open <a href="${at("audience")}" target="_blank" rel="noopener">Audience</a>, tap <b>Publish app</b> and confirm. The status must say “In production”.</li>
+<li>Come back here and tap Reconnect for YouTube, then for Gmail. This page must then say “This access has no end date”.</li></ol>
+<p>Only if Google asks you to prove that you own the site: in <a href="https://search.google.com/search-console/welcome" target="_blank" rel="noopener">Search Console</a> choose URL prefix, enter ${esc(env.PUBLIC_ORIGIN)}/ and choose HTML tag. Paste the tag here, then tap Verify there.</p>
+<form method="post" action="${`/connect/${p.id}/proof`}">${csrfField(s)}<label class="field"><span>HTML tag from Search Console</span><input type="text" name="proof" autocomplete="off" autocapitalize="off"></label><button class="quiet">Save</button></form></details>` : "";
+  return page("Connect Google", `${done === "client" ? `<p class="state">Saved. Now connect YouTube and Gmail.</p>` : done === "proof" ? `<p class="state">Saved. Now tap Verify in Search Console.</p>` : done ? `<p class="state">Sign-in finished.</p>` : ""}
 ${waiting ? `<a class="button wide" href="/connect/approvals">Decide now (${waiting})</a>` : ""}
-${client ? cards.join("") + `<details><summary>Replace the client secret</summary><p>Add a new secret in Google Cloud, save it here, check that YouTube and Gmail still work, then disable the old one in Google Cloud.</p>${save}</details>` : `<section class="card"><h2>1. Your Google client</h2>${steps}${save}</section>${cards.join("")}`}
+${client ? cards.join("") + permanent + `<details><summary>Replace the client secret</summary><p>Add a new secret in Google Cloud, save it here, check that YouTube and Gmail still work, then disable the old one in Google Cloud.</p>${save}</details>` : `<section class="card"><h2>1. Your Google client</h2>${steps}${save}</section>${cards.join("")}`}
 <section class="card"><h2>Connect an AI app</h2><p>Add this address as a custom connector or MCP server in Claude or ChatGPT, then sign in:</p><pre class="code">${esc(env.PUBLIC_ORIGIN)}/mcp</pre></section>
 <p><a href="/">Workspace</a> · <a href="/connect/approvals">Approvals</a></p>`);
 }
@@ -108,12 +123,50 @@ ${card("Top videos", k.top_videos.map((x: any) => [x.title, `${n(x.views)} views
 <p><a href="?days=${days}&amp;format=md">Markdown</a> · <a href="?days=${days}&amp;format=csv">CSV</a> · <a href="?days=28">28 days</a> · <a href="?days=90">90 days</a> · <a href="?days=365">1 year</a></p>`);
 }
 
-// Google asks for a public home page and privacy page before an OAuth app can leave testing.
-export const about = (env: Env) => page("AXIOM", `<p>AXIOM is a private workspace that connects its owner's own accounts to the AI apps that the owner chooses. It is used by one person and is not offered to the public.</p>
-<p>With the owner's consent it reads YouTube channel statistics, reads Gmail, and writes Gmail drafts. An email is sent only after the owner approves it.</p><p><a href="${env.PUBLIC_ORIGIN}/privacy">Privacy</a></p>`);
-export const privacy = (_env: Env) => page("AXIOM privacy", `<p>AXIOM is used only by its owner, with the owner's own accounts.</p>
-<h2>What it uses</h2><p>YouTube channel, video and audience statistics (read only). Gmail messages and drafts, to search, read, draft and, after approval, send mail.</p>
-<h2>Where it goes</h2><p>Data is fetched when the owner or an AI app the owner has allowed asks for it, and is returned to that app. AI apps handle it under their own terms. AXIOM keeps no copy of mail or statistics, except the text of an email that waits for approval, which is encrypted and deleted after the decision. Data is not sold, used for advertising, or used by AXIOM to train AI models.</p>
-<h2>What is stored</h2><p>Encrypted access tokens, and a log of which app used which tool and when, without the content.</p>
-<h2>Google user data</h2><p>AXIOM's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
-<h2>Removing access</h2><p>The owner can disconnect a service in AXIOM, or remove it at <a href="https://myaccount.google.com/connections">myaccount.google.com/connections</a>. Questions go to the support address on Google's consent page.</p>`);
+// Public pages. Google asks for them before an OAuth app can leave testing. They must describe what the code really does:
+// change them together with the services, the stored data and the log.
+const UPDATED = "23 December 2026";
+const LINKS = `<p><a href="/about">AXIOM</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Service</a></p>`;
+export const proofTag = async (env: Env) => { const t = await getSetting(env, "site_proof"); return t && !t.endsWith(".html") ? `<meta name="google-site-verification" content="${esc(t)}">` : ""; };
+/** Google Search Console asks for this file. Only the name the owner entered is answered, otherwise anyone could claim this site. */
+export async function siteProof(env: Env, name: string): Promise<Response> {
+  if ((await getSetting(env, "site_proof")) !== name) throw new AppError(404, "not_found", "Not found");
+  return new Response(`google-site-verification: ${name}`, { headers: { "content-type": "text/html; charset=utf-8" } });
+}
+export const about = async (env: Env) => page("AXIOM", `<p>AXIOM is a private workspace that connects its owner's own Google accounts to the AI apps that the owner chooses, such as ChatGPT and Claude.</p>
+<section class="card"><h2>What it does</h2><ul><li>Reads YouTube channel, video and audience statistics, and turns them into a media kit.</li><li>Searches and reads the owner's Gmail, and writes drafts.</li><li>Sends an email only after the owner has seen and approved that exact email.</li><li>Keeps the owner's tasks, notes and backups in the owner's Google Drive.</li></ul></section>
+<section class="card"><h2>Who can use it</h2><p>AXIOM is run by one person for their own accounts. There is no public sign-up.</p></section>
+<section class="card"><h2>How Google data is used</h2><p>Only to do what the owner asks. The <a href="/privacy">Privacy Policy</a> lists each permission, what is stored and how to remove access.</p></section>${LINKS}<p><a href="/">Owner sign-in</a></p>`, 200, "", "", await proofTag(env));
+
+export const privacy = async (env: Env) => page("AXIOM Privacy Policy", `<p class="soft">Last updated ${UPDATED}</p>
+<p>AXIOM is a private workspace at ${esc(new URL(env.PUBLIC_ORIGIN).host)}. One person, the owner, runs it and uses it with their own accounts. This policy explains what it does with data from Google and other services.</p>
+<h2>Google data it accesses</h2>
+<ul><li><b>YouTube</b> (youtube.readonly, yt-analytics.readonly): channel details, video details, and statistics such as views, countries, age groups, gender and devices. These are totals and never name a viewer.</li>
+<li><b>Gmail</b> (gmail.readonly, gmail.compose): messages and drafts, to search and read mail, write drafts, and send a draft after the owner approves it.</li>
+<li><b>Google Drive, Apps Script and Cloud</b>: a separate script in the owner's own Google account stores workspace files that it created itself, runs scheduled tasks, and reads which Cloud projects and services exist.</li></ul>
+<p>AXIOM uses YouTube API Services. By using them you are also covered by the <a href="https://policies.google.com/privacy">Google Privacy Policy</a>.</p>
+<h2>How it is used</h2><p>Data is fetched when the owner, or an AI app that the owner allowed, asks for it. It is used only to answer that request. It is not sold, not used for advertising, not used to judge creditworthiness, and not used by AXIOM to train AI models. No other person reads it.</p>
+<h2>Who receives it</h2><p>The answer goes to the AI app that asked, for example ChatGPT by OpenAI or Claude by Anthropic. The owner chooses which apps may connect, and separately for each app whether it may use YouTube, read Gmail or write drafts. Those apps handle the data under their own terms. The service runs on Cloudflare. No one else receives data, unless the law requires it.</p>
+<h2>What is stored</h2>
+<ul><li>Google access and refresh tokens and the OAuth client secret, encrypted with AES-256-GCM.</li>
+<li>The name of the connected YouTube channel and the address of the connected mailbox, and when each connection was made and checked.</li>
+<li>The text of an email that waits for approval, encrypted. It is deleted after the decision, or within about a day after it expires at three days.</li>
+<li>A log of which app used which tool and when, without content, kept for about 180 days.</li>
+<li>Whatever the owner or an allowed app chooses to save as a note, task or file. This is kept in the owner's Google Drive until it is deleted there.</li></ul>
+<p>Mail and YouTube statistics are otherwise not stored.</p>
+<h2>Security</h2><p>All connections are encrypted. Each app has its own identity, which the owner can remove at any time. Emails cannot be sent by an app without the owner's approval.</p>
+<h2>Google Limited Use</h2><p>AXIOM's use and transfer to any other app of information received from Google APIs will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+<h2>Removing access and data</h2><p>Disconnecting a service in AXIOM deletes its token at once. Access can also be removed in the <a href="https://myaccount.google.com/connections">Google Account settings</a>. Deleting the workspace deletes everything it stores.</p>
+<h2>Cookies</h2><p>One cookie keeps the owner signed in. There are no tracking or advertising cookies.</p>
+<h2>Changes and contact</h2><p>Changes are published on this page with a new date. Questions go to the support address shown on Google's consent screen for AXIOM.</p>${LINKS}`);
+
+export const terms = async (env: Env) => page("AXIOM Terms of Service", `<p class="soft">Last updated ${UPDATED}</p>
+<p>These terms apply to the use of AXIOM at ${esc(new URL(env.PUBLIC_ORIGIN).host)}.</p>
+<h2>Who may use it</h2><p>AXIOM is a private service, run by its owner for their own accounts. Only the owner, and apps the owner has allowed, may use it. There is no public offer, no price and no subscription.</p>
+<h2>What it does</h2><p>It passes requests from allowed AI apps to services the owner has connected, such as YouTube and Gmail, and returns the answers. It sends an email only after the owner approves it.</p>
+<h2>Rules</h2><p>Do not try to get in without permission, get around its limits or approvals, disturb it, or use it to break the law or to send unwanted mail.</p>
+<h2>Services of others</h2><p>AXIOM uses YouTube API Services. By using its YouTube features you agree to the <a href="https://www.youtube.com/t/terms">YouTube Terms of Service</a>. Gmail and other Google services are covered by the <a href="https://policies.google.com/terms">Google Terms of Service</a>. The AI apps have their own terms. AXIOM is not made or endorsed by Google, OpenAI or Anthropic.</p>
+<h2>AI answers</h2><p>AI apps can make mistakes. Check important numbers, and read every email before you approve it.</p>
+<h2>No guarantee</h2><p>AXIOM is provided as it is. It may be changed, interrupted or ended at any time. As far as the law allows, its owner is not liable for losses that come from using it.</p>
+<h2>Ending use</h2><p>The owner can remove any app or connection at any time. The <a href="/privacy">Privacy Policy</a> explains what is deleted.</p>
+<h2>Changes and contact</h2><p>Changes are published on this page with a new date. Questions go to the support address shown on Google's consent screen for AXIOM.</p>${LINKS}`);

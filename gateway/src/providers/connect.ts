@@ -1,6 +1,8 @@
 import { AppError, type Env, type Json } from "../types";
 import { audit, b64url, delSecret, delSetting, getSecret, getSetting, now, parse, putSecret, random, readBody, safeEqual, setSetting, sha256, utf8 } from "../util";
 import { outbound } from "../policy";
+import { callTool } from "../engine";
+import { OWNER } from "../auth";
 import { google } from "./google";
 import type { Api, Provider, Service } from "./types";
 
@@ -13,7 +15,8 @@ export const callbackUrl = (env: Env, p: Provider) => `${env.PUBLIC_ORIGIN}/conn
 interface Client { id: string; secret: string }
 interface Tokens { refresh: string; access: string; access_until: number }
 /** Facts that may be shown. Tokens are only ever in the encrypted store. */
-export interface Info { account?: string; connected_at?: number; /** Set when the provider itself limits the consent, as Google does for apps in testing. */ ends_at?: number; error?: string }
+export interface Info { account?: string; connected_at?: number; /** Set when the provider itself limits the consent, as Google does for apps in testing. */ ends_at?: number; error?: string;
+  /** Written by the regular check. */ checked_at?: number; renewed_at?: number; fails?: number; warned_at?: number }
 export const getClient = async (env: Env, p: Provider) => parse<Client | null>(await getSecret(env, `client:${p.id}`), null);
 export const info = async (env: Env, s: Service) => parse<Info | null>(await getSetting(env, `service:${s.id}`), null);
 const saveInfo = (env: Env, s: Service, i: Info) => setSetting(env, `service:${s.id}`, JSON.stringify(i));
@@ -84,6 +87,13 @@ export async function disconnect(env: Env, p: Provider, s: Service): Promise<voi
   await audit(env, "owner", "service_disconnected", s.id, "ok", others ? "removed here" : "revoked");
 }
 
+/** The owner hears of a problem through Telegram, if connected. The dashboard and the setup page always show it. */
+async function alert(env: Env, text: string): Promise<void> {
+  if (await getSecret(env, "engine")) await callTool(env, OWNER, "notify", { text }).catch(() => null);
+}
+/** True while the stored token is still the one a renewal started with. The owner may have reconnected meanwhile. */
+const unchanged = async (env: Env, s: Service, t: Tokens) => parse<Tokens | null>(await getSecret(env, `oauth:${s.id}`), null)?.refresh === t.refresh;
+
 async function accessToken(env: Env, p: Provider, s: Service, fresh: boolean): Promise<string> {
   const page = `${env.PUBLIC_ORIGIN}/connect/${p.id}`;
   const t = parse<Tokens | null>(await getSecret(env, `oauth:${s.id}`), null);
@@ -91,17 +101,21 @@ async function accessToken(env: Env, p: Provider, s: Service, fresh: boolean): P
   if (!fresh && t.access_until > now() + 60000) return t.access;
   const c = await getClient(env, p);
   if (!c) throw new AppError(424, "not_connected", `The ${p.label} client is missing. The owner can add it at ${page}`);
-  const { status, body } = await tokenRequest(p, c, { grant_type: "refresh_token", refresh_token: t.refresh });
+  const ask = () => tokenRequest(p, c, { grant_type: "refresh_token", refresh_token: t.refresh });
+  let { status, body } = await ask();
+  if (status >= 500) ({ status, body } = await ask());
   if (body.error === "invalid_grant") {
+    if (!(await unchanged(env, s, t))) return accessToken(env, p, s, false);
     await delSecret(env, `oauth:${s.id}`);
     const error = `${p.label} ended this connection. The owner can reconnect ${s.label} at ${page}`;
     await saveInfo(env, s, { ...(await info(env, s)), error });
     await audit(env, p.id, "service_expired", s.id, "error");
+    await alert(env, error);
     throw new AppError(424, "not_connected", error);
   }
   if (body.error === "invalid_client" || body.error === "unauthorized_client") throw new AppError(424, "invalid_client", `${p.label} no longer accepts the stored client secret. The owner can enter the new one at ${page}`);
   if (status !== 200 || !body.access_token) throw new AppError(502, "provider_error", `${p.label} did not renew the access (HTTP ${status})`);
-  await putSecret(env, `oauth:${s.id}`, JSON.stringify({ refresh: body.refresh_token ?? t.refresh, access: body.access_token, access_until: now() + Number(body.expires_in ?? 0) * 1000 } satisfies Tokens));
+  if (await unchanged(env, s, t)) await putSecret(env, `oauth:${s.id}`, JSON.stringify({ refresh: body.refresh_token ?? t.refresh, access: body.access_token, access_until: now() + Number(body.expires_in ?? 0) * 1000 } satisfies Tokens));
   return body.access_token;
 }
 
@@ -122,6 +136,42 @@ export function api(env: Env, s: Service): Api {
     }
   };
 }
+/** Forces a real renewal and a real request with the new token. */
+export async function renew(env: Env, s: Service): Promise<void> {
+  await accessToken(env, providerOf(s.id), s, true);
+  await s.account(api(env, s));
+}
+const CHECK_MS = 6 * 3600000, RETRY_MS = 1800000, WARN_MS = 3 * 86400000;
+/**
+ * Every six hours: renews each connection, so that problems show before an app needs it, and so that Google never
+ * counts a token as unused. A temporary failure keeps the token and is tried again after half an hour.
+ */
+export async function monitor(env: Env): Promise<void> {
+  for (const s of SERVICES) {
+    const i = await info(env, s);
+    if (!i?.connected_at || !(await getSecret(env, `oauth:${s.id}`))) continue;
+    if (now() - (i.checked_at ?? 0) < (i.fails ? RETRY_MS : CHECK_MS)) continue;
+    let result: Info;
+    try { await renew(env, s); result = { checked_at: now(), renewed_at: now(), fails: 0, error: undefined }; }
+    catch (e) {
+      const fails = (i.fails ?? 0) + 1;
+      result = { checked_at: now(), fails, error: (e as Error).message.slice(0, 600) };
+      if (fails === 1) await audit(env, "monitor", "service_check", s.id, "error", e instanceof AppError ? e.code : "internal");
+      if (fails === 3) await alert(env, `${s.label} has failed three checks in a row: ${result.error}`);
+    }
+    if (i.ends_at && i.ends_at - now() < WARN_MS && now() - (i.warned_at ?? 0) > 86400000) {
+      result.warned_at = now();
+      await audit(env, "monitor", "access_ending", s.id, "warning", new Date(i.ends_at).toISOString());
+      await alert(env, `${s.label} access ends on ${new Date(i.ends_at).toISOString().slice(0, 16).replace("T", " ")} UTC. Reconnect at ${env.PUBLIC_ORIGIN}/connect/${providerOf(s.id).id}`);
+    }
+    // A reconnection during the check wrote newer facts, which stay.
+    const latest = await info(env, s);
+    if (latest?.connected_at === i.connected_at) await saveInfo(env, s, { ...latest, ...result });
+  }
+}
+/** For the dashboard. */
+export const summary = (env: Env) => Promise.all(SERVICES.map(async (s) => { const i = await info(env, s); return { id: s.id, label: s.label, connected: !!i?.connected_at && !!(await getSecret(env, `oauth:${s.id}`)), problem: i?.error, ends_at: i?.ends_at, page: `/connect/${providerOf(s.id).id}` }; }));
+
 /** Clears an old error once a call works again. */
 export async function verified(env: Env, s: Service): Promise<void> {
   const i = await info(env, s);

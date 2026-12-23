@@ -5,7 +5,8 @@ import { OWNER, authState, bearer, claim, createPrincipal, issueCode, login, log
 import { authorize, register, resourceMetadata, revoke, serverMetadata, token } from "./oauth";
 import { cleanup, engineAI, pair, watchdog } from "./engine";
 import { cleanupApprovals, dispatch, drill, openApprovals } from "./providers/index";
-import { about, approvalsPage, mediaKitFile, privacy, providerPages } from "./providers/pages";
+import { monitor, summary } from "./providers/connect";
+import { about, approvalsPage, mediaKitFile, privacy, providerPages, proofTag, siteProof, terms } from "./providers/pages";
 import { engineCode, engineFiles, githubCallback, githubStart, telegramConnect, telegramWebhook } from "./connect";
 import { mcp, originAllowed, toolList, VERSION } from "./mcp";
 import { adapter, openapi } from "./openapi";
@@ -42,6 +43,8 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
 
   if (is("GET", "/about")) return about(env);
   if (is("GET", "/privacy")) return privacy(env);
+  if (is("GET", "/terms")) return terms(env);
+  if (req.method === "GET" && /^\/google[\w-]+\.html$/.test(p)) return siteProof(env, p.slice(1));
   if (p === "/connect/approvals") return approvalsPage(env, req);
   if (is("GET", "/connect/youtube/media-kit")) return mediaKitFile(env, req, url);
   if (p.startsWith("/connect/")) { const r = await providerPages(env, req, url); if (r) return r; }
@@ -57,7 +60,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   if (p.startsWith("/api/auth/")) return authRoutes(req, env, p, ip);
   if (p.startsWith("/api/owner/")) { await requireSession(env, req); return ownerRoutes(req, env, p, url); }
   if (p.startsWith("/api/v1/") || p === "/openapi.json") return apiRoutes(req, env, p, url);
-  if (req.method === "GET" || req.method === "HEAD") { const a = asset(p, req); if (a) return a; }
+  if (req.method === "GET" || req.method === "HEAD") { const a = asset(p, req, p === "/" ? await proofTag(env) : ""); if (a) return a; }
   throw new AppError(404, "not_found", "Not found");
 }
 
@@ -82,7 +85,7 @@ async function ownerRoutes(req: Request, env: Env, p: string, url: URL): Promise
   const post = req.method === "POST";
   if (p === "/api/owner/overview") return json({
     version: VERSION, mcp_url: `${env.PUBLIC_ORIGIN}/mcp`, openapi_url: `${env.PUBLIC_ORIGIN}/openapi.json`,
-    engine: parse(await getSetting(env, "engine_info"), null), watchdog: parse(await getSetting(env, "watchdog"), null), gateway_approvals: (await openApprovals(env)).length, workers_ai: await aiUsage(env),
+    engine: parse(await getSetting(env, "engine_info"), null), watchdog: parse(await getSetting(env, "watchdog"), null), services: await summary(env), gateway_approvals: (await openApprovals(env)).length, workers_ai: await aiUsage(env),
     identities: (await env.DB.prepare("SELECT id,name,kind,role,repos,grants,disabled,created_at,last_used_at,expires_at FROM principals ORDER BY created_at DESC LIMIT 100").all()).results,
   });
   if (p === "/api/owner/audit") return json({ entries: (await env.DB.prepare("SELECT ts,actor,action,target,outcome,detail FROM audit ORDER BY id DESC LIMIT 200").all()).results });
@@ -152,6 +155,7 @@ export default {
   async scheduled(_c: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil((async () => {
       await watchdog(env);
+      await monitor(env).catch((e) => console.error("monitor", (e as Error).message));
       if ((await getSetting(env, "cleaned")) !== day()) { await setSetting(env, "cleaned", day()); await cleanup(env); await cleanupApprovals(env); }
     })());
   },

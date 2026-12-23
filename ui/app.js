@@ -88,6 +88,7 @@ const PAGES = {
     return [
       s.emergency_stop ? card(h('h2', {}, t('Everything is stopped')), h('p', {}, when(s.emergency_stop.at) + ' · ' + s.emergency_stop.by), act(t('Resume work'), async () => { await tool('emergency_resume'); refresh(); }))
         : h('p', { class: 'state ' + (s.scheduler.healthy ? 'good' : 'warn') }, s.scheduler.healthy ? t('Running on Google, even when your phone is off') : t('Google has not run the schedule in the last 15 minutes')),
+      ...o.services.filter((x) => x.problem || (x.connected && x.ends_at && x.ends_at < Date.now() + 3 * 864e5)).map((x) => h('p', { class: 'err' }, x.label + ': ' + (x.problem || t('access ends') + ' ' + when(x.ends_at)) + ' ', h('a', { href: x.page }, t('Open')))),
       o.gateway_approvals > 0 && h('a', { class: 'button wide', href: '/connect/approvals' }, t('Emails waiting for you') + ' (' + o.gateway_approvals + ')'),
       s.approvals_waiting > 0 && h('a', { class: 'button wide', href: '#approvals' }, t('Decide now') + ' (' + s.approvals_waiting + ')'),
       card(h('h2', {}, t('Give the AI a task')), goal, act(t('Start'), async () => {
@@ -282,6 +283,7 @@ async function start() {
 
 const HI = {
   "Open": "खोलें",
+  "access ends": "पहुँच समाप्त होगी",
   "Emails waiting for you": "आपकी मंज़ूरी का इंतज़ार करते ईमेल",
   "These work without the steps below.": "ये नीचे दिए चरणों के बिना भी काम करते हैं।",
   "YouTube: see channel and audience numbers": "YouTube: चैनल और दर्शकों के आँकड़े देखना",

@@ -22,6 +22,7 @@ async function fakeGoogle(req) {
   const u = new URL(req.url), body = req.method === 'POST' ? await req.text() : '';
   if (u.href === 'https://oauth2.googleapis.com/revoke') { G.revoked.push(new URLSearchParams(body).get('token')); return R.json({}); }
   if (u.href === 'https://oauth2.googleapis.com/token') {
+    if (G.down) return new R('', { status: 503 });
     const p = new URLSearchParams(body);
     if (p.get('client_id') !== CLIENT || !G.secrets.has(p.get('client_secret'))) return R.json({ error: 'invalid_client' }, { status: 401 });
     const give = (scope, refresh) => { const access = 'ya29.' + ++G.n; G.access.set(access, scope); return R.json({ access_token: access, expires_in: G.ttl, scope, token_type: 'Bearer', ...refresh }); };
@@ -97,6 +98,7 @@ test('the setup pages need the owner, and the public pages do not', async () => 
   assert.equal((await f('/connect/google/callback?state=x&code=y')).status, 401);
   assert.equal((await f('/about')).status, 200);
   assert.match(await (await f('/privacy')).text(), /Limited Use/);
+  assert.match(await (await f('/terms')).text(), /YouTube Terms of Service/);
   assert.equal((await send('/connect/google/client', { csrf: 'x', client_id: CLIENT, client_secret: SECRET })).status, 403);
 });
 
@@ -122,7 +124,7 @@ test('sign-in: least scopes, PKCE, one use, bound to the session, and every perm
   const part = await consent('gmail', { scope: 'https://www.googleapis.com/auth/gmail.readonly' });
   assert.match((await page(part.back)).html, /every box/);
   await page((await consent('gmail', { testing: true })).back);
-  assert.match((await page('/connect/google')).html, /still in testing/);
+  assert.match((await page('/connect/google')).html, /was in testing when you connected/);
 });
 
 test('an app gets only the services the owner ticked for it', async () => {
@@ -215,7 +217,8 @@ test('the live drill proves drafting without sending or leaving anything, and ap
   const before = G.drafts.size, sent = G.sent.length;
   assert.equal((await postJson('/api/v1/drill', {}, { authorization: 'Bearer ' + (await key('app', ['gmail:draft'])) })).status, 403);
   const r = (await (await postJson('/api/v1/drill', {}, { cookie, 'x-csrf': csrf })).json()).result;
-  assert.deepEqual(r.gmail, { draft_created: true, shown_exactly: true, subject_kept: true, changed_draft_refused: true });
+  assert.deepEqual(r.youtube, { token_renewed: true });
+  assert.deepEqual(r.gmail, { token_renewed: true, draft_created: true, shown_exactly: true, subject_kept: true, changed_draft_refused: true });
   assert.deepEqual([G.drafts.size, G.sent.length], [before, sent]);
 });
 
@@ -249,6 +252,40 @@ test('tokens renew by themselves, and problems say what to do', async () => {
   assert.match((await page('/connect/google')).html, /ended this connection/);
   await page((await consent('youtube')).back);
   assert.equal((await tool('youtube_overview')).status, 200);
+});
+
+const cron = async () => { await (await mf.getWorker()).scheduled({ cron: '*/10 * * * *' }); await new Promise((r) => setTimeout(r, 400)); };
+const stored = async (id) => JSON.parse(await db.prepare('SELECT value FROM settings WHERE key=?').bind('service:' + id).first('value'));
+const patch = async (id, over) => db.prepare('UPDATE settings SET value=? WHERE key=?').bind(JSON.stringify({ ...(await stored(id)), ...over }), 'service:' + id).run();
+test('the regular check renews tokens, survives outages, warns before access ends and reports a lost consent', async () => {
+  const n = G.access.size;
+  await cron();
+  const a = await stored('youtube');
+  assert.ok(G.access.size > n && a.renewed_at && !a.error, 'renewed for real');
+  assert.match((await page('/connect/google')).html, /no end date\. Last renewed/);
+  await cron(); assert.equal((await stored('youtube')).checked_at, a.checked_at, 'not at every tick');
+  await patch('youtube', { checked_at: 1 }); G.down = true; await cron(); G.down = false;
+  const b = await stored('youtube');
+  assert.deepEqual([b.fails, /HTTP 503/.test(b.error)], [1, true]);
+  await patch('youtube', { checked_at: Date.now() - 3600000, ends_at: Date.now() + 86400000 }); await cron();
+  const c = await stored('youtube');
+  assert.deepEqual([c.fails, c.error, c.warned_at > 0], [0, undefined, true], 'recovers by itself');
+  assert.match(JSON.stringify((await db.prepare("SELECT * FROM audit WHERE action='access_ending'").all()).results), /youtube/);
+  await page((await consent('youtube')).back);
+  assert.equal((await stored('youtube')).ends_at, undefined, 'reconnecting a published app has no end date');
+  G.refresh.clear(); await patch('youtube', { checked_at: 1 }); await cron();
+  assert.match((await stored('youtube')).error, /reconnect YouTube at/);
+  await page((await consent('youtube')).back);
+});
+
+test('site ownership: only the value the owner entered is shown', async () => {
+  assert.equal((await f('/google123456789abc.html')).status, 404);
+  assert.equal((await send('/connect/google/proof', { proof: '<script>' })).status, 400);
+  await send('/connect/google/proof', { proof: '<meta name="google-site-verification" content="abcDEF_123-abcDEF_123-abc" />' });
+  for (const p of ['/', '/about']) assert.match(await (await f(p)).text(), /<meta name="google-site-verification" content="abcDEF_123-abcDEF_123-abc">/);
+  await send('/connect/google/proof', { proof: 'google123456789abc.html' });
+  assert.equal(await (await f('/google123456789abc.html')).text(), 'google-site-verification: google123456789abc.html');
+  assert.equal((await f('/google123456789abd.html')).status, 404);
 });
 
 test('disconnecting forgets the token, and the last one is revoked at Google', async () => {
