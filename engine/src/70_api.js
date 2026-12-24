@@ -57,8 +57,14 @@ function setup(config, url) {
 }
 function ensureTrigger() {
   const mine = ScriptApp.getProjectTriggers().filter((t) => t.getHandlerFunction() === 'onSchedule');
-  mine.slice(1).forEach((t) => ScriptApp.deleteTrigger(t));
-  if (!mine.length) ScriptApp.newTrigger('onSchedule').timeBased().everyMinutes(5).create();
+  // Migrate existing five-minute triggers once; create first so failure preserves the old schedule.
+  if (!mine.length || props().getProperty('scheduler:interval') !== '1') {
+    ScriptApp.newTrigger('onSchedule').timeBased().everyMinutes(1).create();
+    mine.forEach((t) => ScriptApp.deleteTrigger(t));
+    props().setProperty('scheduler:interval', '1');
+  } else {
+    mine.slice(1).forEach((t) => ScriptApp.deleteTrigger(t));
+  }
   return mine.length > 0;
 }
 

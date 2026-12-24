@@ -12,11 +12,24 @@ test('setup creates the Drive folders, one trigger and the default schedules, an
   const g = makeGoogle().install();
   g.engine.setup(g.config, null);
   assert.equal(g.triggers.length, 1);
-  assert.equal(g.triggers[0].every, 5);
+  assert.equal(g.triggers[0].every, 1);
   assert.equal([...g.files.values()].filter((f) => f.name === 'AI Autonomous Workspace').length, 1);
   assert.equal([...g.files.values()].filter((f) => f.mimeType.endsWith('folder')).length, 11);
   assert.deepEqual(Object.keys(g.engine.readState().schedules).sort(), ['cloud-monitor', 'daily-report', 'project-memory', 'repo-backup', 'repo-schedules', 'repo-sync', 'self-test', 'state-backup']);
   assert.match(g.key, /^[0-9a-f]{64}$/);
+});
+
+test('legacy five-minute trigger is migrated once without duplicates', () => {
+  const g = makeGoogle().install();
+  g.triggers.splice(0, g.triggers.length, {getHandlerFunction: () => 'onSchedule', every: 5});
+  g.props.delete('scheduler:interval');
+  g.engine.setup(g.config, null);
+  assert.equal(g.triggers.length, 1);
+  assert.equal(g.triggers[0].every, 1);
+  const trigger = g.triggers[0];
+  g.engine.setup(g.config, null);
+  assert.equal(g.triggers.length, 1);
+  assert.equal(g.triggers[0], trigger);
 });
 
 test('scheduled work runs from the trigger alone and writes its results to Drive', () => {
