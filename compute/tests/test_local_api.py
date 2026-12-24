@@ -24,6 +24,10 @@ class LocalApiTests(unittest.TestCase):
                     with urllib.request.urlopen(req,timeout=5) as response:
                         return response.status,json.load(response)
                 try:
+                    with urllib.request.urlopen(base+"/",timeout=5) as page:
+                        self.assertEqual(page.status,200)
+                        self.assertEqual(page.headers["X-Frame-Options"],"DENY")
+                        self.assertIn(b"AXIOM Local Studio",page.read())
                     with self.assertRaises(urllib.error.HTTPError) as e:
                         call("/tasks",auth=False)
                     self.assertEqual(e.exception.code,401)
