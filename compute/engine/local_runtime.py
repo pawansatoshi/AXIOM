@@ -19,9 +19,12 @@ def main():
     stop=threading.Event()
     token=os.environ.get("AXIOM_LOCAL_API_TOKEN","")
     with HTTPServer(("127.0.0.1",a.port),handler(Queue(project),token)) as server:
+        errors=[]
         def worker():
             try:
                 serve(project,a.model,stop)
+            except Exception as exc:
+                errors.append(exc)
             finally:
                 stop.set()
         thread=threading.Thread(target=worker,daemon=True)
@@ -37,6 +40,8 @@ def main():
             thread.join(125)
         if thread.is_alive():
             raise RuntimeError("worker did not stop within inference timeout")
+        if errors:
+            raise RuntimeError("local scheduler failed") from errors[0]
 
 if __name__=="__main__":
     main()
