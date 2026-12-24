@@ -14,7 +14,7 @@ const db = await mf.getD1Database('DB');
 for (const s of ['0001_init', '0002_providers'].map((f) => readFileSync(`gateway/migrations/${f}.sql`, 'utf8')).join('\n').replace(/^--.*$/gm, '').split(/;\s*\n(?!SELECT)/).map((x) => x.trim().replace(/;$/, '')).filter(Boolean)) await db.prepare(s).run();
 await db.prepare('INSERT INTO settings VALUES (?,?,?)').bind('claim', JSON.stringify({ hash: crypto.createHash('sha256').update('c0de').digest('hex'), expires: Date.now() + 1e6 }), 1).run();
 const b = await chromium.launch();
-const ctx = await b.newContext({ viewport: { width: 360, height: 720 }, deviceScaleFactor: 1, permissions: ['clipboard-read', 'clipboard-write'] });
+const ctx = await b.newContext({ viewport: { width: 360, height: 720 }, deviceScaleFactor: Number(process.env.SCALE || 1), serviceWorkers: 'block', permissions: ['clipboard-read', 'clipboard-write'] });
 const page = await ctx.newPage();
 page.on('console', (m) => m.type() === 'error' && console.log('console:', m.text())); page.on('pageerror', (e) => console.log('pageerror:', e.message));
 await ctx.route('**/*', async (route) => {

@@ -22,14 +22,27 @@ export function build() {
   writeFileSync(new URL('dist/engine.json', root), JSON.stringify(engine));
   return engine;
 }
+/** The files of the app. Their common hash is part of their address, so a phone loads each version once. */
+export function uiFiles() {
+  const small = (code, loader) => transformSync(code, { minify: true, loader, target: 'es2022', charset: 'utf8', legalComments: 'none' }).code.trim();
+  const know = existsSync(new URL('shared/knowledge.js', root)) ? read('shared/knowledge.js').replace(/^export /gm, '') + '\nreturn { solve: knowSolve, topic: knowTopic };' : 'return null;';
+  const out = {
+    app: small(['app', 'chat', 'studio'].map((f) => read('ui/' + f + '.js')).join('\n') + '\nstart();\n', 'js'),
+    know: small('var know = (function () {' + know + '\n})();', 'js'), css: small(read('ui/app.css'), 'css'), icon: read('ui/icon.svg').trim(), manifest: read('ui/manifest.json').trim(), sw: read('ui/sw.js'),
+  };
+  out.hash = createHash('sha256').update(Object.values(out).join('\0')).digest('hex').slice(0, 12);
+  out.sw = small(out.sw.replace(/__HASH__/g, out.hash), 'js');
+  return out;
+}
 /** Bundles the gateway into one module. */
 export async function buildGateway() {
   build();
   const { build: bundle } = await import('esbuild');
+  const files = uiFiles();
   const r = await bundle({
     entryPoints: [new URL('gateway/src/index.ts', root).pathname], outfile: new URL('dist/gateway.js', root).pathname,
     bundle: true, format: 'esm', target: 'es2024', minify: true, loader: { '.gs': 'text' }, legalComments: 'none', metafile: true,
-    plugins: [{ name: 'ui', setup(b) { b.onResolve({ filter: /ui\/app\.txt$/ }, () => ({ path: new URL('ui/app.js', root).pathname, namespace: 'ui' })); b.onLoad({ filter: /.*/, namespace: 'ui' }, (a) => ({ contents: readFileSync(a.path, 'utf8'), loader: 'text' })); } }],
+    plugins: [{ name: 'ui', setup(b) { b.onResolve({ filter: /ui\/\w+\.txt$/ }, (a) => ({ path: /(\w+)\.txt$/.exec(a.path)[1], namespace: 'ui' })); b.onLoad({ filter: /.*/, namespace: 'ui' }, (a) => ({ contents: files[a.path], loader: 'text' })); } }],
   });
   return Object.values(r.metafile.outputs)[0].bytes;
 }

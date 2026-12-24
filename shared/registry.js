@@ -89,6 +89,8 @@ export const TOOLS = [
   t('backup_verify', 'Download a backup and check it against its recorded SHA-256.', 'google:read', { id: str('Backup id', ID) }, ['id']),
   t('backup_restore', 'Restore a backup. A state backup replaces tasks, schedules, projects and memory after saving a safety copy. A repository backup is restored to a new branch, never over an existing one.', 'admin', { id: str('Backup id', ID) }, ['id'], O),
 
+  t('workspace_export', 'Everything needed to continue without this engine: tasks, schedules, projects and memory, or the given chats. It holds no credentials.', 'admin', { chats: list('Chat ids. Then only these chats are returned.', { type: 'string', maxLength: 100, pattern: '^[A-Za-z0-9_-]+$' }, 20) }, [], { owner: true }),
+
   // Google Cloud and optional Workspace services
   t('cloud_overview', 'Google Cloud projects, enabled services and billing status. Read-only.', 'google:read', { project_id: str('Cloud project id', { maxLength: 60, pattern: '^[a-z0-9:.-]+$' }) }),
   t('calendar_list', 'Upcoming events in the owner\'s main calendar.', 'google:read', { days: int('Days ahead', 1, 60) }),

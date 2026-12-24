@@ -212,6 +212,12 @@ function refreshChat(id) {
 }
 
 Object.assign(TOOL, {
+  workspace_export(a) {
+    if (a.chats) return { chats: Object.fromEntries(a.chats.map((id) => [id, readChat(id)])) };
+    const memory = {};
+    Drive_.list('memory', 200).filter((f) => /\.json$/.test(f.name)).forEach((f) => { memory[f.name.slice(0, -5)] = JSON.parse(Drive_.read(f.id)); });
+    return { created: iso(), state: readState(), memory, chat_ids: Object.keys(Docs_.read(CHAT_INDEX, {})) };
+  },
   research_find: (a) => researchFind(a),
   chat_list(a) {
     const ix = Docs_.read(CHAT_INDEX, {});
