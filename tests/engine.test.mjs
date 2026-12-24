@@ -22,7 +22,7 @@ test('setup creates the Drive folders, one trigger and the default schedules, an
 test('legacy five-minute trigger is migrated once without duplicates', () => {
   const g = makeGoogle().install();
   g.triggers.splice(0, g.triggers.length, {getHandlerFunction: () => 'onSchedule', every: 5});
-  g.engine.props().deleteProperty('scheduler:interval');
+  g.props.delete('scheduler:interval');
   g.engine.setup(g.config, null);
   assert.equal(g.triggers.length, 1);
   assert.equal(g.triggers[0].every, 1);
