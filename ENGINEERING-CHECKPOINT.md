@@ -12,7 +12,7 @@ Everything is live. The engine runs in the owner's Google account since 2026-12-
 | --- | --- | --- |
 | Start by itself, phone off | **Proven live** | Google's timer, about every 5 minutes |
 | Plan and write code, branch, pull request | **Proven live** | The free model wrote [PR 27](https://github.com/pawansatoshi/AXIOM/pull/27) in task `task_ec660445ddb74c89ada7`, 23 December, 15:19 to 15:22 UTC, with no Claude session involved after the goal was given |
-| Read a failing test and repair it | **Proven live** | The first version failed [run 51367368140](https://github.com/pawansatoshi/AXIOM/actions/runs/51367368140). After the quota reset the agent committed `ff4f579` at 00:06 UTC on 24 December, and [run 51469794573](https://github.com/pawansatoshi/AXIOM/actions/runs/51469794573) passed. No Claude session was active. It changed no test |
+| Read a failing test and repair it | **Proven live** | The first version failed [run 51367368140](https://github.com/pawansatoshi/AXIOM/actions/runs/51367368140). After the quota reset the agent committed `ff4f579` at 00:06 UTC on 24 December, and [run 51469794573](https://github.com/pawansatoshi/AXIOM/actions/runs/51469794573) passed. No Claude session took part in the repair. It changed no test |
 | Quality of that code | Good, with a gap | Checked separately: equal to an independent calculation for 1,500 random schedules. It still accepts some malformed input such as `1,,2` or `*/5/2`, so PR 27 is not ready to merge |
 | Pause at the quota, resume after the reset | **Proven live** | Paused 23 December 15:29 UTC, went on 24 December 00:05 UTC from its Drive checkpoint |
 | Take over from a dead worker | **Proven live** | [run 51357046434](https://github.com/pawansatoshi/AXIOM/actions/runs/51357046434) |
