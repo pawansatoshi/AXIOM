@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "phases": [
+    {
+      "id": "P0",
+      "acceptance": "Audit and reconcile",
+      "status": "partial"
+    },
+    {
+      "id": "P1",
+      "acceptance": "Portable runtime and restart",
+      "status": "partial"
+    },
+    {
+      "id": "P2",
+      "acceptance": "Vault export/import and encryption",
+      "status": "partial"
+    },
+    {
+      "id": "P3",
+      "acceptance": "Autonomous agents and bounded scheduler",
+      "status": "partial"
+    },
+    {
+      "id": "P4",
+      "acceptance": "Real local model inference",
+      "status": "partial"
+    },
+    {
+      "id": "P5",
+      "acceptance": "Mobile studio real edit/test",
+      "status": "open"
+    },
+    {
+      "id": "P6",
+      "acceptance": "Authenticated alternate runtime failover",
+      "status": "open"
+    },
+    {
+      "id": "P7",
+      "acceptance": "Rendered mobile and desktop verification",
+      "status": "open"
+    },
+    {
+      "id": "P8",
+      "acceptance": "Integrated reproducible evaluation",
+      "status": "open"
+    },
+    {
+      "id": "P9",
+      "acceptance": "Fresh environment restore",
+      "status": "partial"
+    },
+    {
+      "id": "P10",
+      "acceptance": "Release and rollback",
+      "status": "open"
+    }
+  ],
+  "checkpoint": "5ac5c2297429e400625d7b32f02fbeb3b2ac0aa2",
+  "evidence": {
+    "scheduler": "ff8709a96de2e031f938ed0554987b8aa6a6cae1",
+    "tests": "5ac5c2297429e400625d7b32f02fbeb3b2ac0aa2",
+    "latest_ci": "pending"
+  },
+  "blockers": [
+    "Owner-controlled independent compute and installed local weights not verified",
+    "Recurring AXIOM schedule approval apr_4128072253b545268aab pending",
+    "Production merge/deployment requires approval"
+  ],
+  "next": "Verify combined CI, implement restart integration and independent vault recovery; continue other executable gates if host unavailable."
+}
