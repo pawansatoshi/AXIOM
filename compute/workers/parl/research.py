@@ -11,6 +11,7 @@ Cloudflare does not train on inputs. Every prompt is marked confidential, so the
 that may train on it. Prompts hold no competition data, no programs, no solver code and no scores.
 """
 import json
+import hashlib
 import math
 import re
 import sys
@@ -60,12 +61,14 @@ def summary(result):
 
 def lessons(state, kind):
     done = [x for x in state["ideas"] if x["status"] == "tested" and x["kind"] == kind]
+    mistakes = [x for x in state.get("mistake_journal", {}).values() if x["kind"] == kind]
+    warning = "\nAvoid previously failed approaches:\n" + "\n".join("- " + x["note"] + ": " + x["outcome"] for x in mistakes[-8:]) if mistakes else ""
     if not done:
-        return ""
+        return warning
     best = max(done, key=gain)
     text = "\n\nAlready measured, do not repeat (higher gain is better):\n" + "".join(
         f"- {x['note']} Result: {summary(x['result'])}\n" for x in done[-6:])
-    return text + (f"\nBest so far, which you may build on:\n```python\n{best['code']}\n```" if gain(best) > 0 else "")
+    return warning + text + (f"\nBest so far, which you may build on:\n```python\n{best['code']}\n```" if gain(best) > 0 else "")
 
 
 def parse(answer):
@@ -165,6 +168,11 @@ def step(state, tasks, problem, count=3):
 def trim(state):
     """Forget the oldest finished ideas, but never one that gained something."""
     old = [x for x in state["ideas"] if x["status"] in ("tested", "rejected") and gain(x) <= 0]
+    journal = state.setdefault("mistake_journal", {})
+    for x in old:
+        fingerprint = hashlib.sha256((x["kind"] + "\0" + (x.get("code") or x.get("note", ""))).encode()).hexdigest()
+        journal[fingerprint] = {"kind": x["kind"], "note": x.get("note", "")[:200],
+                                "outcome": summary(x.get("result") or {})[:300], "id": x["id"]}
     drop = {x["id"] for x in old[:-KEEP]}
     state["ideas"] = [x for x in state["ideas"] if x["id"] not in drop]
 
