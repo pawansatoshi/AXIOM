@@ -303,7 +303,7 @@ const TOOL = {
   },
   github_dispatch(a) { gh('POST', a.repo, '/actions/workflows/' + a.workflow + '/dispatches', { json: { ref: a.ref || defaultBranch(a.repo), inputs: a.inputs || {} } }); return { started: a.workflow }; },
 
-  ai_ask: (a) => askAI([{ role: 'user', content: a.prompt }], { tier: a.tier, cache: true, maxTokens: 3000, privacy: promptPrivacy(a.privacy, a.project) }),
+  ai_ask: (a) => askAI([{ role: 'user', content: a.prompt }], { tier: a.tier, cache: true, maxTokens: 3000, onlyProvider: a.provider, privacy: promptPrivacy(a.privacy, a.project) }),
   provider_list() { const s = readState(); return { providers: Object.keys(PROVIDERS).map((id) => providerState(s, id)), never_available: PAID_ONLY, privacy_routing: true }; },
   provider_set(a) {
     return tx((s) => {
