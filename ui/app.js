@@ -161,7 +161,7 @@ const PAGES = {
     const history=[];
     const attachment=h('input',{type:'file',accept:'.txt,.md,.csv,.json,.log', 'aria-label':'Attach text file'});
     const memory=h('textarea',{rows:2,placeholder:'Personal instructions for this chat (private by default)'});
-    const preferences=h('details',{},h('summary',{},'Personal instructions'),memory);
+    const preferences=h('details',{},h('summary',{},'Personal instructions'),memory,h('p',{class:'soft'},'Saved instructions use shared AXIOM Drive memory, readable by authorized agents. Do not save secrets.'),act('Load saved',async()=>{const r=await tool('memory_read',{key:'axiom-owner-chat-instructions'});memory.value=r.value;}),act('Save to Drive',async()=>{await tool('memory_save',{key:'axiom-owner-chat-instructions',value:memory.value});}));
     const exportChat=act('Export chat',async()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(history,null,2)],{type:'application/json'}));const a=h('a',{href:url,download:'axiom-chat.json'});a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
     const provider=select([['','Auto'],['cloudflare','Cloudflare'],['gemini','Gemini'],['groq','Groq'],['openrouter','OpenRouter']]);
     const skill=select([['','General'],['writing','Writing / X posts'],['research','Research'],['code','Coding'],['education','Education'],['translate','Translation'],['dictionary','Dictionary']]);
@@ -182,7 +182,7 @@ const PAGES = {
       }catch(e){answer.replaceChildren(h('p',{class:'err'},e.message),h('p',{class:'soft'},'For non-sensitive questions, allow public providers and try again. Private prompts are never automatically sent to public providers.'));}
     };
     
-    return [h('section',{class:'chat-shell'},h('header',{class:'chat-header'},h('b',{},'AXIOM'),h('a',{href:'#providers'},'AI engines'),h('a',{href:'#operations'},'Workspace'),act('New chat',async()=>{chat.replaceChildren(welcome);question.value='';history.length=0;})),chat,h('div',{class:'composer'},h('div',{class:'composer-actions'},provider,skill),preferences,question,h('details',{},h('summary',{},'Attach / export'),attachment,exportChat),h('div',{class:'composer-actions'},h('label',{class:'pick'},publicOK,h('span',{},'Public AI (non-sensitive)')),act('Send ↑',send))))];
+    return [h('section',{class:'chat-shell'},h('header',{class:'chat-header'},h('b',{},'AXIOM'),h('a',{href:'#providers'},'AI engines'),h('a',{href:'#operations'},'Workspace'),act('New chat',async()=>{chat.replaceChildren(welcome);question.value='';history.length=0;})),chat,h('div',{class:'composer'},h('div',{class:'composer-actions'},provider,skill),preferences,question,h('details',{},h('summary',{},'Attach / export'),attachment,exportChat,act('Save chat to Drive',async()=>{const content=JSON.stringify(history,null,2);if(!history.length)throw new Error('No AI conversation to save');await tool('drive_save',{folder:'reports',name:'axiom-chat-'+Date.now()+'.json',content,type:'application/json'});})),h('div',{class:'composer-actions'},h('label',{class:'pick'},publicOK,h('span',{},'Public AI (non-sensitive)')),act('Send ↑',send))))];
   },
   async operations() {
     const [s, p, o, list] = await Promise.all([tool('status'), tool('provider_list'), api('/api/owner/overview'), tool('task_list', { limit: 100 }), roleList().catch(() => null)]);
