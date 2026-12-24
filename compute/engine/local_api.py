@@ -7,12 +7,15 @@ import re
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from .jobs import Queue
-from .store import Project
+from .store import Project, Busy
 
 def handler(queue, token):
     if not token or len(token) < 32:
         raise ValueError("local API token must have at least 32 characters")
     class Handler(BaseHTTPRequestHandler):
+        def setup(self):
+            super().setup()
+            self.connection.settimeout(10)
         def log_message(self, *args):
             pass
         def reply(self, status, data):
@@ -65,7 +68,11 @@ def handler(queue, token):
             except (ValueError, KeyError, TypeError):
                 self.reply(400, {"error":"invalid request"})
                 return
-            created = queue.add(key,"local_inference",prompt=prompt)
+            try:
+                created = queue.add(key,"local_inference",prompt=prompt)
+            except Busy:
+                self.reply(503, {"error":"queue busy; retry shortly"})
+                return
             self.reply(201 if created else 409, {"id":key,"created":created})
     return Handler
 
