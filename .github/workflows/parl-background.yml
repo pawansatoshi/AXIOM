@@ -13,6 +13,10 @@ on:
         description: Only try this branch's code in a separate notebook, or show the last trial
         type: boolean
         default: false
+      trial_seconds:
+        description: Length of the trial. A longer one than 600 only optimizes
+        type: string
+        default: '600'
   schedule:
     - cron: '23 */3 * * *'
 permissions:
@@ -49,7 +53,8 @@ jobs:
         env:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
           RESTART: ${{ inputs.restart && '--restart' || '' }}
-        run: python3 compute/workers/parl/cloud_cycle.py trial state results $RESTART
+          SECONDS_: ${{ inputs.trial_seconds || '600' }}
+        run: python3 compute/workers/parl/cloud_cycle.py trial state results --trial-seconds "$SECONDS_" $RESTART
       - name: Collect and verify the last run
         id: collect
         if: ${{ !inputs.trial }}
@@ -66,13 +71,22 @@ jobs:
           python3 compute/workers/parl/research.py state promoted.json
       - name: Save the results
         if: ${{ !inputs.trial }}
-        working-directory: state
+        # The frontier benchmark also writes parl-state. On a rejected push, collect again on its newest commit.
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          RESTART: ${{ inputs.restart && '--restart' || '' }}
         run: |
-          for f in best.csv history.jsonl research.json; do if [ -f "$f" ]; then git add "$f"; fi; done
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git diff --cached --quiet || git commit -qm "Save verified PARL results"
-          git push -q origin parl-state
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for n in 1 2 3; do
+            for f in best.csv history.jsonl research.json; do if [ -f "state/$f" ]; then git -C state add "$f"; fi; done
+            git -C state diff --cached --quiet || git -C state commit -qm "Save verified PARL results"
+            git -C state push -q origin parl-state && exit 0
+            git -C state fetch -q --depth 1 origin parl-state && git -C state reset -q --hard FETCH_HEAD
+            python3 compute/workers/parl/cloud_cycle.py collect state results $RESTART
+            python3 compute/workers/parl/research.py state promoted.json || echo "::warning::no research this time"
+          done
+          exit 1
       - name: Start the next run
         if: steps.collect.outputs.launch == 'true'
         env:

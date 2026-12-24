@@ -2,6 +2,10 @@
 // for a single new value that makes every target reachable again. Moves that keep the size are accepted as well, so
 // the set drifts until a helper is no longer needed. Any step between two values of the set may be used.
 //
+// A kick (chance PI per move) adds the one new value that gives a second way to make the most values, then drops every
+// helper that became redundant. It keeps a loss of d values with probability exp(-d/KT) and returns to the best set
+// when it is more than SLACK above it.
+//
 // Input, one puzzle a line: id limit registers LENGTH |start| start... |targets| targets... |values| values in program order
 // Output, one line per puzzle: id TAB program as JSON, never longer than LENGTH. It can be another program of the same length,
 // from which a later run walks on.
@@ -48,6 +52,7 @@ struct Walk {
     int i=-1; for(size_t j=0;j<kind.size();j++) if(!kind[j]){ i=j; break; }
     if(i<0){ i=kind.size(); kind.push_back(0); val.push_back(0); pos.push_back(0); rel.emplace_back(); }
     val[i]=x; kind[i]=k; pos[i]=p; at.set(x,i+1); rel[i].clear();
+    if(at.used*2>at.mask){ int b=63-__builtin_clzll(at.mask+1); int live=0; for(char c:kind) live+=c!=0; while((1ull<<b)<(size_t)live*4) b++; at.init(b); for(size_t j=0;j<kind.size();j++) if(kind[j]) at.set(val[j],j+1); }
     for(int j=0;j<(int)kind.size();j++) if(kind[j]){
       results(x,val[j],[&](ll r){ pairs.add(r,1); });
       if(j!=i&&k!=1) relate(i,j);
@@ -112,7 +117,7 @@ struct Walk {
       if(free_.empty()) return {}; int r=free_.back(); free_.pop_back(); where[v]=r; prog.push_back({op,i,j,r}); if(last[v]<0) free_.push_back(r); }
     return prog;
   }
-  long moves=0,swaps=0,cuts=0,unfit=0;
+  long moves=0,swaps=0,cuts=0,unfit=0,kicks=0,kacc=0,kgain=0; double PI=getenv("PI")?atof(getenv("PI")):0.05, KT=getenv("KT")?atof(getenv("KT")):0.5; int SLACK=getenv("SLACK")?atoi(getenv("SLACK")):3;
   vector<array<int,4>> run(double seconds,int length){
     at.init(12); pairs.init(20); vector<array<int,4>> best; int bestn=length;
     for(ll s:P.start) if(!at.get(s)) insert(s,1,-1);
@@ -121,11 +126,30 @@ struct Walk {
     struct State { vector<pair<double,pair<ll,int>>> v; };
     auto keep=[&]{ State s; for(int i:order_) s.v.push_back({pos[i],{val[i],kind[i]}}); return s; };
     auto back=[&](const State&s){ unordered_set<ll> w; for(auto&x:s.v) w.insert(x.second.first); for(int i=0;i<(int)kind.size();i++) if(kind[i]>1&&!w.count(val[i])) erase(i); for(auto&x:s.v){ int j=at.get(x.second.first); if(!j) insert(x.second.first,x.second.second,x.first); else pos[j-1]=x.first; } reorder(); };
-    reorder(); State good; bool have=false;
-    { auto p=program(300); if(!p.empty()){ have=true; if((int)p.size()<bestn){ best=p; bestn=p.size(); } } } reorder(); good=keep();
+    reorder(); State good,bestS; bool have=false,haveB=false;
+    { auto p=program(300); if(!p.empty()){ have=true; if((int)p.size()<bestn){ best=p; bestn=p.size(); } } } reorder(); good=keep(); bestS=good; haveB=have;
     vector<int> un,left,got; vector<ll> cand; auto t0=chrono::steady_clock::now(); long since=0; ll tabu[64]={0}; int ti=0;
     for(long it=0;;it++){ if(!(it&63)&&chrono::duration<double>(chrono::steady_clock::now()-t0).count()>seconds) break;
       moves++; vector<int> help; for(int i:order_) if(kind[i]==3) help.push_back(i); if(help.empty()) break;
+      if(PI>0&&rng.u()<PI&&order_.size()>2){ // kick: add one new value that gives a second way to make several values, then drop what it makes redundant
+        int v=order_[rng.below(order_.size())]; vector<int> any; for(int i=0;i<(int)kind.size();i++) if(kind[i]&&i!=v) any.push_back(i);
+        int x=any[rng.below(any.size())]; ll bm=0; int bu=1,seen=0;
+        partners(val[v],val[x],[&](ll m){ if(m<=0||at.get(m)||pairs.get(m)<=0) return; int u=0;
+          for(int w:order_) { bool g=false; partners(val[w],m,[&](ll y){ int j=at.get(y); if(j&&j-1!=w) g=true; }); u+=g; }
+          if(u>bu){ bu=u; bm=m; seen=1; } else if(u==bu&&bm&&rng.below(++seen)==0) bm=m; });
+        if(!bm) continue; kicks++;
+        State S=keep(); int before=size; insert(bm,3,pos[v]-0.5); reorder();
+        vector<int> hs; for(int i:order_) if(kind[i]==3&&val[i]!=bm) hs.push_back(i);
+        for(int q=hs.size()-1;q>0;q--) swap(hs[q],hs[rng.below(q+1)]);
+        for(int h:hs){ if(kind[h]!=3) continue; int dd[1]={h}; reach(dd,1,un); bool lost=false; for(int w:un) if(kind[w]==2) lost=true; if(lost) continue;
+          erase(h); for(int w:un) if(kind[w]==3) erase(w); reorder(); }
+        reach(nullptr,0,un); for(int w:un) if(kind[w]==3) erase(w); reorder();
+        int delta=size-before;
+        if(delta>0&&rng.u()>exp(-delta/KT)){ back(S); continue; }
+        kacc++; if(delta<0) kgain-=delta;
+        if(size<bestn){ since=0; auto p=program(400); if(p.empty()){ unfit++; if(have) back(good); } else { have=true; good=keep(); if((int)p.size()<=bestn){ best=p; bestn=p.size(); bestS=good; } } }
+        else if(size>bestn+SLACK&&haveB){ back(bestS); }
+        continue; }
       int d[2]={help[rng.below(help.size())],-1},nd=1;
       if(help.size()>1&&rng.u()<0.6){ int o; if(rng.u()<0.5){ int a=find(help.begin(),help.end(),d[0])-help.begin(); o=help[max(0,min((int)help.size()-1,a+rng.below(9)-4))]; } else o=help[rng.below(help.size())]; if(o!=d[0]) d[nd++]=o; }
       reach(d,nd,un); int lost=0; for(int v:un) lost+=kind[v]==2;
@@ -160,12 +184,12 @@ struct Walk {
       swaps+=gain==0; cuts+=gain>0; since++;
       if((gain>0&&size<bestn)||since>=400){ since=0; auto p=program(gain>0?400:200);
         if(p.empty()){ unfit++; if(have) back(good); }
-        else { have=true; good=keep(); if((int)p.size()<=bestn){ best=p; bestn=p.size(); } } }
+        else { have=true; good=keep(); if((int)p.size()<=bestn){ best=p; bestn=p.size(); bestS=good; haveB=true; } } }
     }
     return best;
   }
 };
 int main(int c,char**v){ double sec=atof(v[1]); uint64_t seed=atoll(v[2]); string line;
   while(getline(cin,line)){ istringstream in(line); Puzzle p; int n,len; in>>p.id>>p.limit>>p.regs>>len>>n; p.start.resize(n); for(auto&x:p.start) in>>x; in>>n; p.targets.resize(n); for(auto&x:p.targets) in>>x; in>>n; p.values.resize(n); for(auto&x:p.values) in>>x;
-    Walk w(p,seed); auto best=w.run(sec,len); fprintf(stderr,"%s %d %zu moves %ld swaps %ld cuts %ld unfit %ld set %d\n",p.id.c_str(),len,best.empty()?len:best.size(),w.moves,w.swaps,w.cuts,w.unfit,w.size);
+    Walk w(p,seed); auto best=w.run(sec,len); fprintf(stderr,"%s %d %zu moves %ld swaps %ld cuts %ld unfit %ld set %d kicks %ld acc %ld kgain %ld\n",p.id.c_str(),len,best.empty()?len:best.size(),w.moves,w.swaps,w.cuts,w.unfit,w.size,w.kicks,w.kacc,w.kgain);
     if(!best.empty()){ printf("%s\t[",p.id.c_str()); for(size_t i=0;i<best.size();i++) printf("%s[\"%c\",%d,%d,%d]",i?",":"",best[i][0],best[i][1],best[i][2],best[i][3]); puts("]"); fflush(stdout); } } }
