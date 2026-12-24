@@ -21,3 +21,12 @@ class LeaseExpiryTests(unittest.TestCase):
                 self.assertEqual(job["attempts"], 2)
                 q.finish("job", "new", True)
             self.assertEqual(q.all()["job"]["state"], "done")
+
+    def test_invalid_scoring_cannot_poison_queue(self):
+        with tempfile.TemporaryDirectory() as folder:
+            q = Queue(Project(folder, "axiom"))
+            for value, cost in [(1, 0), (1, -1), (float("nan"), 1), (1, float("inf"))]:
+                with self.assertRaises(ValueError):
+                    q.add("bad", "test", value=value, cost=cost)
+            self.assertEqual(q.all(), {})
+            self.assertTrue(q.add("valid", "test", value=2, cost=1))
