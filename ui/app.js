@@ -36,6 +36,11 @@ function localAnswer(q){
   if(u){const a=units[u[2].toLowerCase()],b=units[u[3].toLowerCase()];if(a[0]===b[0])return Number((Number(u[1])*a[1]/b[1]).toPrecision(12))+' '+u[3];}
   const p=q.match(/^\s*(-?\d+(?:\.\d+)?)\s*%\s+of\s+(-?\d+(?:\.\d+)?)\s*\??$/i);if(p)return String(Number(p[1])*Number(p[2])/100);
   const b=q.match(/^\s*unicode bold:\s*(.+)$/i);if(b)return Array.from(b[1],x=>/[A-Z]/.test(x)?String.fromCodePoint(0x1d400+x.charCodeAt(0)-65):/[a-z]/.test(x)?String.fromCodePoint(0x1d41a+x.charCodeAt(0)-97):/[0-9]/.test(x)?String.fromCodePoint(0x1d7ce+x.charCodeAt(0)-48):x).join('');
+  const g=q.match(/^\s*(?:gcd|hcf|lcm)\s*\(?\s*(\d+)\s*[, ]\s*(\d+)\s*\)?\s*\??$/i);
+  if(g){let a=Number(g[1]),b=Number(g[2]);if(Number.isSafeInteger(a)&&Number.isSafeInteger(b)){const x=a,y=b;while(b){const t=a%b;a=b;b=t;}const r=/^\s*lcm/i.test(q)?(a?x/a*y:0):a;if(Number.isSafeInteger(r))return String(r);}}
+  const temp=q.match(/^\s*(-?\d+(?:\.\d+)?)\s*°?\s*([cfk])\s+(?:to|in)\s+°?\s*([cfk])\s*\??$/i);
+  if(temp){const x=Number(temp[1]),a=temp[2].toLowerCase(),b=temp[3].toLowerCase(),k=a==='c'?x+273.15:a==='f'?(x-32)*5/9+273.15:x;if(k<0)return 'Temperature below absolute zero is invalid.';return Number((b==='c'?k-273.15:b==='f'?(k-273.15)*9/5+32:k).toPrecision(12))+' '+b.toUpperCase();}
+  const wc=q.match(/^\s*word count:\s*([\s\S]+)$/i);if(wc)return 'Words: '+wc[1].trim().split(/\s+/).length+'\nCharacters: '+Array.from(wc[1]).length;
   return null;
 }
 
