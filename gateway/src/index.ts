@@ -88,6 +88,17 @@ async function ownerRoutes(req: Request, env: Env, p: string, url: URL): Promise
     engine: parse(await getSetting(env, "engine_info"), null), watchdog: parse(await getSetting(env, "watchdog"), null), services: await summary(env), gateway_approvals: (await openApprovals(env)).length, workers_ai: await aiUsage(env),
     identities: (await env.DB.prepare("SELECT id,name,kind,role,repos,grants,disabled,created_at,last_used_at,expires_at FROM principals ORDER BY created_at DESC LIMIT 100").all()).results,
   });
+  if (p === "/api/owner/free-models" && req.method === "GET") {
+    const response = await fetch("https://openrouter.ai/api/v1/models", { signal: AbortSignal.timeout(10000) });
+    if (!response.ok) throw new AppError(502, "provider_error", "OpenRouter catalog unavailable");
+    const catalog: any = await response.json();
+    const models = (Array.isArray(catalog.data) ? catalog.data : []).filter((m: any) =>
+      typeof m.id === "string" && m.id.endsWith(":free") &&
+      ["prompt", "completion"].every(k => typeof m.pricing?.[k] === "string" && /^0(?:\\.0+)?$/.test(m.pricing[k])) &&
+      Object.values(m.pricing).every(v => typeof v === "string" && /^0(?:\\.0+)?$/.test(v))
+    ).map((m: any) => ({ id: m.id, name: m.name, context_length: m.context_length }));
+    return json({ models, source: "OpenRouter", checked_at: new Date().toISOString(), execution: "unverified", privacy: "public only" });
+  }
   if (p === "/api/owner/engines") {
     const entries = parse(await getSetting(env, "custom_engines"), []) as any[];
     if (!post) return json({ entries });
