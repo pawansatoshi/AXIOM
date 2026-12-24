@@ -1,0 +1,24 @@
+name: CLI capability checks
+on:
+  pull_request:
+    paths:
+      - 'compute/engine/cli_runner.py'
+      - '.github/workflows/cli-capabilities.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m py_compile compute/engine/cli_runner.py
+      - run: python3 compute/engine/cli_runner.py probe
+      - name: Verify free-only gate
+        run: |
+          if env -u AXIOM_CLI_FREE_CONFIRMED python3 compute/engine/cli_runner.py public-qwen; then
+            exit 1
+          fi
