@@ -4,15 +4,10 @@
  "note": "crew scheduling: branch and bound with fresh relaxations",
  "result": {
   "id": "b1f55753-da93-49c5-ab05-d20fd31dab7c",
-  "status": "running",
-  "score": null,
+  "status": "completed",
+  "score": 0.9994653303255067,
   "error": null,
-  "progress": {
-   "ahead": 36,
-   "instances_done": 22,
-   "instances_total": 25,
-   "results_in_minutes": 210
-  },
+  "progress": null,
   "problems": [
    {
     "slug": "cordeau2006",
@@ -130,6 +125,30 @@
       "name": "large_instance_1",
       "set": "private",
       "score": 0.9985881403791852,
+      "error": null
+     },
+     {
+      "name": "tiny_instance",
+      "set": "public",
+      "score": 1,
+      "error": null
+     }
+    ]
+   },
+   {
+    "slug": "hoffman1993",
+    "score": 0.7479245283018868,
+    "instances": [
+     {
+      "name": "large_instance_1",
+      "set": "private",
+      "score": 0.4958490566037736,
+      "error": null
+     },
+     {
+      "name": "large_instance_5",
+      "set": "private",
+      "score": 1,
       "error": null
      },
      {
