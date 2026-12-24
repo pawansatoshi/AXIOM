@@ -6,7 +6,7 @@ engine, the MCP tools or the PARL background run.
 
 | Module | What it does | Proven by |
 |---|---|---|
-| `roles.py` | The orchestrator and 19 expert roles; `team()` picks the roles a task needs, the fast path uses two | `test_frontier.Roles` |
+| `roles.py` | The 31 roles of `shared/roles.json` (coordinator, 6 chiefs, 24 specialists), shared with the Google engine; `team()` picks only the roles a task needs, the fast path uses two | `test_frontier.Roles` |
 | `portfolio.py` | Task classifier (fast or deep), dependency graph runner with a budget, router that picks methods by measured quality per cost, best-of-N with early stopping | `test_frontier.Dag` |
 | `evolve.py` | Evolutionary search after AlphaEvolve and MAP-Elites: islands per context, elite archive per niche, migration, Pareto tournaments, averaged repeat evaluations, JSON checkpoints | `test_frontier.Evolve` |
 | `bench.py` | Equal-budget paired comparison after METR RE-Bench: interleaved arms, failures count as losses, bootstrap interval, sign test, p50/p95 | `test_frontier.Bench` |
