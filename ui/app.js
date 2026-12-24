@@ -339,8 +339,14 @@ const PAGES = {
     const result=h('div',{'aria-live':'polite'});
     return [h('h1',{},'AI Studio'),h('p',{},'Live free-provider playground. Test prompts are public and consume quota.'),...p.providers.map(x=>card(fact(x.label,x.available?'Available':'Unavailable'),fact('Requests today',x.used_today.requests+' / '+x.daily_requests),x.last_error&&h('p',{class:'err'},x.last_error))),model,prompt,act('Run public test',async()=>{if(!prompt.value.trim())throw new Error('Enter a test prompt');const start=Date.now();result.textContent='Running…';try{const r=await tool('ai_ask',{prompt:prompt.value,provider:model.value,privacy:'public',tier:'small'});result.replaceChildren(responseMarkup(r.text),fact('Provider',r.provider),fact('Model',r.model),fact('Elapsed',Date.now()-start+' ms'),fact('Cached',r.cached?'Yes':'No'),fact('Tokens',String(r.tokens)));}catch(e){result.textContent=e.message;}}),result];
   },
+  async missions() {
+    const r=await tool('task_list',{limit:100});
+    const goal=h('textarea',{rows:4,placeholder:'Describe the entire outcome, constraints and acceptance criteria'});
+    const result=h('p',{'aria-live':'polite'});
+    return [h('h1',{},'Mission control'),h('p',{},'Queue a complete goal for the existing background specialist team. Review actual task status and checkpoints below.'),goal,act('Start background mission',async()=>{const q=goal.value.trim();if(!q)throw new Error('Enter a mission');const task=await tool('task_create',{kind:'ai_team',title:q.slice(0,150),input:{goal:q,privacy:'confidential'}});result.replaceChildren(h('a',{href:'#task/'+task.id},'Open mission '+task.id));}),result,act('Refresh status',refresh),...r.tasks.map(x=>card(h('a',{href:'#task/'+x.id},x.title),fact('Status',x.status),fact('Updated',when(x.updated)),x.error&&h('p',{class:'err'},String(x.error.message||x.error))))];
+  },
   async workspace() {
-    const modules=[['home','Chat and creative writing'],['studio','AI Studio and provider testing'],['projects','Repositories and code files'],['engines','CLI and MCP engines'],['tasks','Execution and tasks'],['team','Specialist agents'],['schedules','Recurring workflows'],['files','Google Drive files'],['memory','Shared memory'],['backups','Backup and restore'],['check','System health'],['approvals','Approval queue'],['operations','Operations dashboard']];
+    const modules=[['home','Chat and creative writing'],['studio','AI Studio and provider testing'],['projects','Repositories and code files'],['engines','CLI and MCP engines'],['missions','Mission control'],['tasks','Execution and tasks'],['team','Specialist agents'],['schedules','Recurring workflows'],['files','Google Drive files'],['memory','Shared memory'],['backups','Backup and restore'],['check','System health'],['approvals','Approval queue'],['operations','Operations dashboard']];
     return [h('h1',{},'AXIOM Workspace'),h('p',{},'Connected tools and cloud operations'),...modules.map(([k,n])=>card(h('a',{href:'#'+k},n)))];
   },
   async more() {
