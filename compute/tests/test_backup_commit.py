@@ -27,3 +27,13 @@ class BackupCommitTests(unittest.TestCase):
                     else:
                         backup.save("test", folder)
                         self.assertLess(calls.index("task_finish"), calls.index("memory_save"))
+
+    def test_unchanged_backup_still_requires_integrity_check(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as folder:
+            data = backup.pack(folder)
+            sha = hashlib.sha256(data).hexdigest()
+            with patch.object(backup, "pointer", return_value={"task": "old", "sha256": sha, "at": "test"}), patch.object(backup, "fetch", return_value=b"corrupt") as fetch:
+                with self.assertRaises(SystemExit):
+                    backup.save("test", folder)
+                fetch.assert_called_once_with("old", sha)
