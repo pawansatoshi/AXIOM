@@ -26,14 +26,16 @@ export async function runModel(env: Env, b: Json) {
   // Reserve the worst case first, then give back what was not used.
   const reserve = neurons(m, chars / 2.5, max);
   const total = (await add(env, reserve, 1)) ?? 0;
-  const pause = () => new AppError(429, "quota_exhausted", "The free Workers AI allocation for today is used up", { resume_at: nextUtcMidnight() });
-  if (total > DAILY_NEURONS) { await add(env, -reserve, 0); throw pause(); }
+  const pause = (at: number) => new AppError(429, "quota_exhausted", "The free Workers AI allocation for today is used up", { resume_at: at });
+  if (total > DAILY_NEURONS) { await add(env, -reserve, 0); throw pause(nextUtcMidnight()); }
   let r: any;
   try { r = await env.AI.run(m.id as any, { messages, max_tokens: max, ...(b.json ? { response_format: { type: "json_object" } } : {}) } as any); }
   catch (e) {
     await add(env, -reserve, 0);
     const msg = String((e as Error).message ?? e);
-    if (/3036|daily free allocation|neurons/i.test(msg)) throw pause();
+    // Cloudflare refused below 7,000 on 2026-12-24, 20 minutes after its reset. When it frees units again is its own
+    // decision, so ask again later instead of giving up the whole day. A refused request costs nothing.
+    if (/3036|4006|daily free allocation|neurons/i.test(msg)) throw pause(Math.min(nextUtcMidnight(), now() + 2 * 3600_000));
     if (/3040|capacity|429/i.test(msg)) throw new AppError(429, "provider_busy", "Workers AI is busy", { resume_at: now() + 120000 });
     throw new AppError(502, "provider_error", msg.slice(0, 200));
   }

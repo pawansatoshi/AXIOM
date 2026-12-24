@@ -338,8 +338,11 @@ class Engine(unittest.TestCase):
                     raise gateway.GatewayError("not_found", "")
                 return {"value": memory[a["key"]]}
             elif name == "task_create":
-                tasks["t"] = []
-                return {"id": "t"}
+                new = a["idempotency_key"] not in tasks
+                if new:
+                    tasks[a["idempotency_key"]] = tasks["t"] = []
+                    return {"id": "t"}
+                return {"id": a["idempotency_key"], "status": "done"}
             elif name == "task_claim":
                 return {"lease": "l"}
             elif name == "task_checkpoint":
@@ -353,7 +356,16 @@ class Engine(unittest.TestCase):
             self.assertIn("total 5", drive.restore(self.root / "new"))
             for n in ("best.csv", "history.jsonl"):
                 self.assertEqual((self.root / "new" / n).read_bytes(), (state / n).read_bytes())
-            tasks["t"][-1]["state"]["archive"] = base64.b64encode(b"other").decode()
+            first = (state / "history.jsonl").read_text()
+            (state / "history.jsonl").write_text('{"run": 2}\n')
+            self.assertIn("read them back", drive.backup(state))
+            (state / "history.jsonl").write_text(first)
+            self.assertIn("saved earlier", drive.backup(state), "the state went back to one saved before")
+            drive.restore(self.root / "back")
+            self.assertEqual((self.root / "back" / "history.jsonl").read_text(), first)
+            for points in tasks.values():
+                for point in points:
+                    point["state"]["archive"] = base64.b64encode(b"other").decode()
             with self.assertRaises(SystemExit):
                 drive.restore(self.root / "new2")
 

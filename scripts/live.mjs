@@ -28,6 +28,15 @@ async function claudeCode(url, token) {
   return version + await run('mcp', 'list');
 }
 
+/** Google's free command-line agent. It needs no Google account to connect to a server. Its messages go to stderr. */
+async function geminiCli(url, token) {
+  const home = mkdtempSync(join(tmpdir(), 'gemini-')), env = { PATH: process.env.PATH, HOME: home, GEMINI_CLI_TRUST_WORKSPACE: 'true' };
+  const run = async (...a) => { const r = await promisify(execFile)('npx', ['-y', '--ignore-scripts', '@google/gemini-cli@latest', ...a], { env, cwd: home, timeout: 120000 }); return r.stdout + r.stderr; };
+  const version = await run('--version');
+  await run('mcp', 'add', '-s', 'user', '--transport', 'http', '--header', `Authorization: Bearer ${token}`, 'axiom', url);
+  return version + await run('mcp', 'list');
+}
+
 async function staging() {
   const ci = { authorization: 'Bearer ' + (await oidc(STAGING)) };
   const key = crypto.randomBytes(32).toString('hex');
@@ -80,6 +89,12 @@ async function staging() {
     assert.match(out, /axiom.*Connected/);
     return { version: out.split('\n')[0] };
   });
+  await step('staging: the real Gemini CLI connects', async () => {
+    const { token } = await (await post(STAGING + '/api/owner/identities', { name: 'Gemini CLI', role: 'reader', days: 1 }, owner)).json();
+    const out = await geminiCli(STAGING + '/mcp', token);
+    assert.match(out, /axiom.*- Connected/);
+    return { version: out.trim().split('\n')[0] };
+  });
   await step('staging: Google setup page, wrong client refused by the real Google', async () => {
     const page = await (await fetch(STAGING + '/connect/google', { headers: { cookie } })).text();
     assert.match(page, /uaiw-staging[^<]*\/connect\/google\/callback/);
@@ -97,7 +112,7 @@ async function production() {
     assert.equal((await (await fetch(PROD + '/.well-known/oauth-authorization-server')).json()).issuer, PROD);
     assert.equal((await post(PROD + '/mcp', {})).status, 401);
     assert.equal((await post(PROD + '/api/auth/staging-claim', {}, { authorization: 'Bearer ' + (await oidc(PROD)) })).status, 404);
-    return { version: h.version };
+    return { version: h.version, build: h.build };
   });
   // GitHub's identity tokens end after about five minutes, and these checks take longer.
   const ci = async () => ({ authorization: 'Bearer ' + (await oidc(PROD)) });
@@ -141,7 +156,7 @@ async function production() {
   });
   await step('production: Drive, backup, restore rehearsal and Google Cloud, run by the schedule', async () => {
     const { id } = await tool('task_create', { kind: 'self_test', title: `Live system test ${run}`, input: status.connections.github_app ? { repo: process.env.GITHUB_REPOSITORY } : {}, max_attempts: 1 });
-    for (const until = Date.now() + 9 * 60000; ;) {
+    for (const until = Date.now() + 15 * 60000; ;) {
       const v = await tool('task_get', { id });
       if (v.status === 'done') { const r = typeof v.result === 'string' ? JSON.parse(v.result) : v.result; assert.ok(r.ok, JSON.stringify(r.steps)); return r.steps; }
       assert.ok(Date.now() < until && v.status !== 'failed', `${v.status} ${v.error ?? ''}`);
@@ -167,6 +182,8 @@ async function production() {
     const { id } = await tool('task_create', { kind: 'ai_agent', title: `Live AI goal ${run}`, input: { prompt: `Find out how many projects this workspace has. Save the number, digits only, with memory_save under the key "${key}". Then finish.` }, max_attempts: 2 });
     for (const until = Date.now() + 11 * 60000; ;) {
       const v = await tool('task_get', { id });
+      // An empty free quota is a normal state. It proves nothing about the AI, so it is reported as not checked.
+      if (v.status === 'paused') return `SKIP not proven, waits for free AI quota until ${v.next_run}`;
       if (v.status === 'done') { const saved = (await tool('memory_read', { key })).value; const n = (await tool('project_list')).projects.length; assert.equal(Number(saved), n); return { projects: n, steps: v.checkpoints.length }; }
       assert.ok(Date.now() < until && v.status !== 'failed', `${v.status} ${v.error ?? ''} | ${v.checkpoints.map((c) => c.summary).join(' | ')}`);
       await new Promise((r) => setTimeout(r, 20000));
@@ -177,6 +194,7 @@ async function production() {
     const until = Date.now() + 8 * 60000;
     for (;;) {
       const v = await tool('task_get', { id: t.id });
+      if (v.status === 'paused') return `SKIP not proven, waits for free AI quota until ${v.next_run}`;
       if (v.status === 'done') return { result: v.result, last_trigger_run: (await tool('status')).scheduler.last_trigger_run };
       assert.ok(Date.now() < until && v.status !== 'failed', `${v.status} ${v.error ?? ''}`);
       await new Promise((r) => setTimeout(r, 20000));
