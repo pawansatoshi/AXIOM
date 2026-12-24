@@ -6,7 +6,9 @@ optimality early. The other dives through the relaxation to a first solution and
 legs at a time. Where the relaxation is weak, a tree search and a local search in compiled code find far better plans, and pass
 them on.
 """
+import heapq
 import time
+from types import SimpleNamespace
 
 import numpy as np
 from numba import njit
@@ -129,7 +131,10 @@ def core(d, report, deadline):
         if got and got[0] < top:
             top, best = got[0], x
             report(*got, state=np.flatnonzero(x > 0.5))
+    begun = time.time()
     while time.time() < deadline - 0.5:
+        if weak(c, top, bound, begun):
+            return
         other = report.news()
         if other and other[0] < top:
             x = np.zeros(c.n)
@@ -152,7 +157,7 @@ def core(d, report, deadline):
             x[which] = np.array(v)[:len(which)]
             return x
         h.cbMipImprovingSolution.subscribe(lambda e: take(whole(e.data_out.mip_solution)))
-        h.setOptionValue("time_limit", max(0.2, (deadline - time.time()) * (1.0 if len(which) >= limit else 0.3)))
+        h.setOptionValue("time_limit", max(0.2, (deadline - time.time()) * (1.0 if best is not None and len(which) >= limit else 0.3 if best is not None else 0.15)))
         h.run()
         if h.getModelStatus() == highspy.HighsModelStatus.kOptimal:
             take(whole(h.getSolution().col_value))
@@ -197,7 +202,7 @@ def rows_at_a_time(d, report, deadline):
     """Dive to a solution, then solve small parts of it again as whole-number models."""
     import highspy
     c, rng = Columns(d, 2, deadline), np.random.default_rng(2)
-    c.relax()
+    bound, begun = c.relax(), time.time()
     top, best, legs = np.inf, None, 60.0
 
     def take(chosen):
@@ -213,6 +218,8 @@ def rows_at_a_time(d, report, deadline):
         other = report.news()
         if other and other[0] < top:
             top, best = other
+        if weak(c, top, bound, begun):
+            return branch(3, (10.0, 5.0), 50, 500000, 0)(d, report, deadline)
         if best is None or dives < 3:
             dives += 1
             got = dive(c, rng)
@@ -422,6 +429,15 @@ def tree(bits, side, lo, hi, load, red, cp, ci, m, best, cand, many, branch, wid
     return best, found, level, nodes
 
 
+def masks(cover):
+    """The legs of every column as bits."""
+    rows, n = cover.shape
+    bits = np.zeros((n, (rows + 63) // 64), np.uint64)
+    np.bitwise_or.at(bits, (np.repeat(np.arange(n), np.diff(cover.indptr)), cover.indices // 64),
+                     np.uint64(1) << (cover.indices % 64).astype(np.uint64))
+    return bits
+
+
 class Tree:
     """State of one tree search over the columns in a given order."""
 
@@ -430,7 +446,7 @@ class Tree:
         self.cand, self.branch = (np.zeros((deep, len(order)), np.int32) for _ in range(2))
         self.many, self.wide, self.at, self.size = (np.zeros(deep, np.int64) for _ in range(4))
         self.used, self.cover, self.path = np.zeros(deep), np.zeros((deep, words), np.uint64), np.zeros(deep + 1, np.int64)
-        self.load = np.zeros((deep + 1, len(c.side)))
+        self.load = np.zeros((deep + 1, len(c.limits[1])))
         legs = np.bincount(np.concatenate([c.cover.indices[c.cover.indptr[j]:c.cover.indptr[j + 1]] for j in order]), minlength=c.rows)
         leg = int(np.argmin(legs))
         self.has = (bits[:, leg // 64] >> np.uint64(leg % 64)) & np.uint64(1)
@@ -463,9 +479,7 @@ def guess(d, report, deadline):
         if got and got[0] < best:
             best = got[0]
             report(*got, state=np.array(columns))
-    bits = np.zeros((c.n, (c.rows + 63) // 64), np.uint64)
-    names = np.repeat(np.arange(c.n), c.size)
-    np.bitwise_or.at(bits, (names, c.cover.indices // 64), np.uint64(1) << (c.cover.indices % 64).astype(np.uint64))
+    bits = masks(c.cover)
     order = np.argsort(c.base, kind="stable")
     order = order[c.size[order] > 0]
     every, order = len(order) <= 50000 and np.all(c.limits[0] >= 0), order[:50000]
@@ -503,6 +517,120 @@ def guess(d, report, deadline):
         turn += 1
 
 
+def branch(seed, greed, small, nodes, wait):
+    """Branch and bound that solves the relaxation again at every node, for instances where one relaxation says little.
+
+    Every open node sits in one queue per value of greed: the reward, in average leg prices, for a leg that is covered.
+    Large values dive to full plans, small ones improve the bound. Once few legs are open, the tree search ends the part.
+    """
+    def work(d, report, deadline):
+        import highspy
+        if wait and len(d["cost_vector"]) > 50000:
+            return  # there the other workers need the processor and the memory
+        c = Columns(d, seed, deadline)
+        lower = c.relax()
+        time.sleep(max(0, min(wait, deadline - time.time() - 1)))
+        best, queues, done, count = np.inf, [[] for _ in greed], set(), 0
+        A, cover, price, m = c.A, c.cover, max(abs(lower), 1.0) / c.rows, c.rows
+        step = 0.99 if c.whole else 1e-6
+
+        def take(chosen):
+            nonlocal best
+            x = np.zeros(c.n)
+            x[chosen] = 1
+            got = decode(d, x, range(c.n))
+            if got and got[0] < best:
+                best = got[0]
+                report(*got, state=np.array(chosen))
+
+        def add(bound, open_, rank, node):
+            nonlocal count
+            count += 1
+            for g, q in zip(greed, queues):
+                heapq.heappush(q, (bound + price * (rank + g * open_.sum()), count, bound, node))
+
+        def solve(cols, open_, fixed, cost, used):
+            """Relax what is left after fixing columns, and keep it as a node."""
+            rows = np.r_[np.flatnonzero(open_), np.arange(m, len(c.lo))]
+            if not open_.any():
+                return take(fixed)
+            if not len(cols):
+                return
+            part = csc_matrix(A[:, cols][rows])
+            h = c.highs(part, c.cost[cols], np.full(len(cols), INF), (c.lo - used)[rows], (c.hi - used)[rows], False)
+            h.setOptionValue("time_limit", max(0.1, deadline - 0.5 - time.time()))
+            h.run()
+            bound = cost + h.getInfo().objective_function_value
+            if h.getModelStatus() != highspy.HighsModelStatus.kOptimal or bound > best - step:
+                return
+            s = h.getSolution()
+            x = np.array(s.col_value)
+            if np.all((x < 1e-6) | (np.abs(x - 1) < 1e-6)):
+                return take(fixed + list(cols[x > 0.5]))
+            reduced = np.maximum(c.cost[cols] - part.T @ np.array(s.row_dual), 0)
+            add(bound, open_, 0, (cols, open_, fixed, cost, used, reduced, x))
+
+        def finish(cols, open_, fixed, bound, used, reduced):
+            legs = np.flatnonzero(open_)
+            q = SimpleNamespace(rows=len(legs), cover=csc_matrix(cover[:, cols][legs]), base=reduced)
+            q.limits = c.limits[0][:, cols], c.limits[1] - used[m:], c.limits[2] - used[m:]
+            q.cover.sort_indices()
+            bits = masks(q.cover)
+            t = Tree(q, bits, np.argsort(reduced, kind="stable"))
+            new = t.go(q, bits, (q.cover.indptr.astype(np.int64), q.cover.indices.astype(np.int64)), best - bound - step, nodes)[1]
+            if len(new):
+                take(fixed + list(cols[new]))
+        start = np.flatnonzero(c.size > 0)
+        if len(start) > 20000:
+            start = start[np.argpartition(c.base[start], 20000)[:20000]]
+        solve(start, np.ones(m, bool), [], 0.0, np.zeros(len(c.lo)))
+        turn = 0
+        while any(queues) and time.time() < deadline - 0.5:
+            turn += 1
+            q = queues[turn % len(queues)]
+            if turn % 20 == 0:
+                other = report.news()
+                if other and other[0] < best:
+                    best = other[0]
+                if best < lower + 0.05 * abs(lower):
+                    return
+            if not q:
+                continue
+            _, name, bound, node = heapq.heappop(q)
+            if name in done or bound > best - step:
+                continue
+            done.add(name)
+            if len(node) == 6:  # a column to fix, not yet looked at
+                cols, open_, fixed, cost, used, j = node
+                left = np.asarray(cover[:, cols][cover.indices[cover.indptr[j]:cover.indptr[j + 1]]].sum(0)).ravel() == 0
+                solve(cols[left], open_, fixed, cost, used)
+                continue
+            cols, open_, fixed, cost, used, reduced, x = node
+            keep = reduced < best - bound
+            cols, reduced, x = cols[keep], reduced[keep], x[keep]
+            if open_.sum() <= small:
+                finish(cols, open_, fixed, bound, used, reduced)
+                continue
+            legs = np.flatnonzero(open_)
+            byrow = cover[:, cols][legs].tocsr()
+            i = np.argmin(np.diff(byrow.indptr))
+            kids = byrow.indices[byrow.indptr[i]:byrow.indptr[i + 1]]
+            for rank, k in enumerate(kids[np.lexsort((reduced[kids], -x[kids]))]):
+                j = int(cols[k])
+                if bound + reduced[k] > best - step:
+                    continue
+                rest = open_.copy()
+                rest[cover.indices[cover.indptr[j]:cover.indptr[j + 1]]] = False
+                add(bound + reduced[k], rest, rank, (cols, rest, fixed + [j], cost + c.cost[j], used + A[:, [j]].toarray().ravel(), j))
+    work.__name__ = f"branch{seed}"
+    return work
+
+
+def weak(c, top, bound, begun):
+    """Whether whole-number models get nowhere: some time is gone and the best plan is far from the bound."""
+    return time.time() - begun > (0.12 if c.n <= 50000 else 0.4) * (c.deadline - begun) and top > bound + 0.2 * abs(bound)
+
+
 def decode(d, x, keep):
     chosen = [j for v, j in enumerate(keep) if x[v] > 0.5]
     seen = np.zeros(d["dimensions"]["num_rows"], int)
@@ -519,4 +647,4 @@ def decode(d, x, keep):
 
 
 if __name__ == "__main__":
-    main([core, rows_at_a_time, guess], "min", margin=4.0, prepare=clean)
+    main([core, rows_at_a_time, guess, branch(4, (6.0,), 40, 500000, 2)], "min", margin=4.0, prepare=clean)
