@@ -88,6 +88,25 @@ async function ownerRoutes(req: Request, env: Env, p: string, url: URL): Promise
     engine: parse(await getSetting(env, "engine_info"), null), watchdog: parse(await getSetting(env, "watchdog"), null), services: await summary(env), gateway_approvals: (await openApprovals(env)).length, workers_ai: await aiUsage(env),
     identities: (await env.DB.prepare("SELECT id,name,kind,role,repos,grants,disabled,created_at,last_used_at,expires_at FROM principals ORDER BY created_at DESC LIMIT 100").all()).results,
   });
+  if (p === "/api/owner/engines") {
+    const entries = parse(await getSetting(env, "custom_engines"), []) as any[];
+    if (!post) return json({ entries });
+    const b = await readJson(req, 4000);
+    if (b.remove) {
+      await setSetting(env, "custom_engines", JSON.stringify(entries.filter(x => x.id !== b.remove)));
+      return json({ ok: true });
+    }
+    if (entries.length >= 50 || typeof b.name !== "string" || !b.name.trim() || b.name.length > 80 ||
+        !["cli", "mcp", "api", "local"].includes(b.kind) || typeof b.target !== "string" ||
+        !b.target.trim() || b.target.length > 300 || !["oauth", "key", "env", "none"].includes(b.auth))
+      throw new AppError(400, "invalid_arguments", "Invalid engine registration");
+    if (/[\r\n]/.test(b.target) || /(?:token|password|secret|api[_-]?key)=/i.test(b.target))
+      throw new AppError(400, "invalid_arguments", "Do not enter credentials");
+    const entry = { id: crypto.randomUUID(), name: b.name.trim(), kind: b.kind, target: b.target.trim(), auth: b.auth, status: "unverified", enabled: false };
+    await setSetting(env, "custom_engines", JSON.stringify([...entries, entry]));
+    await audit(env, "owner", "engine_registered", entry.id);
+    return json({ entry });
+  }
   if (p === "/api/owner/audit") return json({ entries: (await env.DB.prepare("SELECT ts,actor,action,target,outcome,detail FROM audit ORDER BY id DESC LIMIT 200").all()).results });
   if (p === "/api/owner/identities" && post) {
     const b = await readJson(req, 5000);

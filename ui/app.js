@@ -96,6 +96,33 @@ const meter = (label, used, max, unit, note) => h('div', { class: 'meter' }, h('
 const liveList = (tasks) => h('ul', { class: 'list' }, tasks.map((x) => { const now = (x.team || []).find((p) => p.state === 'working'); return h('li', {}, h('a', { href: '#task/' + x.id }, h('b', {}, x.title), h('span', { class: 'soft' }, (now && roles && roles[now.role] ? roles[now.role].name + ' · ' : '') + (x.status === 'running' ? t('since') + ' ' + when(x.updated) : t('continues') + ' ' + when(x.next_run))), badge(x.status))); }));
 
 const PAGES = {
+  async engines() {
+    const [registry, providers] = await Promise.all([api('/api/owner/engines'), tool('provider_list')]);
+    const name = input({ maxlength: 80, placeholder: 'Engine name' });
+    const kind = select([['cli','CLI'],['mcp','MCP'],['api','API'],['local','Local AI']]);
+    const target = input({ maxlength: 300, placeholder: 'Package name or endpoint (no secrets)' });
+    const auth = select([['oauth','OAuth / login'],['key','API key'],['env','Environment variable'],['none','None']]);
+    return [h('h1', {}, 'Engine & Connector Manager'),
+      card(h('h2', {}, 'Existing AI providers'), ...providers.providers.map(p => fact(p.label, p.available ? 'Available' : 'Unavailable')), h('a', {href:'#providers'}, 'Manage provider credentials')),
+      card(h('h2', {}, 'Engine catalog'), ...[
+      ['OpenCode','opencode','none','Promotional free models'],
+      ['Kilo CLI','@kilocode/cli','oauth','Auto Free; public data only'],
+      ['Freebuff','freebuff','oauth','Ad-supported; terms must be checked'],
+      ['Freepi','free-pi-cli','oauth','Offer and package must be verified'],
+      ['AtomCode','AtomCode','oauth','Package and offer unverified'],
+      ['CCode','CCode','oauth','Package and offer unverified'],
+      ['Google Antigravity','agy','oauth','Free allowance must be verified'],
+      ['Gemini CLI','gemini','key','Bring own eligible quota'],
+      ['Qwen Code','qwen','key','Bring own eligible quota'],
+      ['Aider','aider','key','Bring own eligible quota'],
+      ['Goose','goose','key','Bring own eligible quota'],
+      ['Ollama','ollama','none','Requires compute']
+      ].map(([n,p,a,note])=>h('div',{class:'item'},h('div',{},h('b',{},n),h('p',{class:'soft'},note)),act('Register',async()=>{await api('/api/owner/engines',{name:n,kind:n==='Ollama'?'local':'cli',target:p,auth:a});refresh();}))),h('p',{class:'soft'},'Catalog entries are not installed or authenticated. No guaranteed unlimited quota.')),
+      card(h('h2', {}, 'Register any engine'), field('Name',name),field('Type',kind),field('Package or endpoint',target),field('Authentication',auth),
+        h('p',{class:'soft'},'Registration only. Engines stay disabled until a trusted runner and free quota are verified. Never paste credentials here.'),
+        act('Add engine',async()=>{await api('/api/owner/engines',{name:name.value,kind:kind.value,target:target.value,auth:auth.value});refresh();})),
+      card(h('h2',{},'Registered engines'), ...registry.entries.map(e=>h('div',{class:'item'},h('div',{},h('b',{},e.name),h('p',{},e.kind+' · '+e.status+' · disabled'),h('p',{class:'soft'},e.target)),careful('Remove',async()=>{await api('/api/owner/engines',{remove:e.id});refresh();}))),!registry.entries.length&&empty('No custom engines registered.'))];
+  },
   async home() {
     const [s, p, o, list] = await Promise.all([tool('status'), tool('provider_list'), api('/api/owner/overview'), tool('task_list', { limit: 100 }), roleList().catch(() => null)]);
     const live = list.tasks.filter((x) => LIVE.includes(x.status) && x.kind !== 'external');
@@ -117,7 +144,7 @@ const PAGES = {
       }), h('p', { class: 'soft' }, t('It starts within 5 minutes and uses only free AI quota.'))),
       card(h('h2', {}, t('Working now')), live.length ? liveList(live.slice(0, 6)) : empty(t('Nothing is running. Scheduled work starts by itself.')), live.length > 6 && h('a', { href: '#tasks' }, t('Show all') + ' (' + live.length + ')')),
       card(h('h2', {}, t('Free limits today')), meter(t('Google run time'), s.scheduler.runtime_today_min, s.scheduler.runtime_limit_min, 'min'), ...p.providers.filter((x) => x.enabled).map((x) => meter(x.label, x.used_today.requests, x.daily_requests, t('requests'), x.blocked_until && t('Used up. Returns') + ' ' + when(x.blocked_until))),
-        h('a', { href: '#providers' }, t('Manage providers'))),
+        h('a', { href: '#providers' }, t('Manage providers')), h('p', {}, h('a', { href: '#engines' }, 'CLI & MCP engines'))),
       card(h('h2', {}, t('Health')), fact(t('Last scheduled run'), when(s.scheduler.last_trigger_run)), fact(t('Last backup'), when(s.last_backup)), ...Object.entries(s.tasks).map(([k, v]) => fact(t(STATUS[k] || k), v))),
       w && w.ok === false && h('p', { class: 'err' }, t('The last check of the Google engine failed') + ': ' + w.error),
       !s.emergency_stop && careful(t('Emergency stop'), async () => { await tool('emergency_stop', { reason: 'dashboard' }); refresh(); }),
