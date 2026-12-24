@@ -81,7 +81,9 @@ def choose(puzzle, programs, seconds, workers=1, seed=1, new=0):
             m.add_implication(y, use[u])
             m.add(level[s[3]] >= level[u] + 1).only_enforce_if(y)
     for v, x in use.items():
-        m.add_bool_or([y for y, _ in makers[v]] + [~x])
+        # Exactly one producer for a selected value, none for an unused value.
+        # Avoid redundant active edges and their unnecessary depth constraints.
+        m.add(sum(y for y, _ in makers[v]) == x)
         m.add_hint(x, v in first)
         m.add_hint(level[v], depth.get(v, 1))
     for t in set(puzzle["targets"]) - start:
