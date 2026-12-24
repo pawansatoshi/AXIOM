@@ -66,12 +66,17 @@
       "compute": "51544098217 success",
       "commit": "8f2d5bd8f31496dcd03c4fbafe787a72fda2fd1a"
     },
-    "recovery": "Fresh-directory queue restore and subprocess restart verified in CI; archive rejection and retry validation included"
+    "recovery": "Fresh-directory queue restore and subprocess restart verified in CI; archive rejection and retry validation included",
+    "local_studio": {
+      "commit": "1522dfd75f851f7b12001a233d4ef819a42b34ae",
+      "implementation": "loopback API, authenticated persistent queue, responsive studio, unified launcher",
+      "verification": "latest full CI pending; no actual model or browser verification"
+    }
   },
   "blockers": [
     "Owner-controlled independent compute and installed local weights not verified",
-    "Schedule creation not observed after owner approval; new approval apr_5fd93bd0dff44b95bd72",
+    "Autonomous schedule enabled; first task task_8edd6d32549d4af99b21 paused for confidential provider quota until 2026-12-25T00:00Z",
     "Production merge/deployment requires approval"
   ],
-  "next": "Implement portable authenticated runtime and mobile studio integration; verify actual local inference when host available."
+  "next": "Verify current CI, actual rendered browser flows, then integrate production dashboard design without replacing live functionality."
 }
