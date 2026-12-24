@@ -3,13 +3,17 @@ import argparse
 import signal
 import threading
 from .local_queue import tick
-from .store import Project
+from .store import Project, Busy
 
 def serve(project, model, stop, interval=5):
     if interval < 1:
         raise ValueError("interval must be at least one second")
     while not stop.is_set():
-        tick(project, model)
+        try:
+            tick(project, model)
+        except Busy:
+            # Another worker holds the queue lock; retry on the next poll.
+            pass
         stop.wait(interval)
 
 def main():
