@@ -4,15 +4,190 @@
  "note": "crew scheduling: branch and bound with fresh relaxations",
  "result": {
   "id": "b1f55753-da93-49c5-ab05-d20fd31dab7c",
-  "status": "pending",
+  "status": "running",
   "score": null,
   "error": null,
   "progress": {
-   "ahead": 101,
-   "instances_done": null,
-   "instances_total": null,
-   "results_in_minutes": 691
+   "ahead": 36,
+   "instances_done": 22,
+   "instances_total": 25,
+   "results_in_minutes": 210
   },
-  "problems": []
+  "problems": [
+   {
+    "slug": "cordeau2006",
+    "score": 1.0303146389209594,
+    "instances": [
+     {
+      "name": "large_instance_1",
+      "set": "private",
+      "score": 1.0459263888823367,
+      "error": null
+     },
+     {
+      "name": "large_instance_2",
+      "set": "private",
+      "score": 1.0147028889595822,
+      "error": null
+     },
+     {
+      "name": "large_instance_3",
+      "set": "public",
+      "score": 1,
+      "error": null
+     }
+    ]
+   },
+   {
+    "slug": "stocksim2026",
+    "score": 1.0138725206289496,
+    "instances": [
+     {
+      "name": "large_instance_1",
+      "set": "private",
+      "score": 1.0247817191597268,
+      "error": null
+     },
+     {
+      "name": "large_instance_2",
+      "set": "private",
+      "score": 1.0009034598405258,
+      "error": null
+     },
+     {
+      "name": "large_instance_4",
+      "set": "private",
+      "score": 1.0159323828865965,
+      "error": null
+     },
+     {
+      "name": "tiny_instance",
+      "set": "public",
+      "score": 1,
+      "error": null
+     }
+    ]
+   },
+   {
+    "slug": "wang2019_lmts",
+    "score": 1.085818182570053,
+    "instances": [
+     {
+      "name": "large_instance_1",
+      "set": "private",
+      "score": 1.1239669421487604,
+      "error": null
+     },
+     {
+      "name": "large_instance_2",
+      "set": "private",
+      "score": 1.1161356628982528,
+      "error": null
+     },
+     {
+      "name": "large_instance_4",
+      "set": "private",
+      "score": 1.0173519426631459,
+      "error": null
+     },
+     {
+      "name": "tiny_instance",
+      "set": "public",
+      "score": 1,
+      "error": null
+     }
+    ]
+   },
+   {
+    "slug": "fischetti1998",
+    "score": 1,
+    "instances": [
+     {
+      "name": "large_instance_1",
+      "set": "public",
+      "score": 1,
+      "error": null
+     },
+     {
+      "name": "large_instance_2",
+      "set": "private",
+      "score": 1,
+      "error": null
+     },
+     {
+      "name": "large_instance_3",
+      "set": "private",
+      "score": 1,
+      "error": null
+     }
+    ]
+   },
+   {
+    "slug": "barnhart2000",
+    "score": 0.9985881403791852,
+    "instances": [
+     {
+      "name": "large_instance_1",
+      "set": "private",
+      "score": 0.9985881403791852,
+      "error": null
+     },
+     {
+      "name": "tiny_instance",
+      "set": "public",
+      "score": 1,
+      "error": null
+     }
+    ]
+   },
+   {
+    "slug": "bodur2017",
+    "score": 1.001782300766755,
+    "instances": [
+     {
+      "name": "large_instance_1",
+      "set": "public",
+      "score": 1.0000144456559426,
+      "error": null
+     },
+     {
+      "name": "large_instance_2",
+      "set": "private",
+      "score": 1.0035646015335142,
+      "error": null
+     },
+     {
+      "name": "large_instance_5",
+      "set": "private",
+      "score": 0.999999999999996,
+      "error": null
+     }
+    ]
+   },
+   {
+    "slug": "nagy2015",
+    "score": 1.117422331036264,
+    "instances": [
+     {
+      "name": "large_instance_1",
+      "set": "public",
+      "score": 1.0624430264357339,
+      "error": null
+     },
+     {
+      "name": "large_instance_2",
+      "set": "private",
+      "score": 1.1895765472312703,
+      "error": null
+     },
+     {
+      "name": "large_instance_5",
+      "set": "private",
+      "score": 1.0452681148412577,
+      "error": null
+     }
+    ]
+   }
+  ]
  }
 }
