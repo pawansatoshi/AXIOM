@@ -12,3 +12,4 @@ declare module "*/shared/registry.js" {
 }
 declare module "*.txt" { const s: string; export default s; }
 declare module "*.gs" { const s: string; export default s; }
+declare module "*/ui/shell.mjs" { export function shell(hash: string): string; }

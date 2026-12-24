@@ -4,10 +4,12 @@ import swJs from "../../ui/sw.txt";
 import icon from "../../ui/icon.txt";
 import manifest from "../../ui/manifest.txt";
 import hash from "../../ui/hash.txt";
+import portable from "../../ui/portable.txt";
+import { shell } from "../../ui/shell.mjs";
 import { CSS } from "./html";
 
-const SHELL = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><meta name="theme-color" content="#0b101b"><meta name="description" content="Your private AI workspace"><title>AXIOM</title><link rel="icon" href="/icon.svg"><link rel="manifest" href="/manifest.webmanifest"><link rel="stylesheet" href="/app.css?v=${hash}"></head><body><main id="app"><p class="soft">Loading…</p></main><script src="/app.js?v=${hash}"></script></body></html>`;
-const TYPES: Record<string, [string, string]> = { "/app.js": [appJs, "text/javascript"], "/know.js": [knowJs, "text/javascript"], "/sw.js": [swJs, "text/javascript"], "/app.css": [CSS, "text/css"], "/icon.svg": [icon, "image/svg+xml"], "/manifest.webmanifest": [manifest, "application/manifest+json"] };
+const SHELL = shell(hash);
+const TYPES: Record<string, [string, string]> = { "/app.js": [appJs, "text/javascript"], "/know.js": [knowJs, "text/javascript"], "/sw.js": [swJs, "text/javascript"], "/app.css": [CSS, "text/css"], "/icon.svg": [icon, "image/svg+xml"], "/axiom.mjs": [portable, "text/javascript"], "/manifest.webmanifest": [manifest, "application/manifest+json"] };
 
 export function asset(path: string, req: Request, head = ""): Response | null {
   const a = TYPES[path];

@@ -63,6 +63,8 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   if (p.startsWith("/api/auth/")) return authRoutes(req, env, p, ip);
   if (p.startsWith("/api/owner/")) { await requireSession(env, req); return ownerRoutes(req, env, p, url); }
   if (p.startsWith("/api/v1/") || p === "/openapi.json") return apiRoutes(req, env, p, url);
+  // The whole program is the owner's code, so it is not for everyone who knows the address.
+  if (p === "/axiom.mjs" && !(await session(env, req))) return new Response(null, { status: 303, headers: { location: "/login" } });
   if (req.method === "GET" || req.method === "HEAD") { const a = asset(p, req, p === "/" ? await proofTag(env) : ""); if (a) return a; }
   throw new AppError(404, "not_found", "Not found");
 }

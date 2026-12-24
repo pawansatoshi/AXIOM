@@ -174,7 +174,7 @@ function quickAnswer(a, ctx, chat, before) {
     if (topic) {
       const found = attempt(() => researchFind({ query: topic, language: /[\u0900-\u097f]/.test(topic) ? 'hi' : 'en', limit: 3 }));
       const best = found.results && found.results[0];
-      if (best) return { text: best.text, title: best.title, links: [{ title: best.title, url: best.url }], source: { kind: 'reference', name: best.source, license: best.license } };
+      if (best) return { text: best.text, title: best.title, links: [{ title: best.source + ': ' + best.title, url: best.url }], source: { kind: 'reference', name: best.source, license: best.license } };
       if (found.error) log('engine', 'reference_failed', topic, 'error', found.error);
     }
   }

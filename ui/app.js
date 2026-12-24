@@ -63,6 +63,7 @@ function passForm(state, code) {
 
 // ---- dashboard ----
 let overview = null;
+const place = () => (overview && overview.portable ? 'Running on this computer' : 'Running on Google, even when your phone is off');
 const when = (v) => (v ? new Date(v).toLocaleString(lang === 'hi' ? 'hi-IN' : 'en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : t('never'));
 const STATUS = { queued: 'Queued', running: 'Running', paused: 'Paused', waiting_approval: 'Waiting for you', done: 'Done', failed: 'Failed', cancelled: 'Cancelled' };
 const badge = (s) => h('span', { class: 'badge ' + s }, t(STATUS[s] || s));
@@ -109,7 +110,7 @@ const PAGES = {
     const w = o.watchdog;
     return [h('h1', {}, t('Work')),
       s.emergency_stop ? card(h('h2', {}, t('Everything is stopped')), h('p', {}, when(s.emergency_stop.at) + ' · ' + s.emergency_stop.by), act(t('Resume work'), async () => { await tool('emergency_resume'); refresh(); }))
-        : h('p', { class: 'state ' + (s.scheduler.healthy || s.scheduler.waiting_for_first_run ? 'good' : 'warn') }, s.scheduler.waiting_for_first_run ? t('Connected. Google starts the first run within 5 minutes.') : s.scheduler.healthy ? t('Running on Google, even when your phone is off') : t('Google has not run the schedule in the last 15 minutes')),
+        : h('p', { class: 'state ' + (s.scheduler.healthy || s.scheduler.waiting_for_first_run ? 'good' : 'warn') }, s.scheduler.waiting_for_first_run ? t('Connected. Google starts the first run within 5 minutes.') : s.scheduler.healthy ? t(place()) : t('Google has not run the schedule in the last 15 minutes')),
       w && w.ok === false && h('p', { class: 'err' }, t('The last check of the Google engine failed') + ': ' + w.error),
       ...o.services.filter((x) => x.problem || (x.connected && x.ends_at && x.ends_at < Date.now() + 3 * 864e5)).map((x) => h('p', { class: 'err' }, x.label + ': ' + (x.problem || t('access ends') + ' ' + when(x.ends_at)) + ' ', h('a', { href: x.page }, t('Open')))),
       waiting > 0 && h('a', { class: 'button wide', href: '#approvals' }, t('Decide now') + ' (' + waiting + ')'),
@@ -122,14 +123,14 @@ const PAGES = {
     const [s, b] = await Promise.all([tool('status'), tool('backup_list')]);
     const last = (k) => b.backups.find((x) => x.kind === k), line = (label, x) => fact(label, x ? when(x.created) + (x.verified ? ' ✓' : '') : t('never'));
     const pass = input({ type: 'password', autocomplete: 'new-password', minlength: 12 }), note = h('p', { class: 'soft', role: 'status' });
-    return [h('h1', {}, t('Vault')), h('p', { class: 'lead' }, t('Everything AXIOM knows is stored in your own Google Drive.')),
+    return [h('h1', {}, t('Vault')), h('p', { class: 'lead' }, t(overview && overview.portable ? 'Everything AXIOM knows is stored on this computer.' : 'Everything AXIOM knows is stored in your own Google Drive.')),
       menu([['files', 'Files in Google Drive'], ['memory', 'Memory'], ['backups', 'Backups and restore']]),
       card(h('h2', {}, t('Safety')), line(t('Workspace backup'), last('state')), line(t('Chat backup'), last('chats')), fact(t('Repositories with a backup'), new Set(b.backups.filter((x) => x.kind === 'repo').map((x) => x.source)).size), fact(t('Last scheduled run'), when(s.scheduler.last_trigger_run))),
-      card(h('h2', {}, t('Portable copy')), h('p', { class: 'soft' }, t('Downloads tasks, schedules, projects, memory and chats as one encrypted file. It opens on any computer with Python, without Google, Cloudflare or this app. Only your passphrase opens it, and nobody can reset it.')),
+      card(h('h2', {}, t('Portable copy')), h('p', { class: 'soft' }, t('Downloads tasks, schedules, projects, memory and chats as one encrypted file. It opens on any computer, without Google or Cloudflare. Only your passphrase opens it, and nobody can reset it.')),
         field(t('Passphrase for this file, at least 12 characters'), pass), act(t('Download the copy'), async (btn) => {
           if (pass.value.length < 12) throw new Error(t('Choose a passphrase of at least 12 characters.'));
           await portable(pass.value, (x) => { note.textContent = x; }); pass.value = ''; btn.textContent = t('Downloaded');
-        }), note)];
+        }), note, !(overview && overview.portable) && [h('p', {}, h('a', { class: 'button quiet', href: '/axiom.mjs', download: 'axiom.mjs' }, t('Download the program'))), h('p', { class: 'soft' }, t('The program needs only Node.js 22 or newer. Start it with: node axiom.mjs --import (the copy)'))])];
   },
   /** Every number here comes from tasks of the last 14 days. A role that never worked says so. */
   async team() {
@@ -333,7 +334,7 @@ async function route() {
   const tab = { ask: 'chat', pr: 'projects', task: 'work', tasks: 'work', team: 'work', approvals: 'work', schedules: 'work', providers: 'work', repo: 'projects', project: 'projects', files: 'vault', file: 'vault', memory: 'vault', backups: 'vault' }[key] || (['chat', 'work', 'projects', 'vault'].includes(key) ? key : 'more');
   for (const a of root.querySelectorAll('nav a[data-k]')) if (a.dataset.k === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   body.classList.add('busy');
-  if (!body.firstChild) body.append(h('p', { class: 'soft' }, t('Loading from Google…')));
+  if (!body.firstChild) body.append(h('p', { class: 'soft' }, t('Loading…')));
   let kids;
   try { kids = await PAGES[key](...rest.filter(Boolean)); } catch (e) {
     if (e.code === 'login_required' || e.code === 'unauthorized') { body = null; return start(); }
@@ -401,6 +402,10 @@ addEventListener('load', () => {
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installer = e; });
 
 const HI = {
+  "Running on this computer": "इस कंप्यूटर पर चल रहा है",
+  "Download the program": "प्रोग्राम डाउनलोड करें",
+  "The program needs only Node.js 22 or newer. Start it with: node axiom.mjs --import (the copy)": "प्रोग्राम को सिर्फ़ Node.js 22 या नया चाहिए। ऐसे चलाएँ: node axiom.mjs --import (कॉपी)",
+  "Everything AXIOM knows is stored on this computer.": "AXIOM की सारी जानकारी इसी कंप्यूटर में रहती है।",
   "Work": "काम",
   "Finished": "पूरे हुए",
   "Vault": "तिजोरी",
@@ -410,7 +415,7 @@ const HI = {
   "Chat backup": "चैट बैकअप",
   "Repositories with a backup": "बैकअप वाली रिपॉज़िटरी",
   "Portable copy": "साथ ले जाने वाली कॉपी",
-  "Downloads tasks, schedules, projects, memory and chats as one encrypted file. It opens on any computer with Python, without Google, Cloudflare or this app. Only your passphrase opens it, and nobody can reset it.": "काम, शेड्यूल, प्रोजेक्ट, याददाश्त और चैट एक एन्क्रिप्टेड फ़ाइल में डाउनलोड होते हैं। यह Python वाले किसी भी कंप्यूटर पर, Google, Cloudflare या इस ऐप के बिना खुलती है। यह सिर्फ़ आपके पासफ़्रेज़ से खुलती है और उसे कोई रीसेट नहीं कर सकता।",
+  "Downloads tasks, schedules, projects, memory and chats as one encrypted file. It opens on any computer, without Google or Cloudflare. Only your passphrase opens it, and nobody can reset it.": "काम, शेड्यूल, प्रोजेक्ट, याददाश्त और चैट एक एन्क्रिप्टेड फ़ाइल में डाउनलोड होते हैं। यह Google या Cloudflare के बिना किसी भी कंप्यूटर पर खुलती है। यह सिर्फ़ आपके पासफ़्रेज़ से खुलती है और उसे कोई रीसेट नहीं कर सकता।",
   "Passphrase for this file, at least 12 characters": "इस फ़ाइल का पासफ़्रेज़, कम से कम 12 अक्षर",
   "Download the copy": "कॉपी डाउनलोड करें",
   "Choose a passphrase of at least 12 characters.": "कम से कम 12 अक्षर का पासफ़्रेज़ चुनें।",
@@ -764,7 +769,7 @@ const HI = {
   "Could cost money if billing is linked": "बिलिंग जुड़ी हो तो पैसे लग सकते हैं",
   "Nothing today.": "आज कुछ नहीं।",
   "This did not load": "यह लोड नहीं हुआ",
-  "Loading from Google…": "Google से लोड हो रहा है…",
+  "Loading…": "लोड हो रहा है…",
   "Home": "होम",
   "Files": "फ़ाइलें"
   };

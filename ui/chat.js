@@ -80,7 +80,7 @@ function markdown(text) {
 // ---- one message ----
 function origin(m) {
   const s = m.source || {};
-  if (s.kind === 'calculated') return t('Calculated without AI') + (s.name ? ' · ' + s.name : '') + (s.license ? ' · ' + s.license : '');
+  if (s.kind === 'calculated') return t('Calculated without AI') + (s.name && !/^AXIOM/.test(s.name) ? ' · ' + s.name + ' · ' + s.license : '');
   if (s.kind === 'reference') return t('Reference text, not written by AI') + ' · ' + s.name + ' · ' + s.license;
   if (s.kind === 'workspace') return t('From your workspace, without AI');
   if (s.kind === 'ai') return t(s.team ? 'Written by an AI team' : 'Written by AI, please check important facts') + (s.model ? ' · ' + s.model.split('/').pop() : '') + (s.tokens ? ' · ' + s.tokens.toLocaleString('en-IN') + ' ' + t('tokens') : '');
@@ -109,7 +109,7 @@ function bubble(m, c) {
   if (m.title) box.append(h('h3', {}, m.title));
   if (kind === 'calculated' && m.text.length < 60) box.append(h('p', { class: 'big' }, m.text)); else box.append(markdown(m.text));
   if (m.steps && m.steps.length) box.append(h('details', {}, h('summary', {}, t('Show the steps')), h('ol', {}, m.steps.map((x) => h('li', { class: 'text' }, x)))));
-  if ((m.source || {}).assumptions) box.append(h('p', { class: 'fine' }, t('Assumed') + ': ' + [].concat(m.source.assumptions).join('; ')));
+  if ([].concat((m.source || {}).assumptions || []).length) box.append(h('p', { class: 'fine' }, t('Assumed') + ': ' + [].concat(m.source.assumptions).join('; ')));
   if (m.links && m.links.length) box.append(h('ul', { class: 'list' }, m.links.map((l) => h('li', {}, h('a', l.url && LINK.test(l.url) ? { href: l.url, target: '_blank', rel: 'noopener noreferrer' } : { href: '#' + (String(l.id).startsWith('task:') ? 'task/' + l.id.slice(5) : String(l.id).startsWith('project:') ? 'project/' + l.id.slice(8) : String(l.id).startsWith('memory:') ? 'memory/' + (l.id.split(':')[1] === 'shared' ? '' : l.id.split(':')[1]) : 'vault') }, h('b', {}, l.title), l.note && h('span', { class: 'soft' }, l.note))))));
   box.append(h('div', { class: 'from' }, origin(m) && h('span', {}, origin(m)), kind !== 'notice' && copyText(() => m.text),
     ['calculated', 'reference', 'workspace'].includes(kind) && h('button', { type: 'button', class: 'link', onclick: () => send(asked().text, { ai: true, mode: 'quick' }) }, t('Ask AI instead')),
@@ -234,7 +234,7 @@ async function heartbeat() {
   const s = await tool('status').catch(() => null);
   if (!s) return;
   waiting = s.approvals_waiting + ((overview && overview.gateway_approvals) || 0);
-  pulse = s.emergency_stop ? t('Everything is stopped') : s.scheduler.healthy || s.scheduler.waiting_for_first_run ? t('Running on Google, even when your phone is off') : t('Google has not run the schedule in the last 15 minutes');
+  pulse = s.emergency_stop ? t('Everything is stopped') : s.scheduler.healthy || s.scheduler.waiting_for_first_run ? t(place()) : t('Google has not run the schedule in the last 15 minutes');
   const p = document.getElementById('pulse'), n = document.getElementById('needs');
   if (p) p.textContent = pulse; if (n) n.replaceChildren(...needs());
   count();
