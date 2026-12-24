@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import os
 import tempfile
+import shutil
 from pathlib import Path
 from .backup import pack, unpack
 
@@ -31,7 +32,11 @@ def restore(archive, destination, digest):
         raise ValueError("backup checksum mismatch")
     destination = Path(destination)
     destination.mkdir(parents=True, exist_ok=False)
-    unpack(data, destination)
+    try:
+        unpack(data, destination)
+    except BaseException:
+        shutil.rmtree(destination)
+        raise
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
