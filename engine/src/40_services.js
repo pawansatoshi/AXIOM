@@ -237,13 +237,13 @@ function askAI(messages, opt) {
   opt = opt || {};
   const tier = opt.tier || 'small';
   const messagesSafe = messages.map((m) => ({ role: m.role, content: redact(m.content) }));
-  const cacheKey = opt.cache && 'ai:' + sha256(tier + JSON.stringify(messagesSafe));
+  const cacheKey = opt.cache && 'ai:' + sha256(tier + ':' + (opt.privacy || 'confidential') + ':' + (opt.onlyProvider || 'auto') + JSON.stringify(messagesSafe));
   const cache = CacheService.getScriptCache();
   const hit = cacheKey && cache.get(cacheKey);
   if (hit) return Object.assign(JSON.parse(hit), { cached: true, tokens: 0 });
   const errors = [];
   let empty = false;
-  const ids = Object.keys(PROVIDERS).filter((id) => opt.privacy === 'public' || PROVIDERS[id].confidential);
+  const ids = Object.keys(PROVIDERS).filter((id) => (!opt.onlyProvider || id === opt.onlyProvider) && (opt.privacy === 'public' || PROVIDERS[id].confidential));
   const states = (() => { const s = readState(); return ids.sort((a, b) => PROVIDERS[a].rank - PROVIDERS[b].rank).map((id) => providerState(s, id)); })();
   for (const p of states.filter((x) => x.available)) {
     // Count the request before sending it, so parallel runs cannot overshoot the cap.
