@@ -626,13 +626,19 @@ test('Telegram obeys only the paired owner', () => {
   const pair = 'p'.repeat(32);
   g.engine.call('connector_set', { name: 'telegram', value: { token: '1:x', pair } }, OWNER);
   const send = (from, text) => {
-    const body = JSON.stringify({ op: 'telegram', update: { message: { text, from: { id: from }, chat: { id: from, type: 'private' } } } });
+    const body = JSON.stringify({ op: 'telegram', update: { update_id: 7, message: { text, from: { id: from }, chat: { id: from, type: 'private' } } } });
     const ts = String(g.clock), nonce = crypto.randomUUID();
     return JSON.parse(g.engine.handle(JSON.stringify({ ts, nonce, body, sig: crypto.createHmac('sha256', g.key).update(['gateway', ts, nonce, body].join('\n')).digest('hex') })));
   };
   send(666, '/start wrong'.padEnd(40, 'x'));
   send(42, '/start ' + pair);
   assert.equal(JSON.parse(g.props.get('cred:telegram')).chat, 42);
+  g.route('POST', /\/engine\/ai$/, () => ({ text: 'Water it at night.', model: 'm', tokens_in: 1, tokens_out: 1 }));
+  send(42, 'When should I water?'); send(42, 'When should I water?');
+  assert.equal(said.filter((m) => m.text === 'Water it at night.').length, 2);
+  const chats = g.engine.call('chat_list', {}, OWNER).chats;
+  assert.equal(chats.length, 1);
+  assert.equal(g.engine.call('chat_read', { id: chats[0].id }, OWNER).messages.length, 2, 'a repeated delivery is stored once');
   send(666, '/stop');
   assert.equal(g.props.has('estop'), false);
   send(42, '/stop');

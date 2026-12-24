@@ -34,7 +34,7 @@ export function uiFiles() {
   out.sw = small(out.sw.replace(/__HASH__/g, out.hash), 'js');
   return out;
 }
-const uiPlugin = () => { const files = uiFiles(); return { name: 'ui', setup(b) { b.onResolve({ filter: /ui\/\w+\.txt$/ }, (a) => ({ path: /(\w+)\.txt$/.exec(a.path)[1], namespace: 'ui' })); b.onLoad({ filter: /.*/, namespace: 'ui' }, (a) => ({ contents: files[a.path], loader: 'text' })); } }; };
+export const uiPlugin = () => { const files = uiFiles(); return { name: 'ui', setup(b) { b.onResolve({ filter: /ui\/\w+\.txt$/ }, (a) => ({ path: /(\w+)\.txt$/.exec(a.path)[1], namespace: 'ui' })); b.onLoad({ filter: /.*/, namespace: 'ui' }, (a) => ({ contents: files[a.path], loader: 'text' })); } }; };
 /** Bundles the gateway into one module. */
 export async function buildGateway() {
   build();
