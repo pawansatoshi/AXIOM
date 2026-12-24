@@ -14,7 +14,7 @@ test('setup creates the Drive folders, one trigger and the default schedules, an
   assert.equal(g.triggers.length, 1);
   assert.equal(g.triggers[0].every, 5);
   assert.equal([...g.files.values()].filter((f) => f.name === 'AI Autonomous Workspace').length, 1);
-  assert.equal([...g.files.values()].filter((f) => f.mimeType.endsWith('folder')).length, 11);
+  assert.equal([...g.files.values()].filter((f) => f.mimeType.endsWith('folder')).length, 12);
   assert.deepEqual(Object.keys(g.engine.readState().schedules).sort(), ['cloud-monitor', 'daily-report', 'project-memory', 'repo-backup', 'repo-schedules', 'repo-sync', 'self-test', 'state-backup']);
   assert.match(g.key, /^[0-9a-f]{64}$/);
 });

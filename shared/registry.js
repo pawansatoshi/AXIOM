@@ -89,6 +89,8 @@ export const TOOLS = [
   t('backup_verify', 'Download a backup and check it against its recorded SHA-256.', 'google:read', { id: str('Backup id', ID) }, ['id']),
   t('backup_restore', 'Restore a backup. A state backup replaces tasks, schedules, projects and memory after saving a safety copy. A repository backup is restored to a new branch, never over an existing one.', 'admin', { id: str('Backup id', ID) }, ['id'], O),
 
+  t('workspace_export', 'Everything needed to continue without this engine: tasks, schedules, projects and memory, or the given chats. It holds no credentials.', 'admin', { chats: list('Chat ids. Then only these chats are returned.', { type: 'string', maxLength: 100, pattern: '^[A-Za-z0-9_-]+$' }, 20) }, [], { owner: true }),
+
   // Google Cloud and optional Workspace services
   t('cloud_overview', 'Google Cloud projects, enabled services and billing status. Read-only.', 'google:read', { project_id: str('Cloud project id', { maxLength: 60, pattern: '^[a-z0-9:.-]+$' }) }),
   t('calendar_list', 'Upcoming events in the owner\'s main calendar.', 'google:read', { days: int('Days ahead', 1, 60) }),
@@ -122,6 +124,18 @@ export const TOOLS = [
   t('github_merge', 'Merge a pull request whose checks have passed.', 'repo:write', { repo: REPO, number: int('Pull request number', 1, 1e9), sha: str('Head commit that was reviewed', { pattern: '^[0-9a-f]{40}$' }) }, ['repo', 'number', 'sha'], { ...A, needs: 'can_pr' }),
   t('github_runs', 'Recent GitHub Actions runs, or the failed jobs and log tail of one run.', 'repo:read', { repo: REPO, run_id: int('Run id', 1, 1e15) }, ['repo']),
   t('github_dispatch', 'Start a GitHub Actions workflow, for example a deployment.', 'repo:write', { repo: REPO, workflow: str('Workflow file name', { maxLength: 200, pattern: '^[A-Za-z0-9_.-]+$' }), ref: BRANCH, inputs: obj('Workflow inputs') }, ['repo', 'workflow'], { ...A, needs: 'can_deploy' }),
+
+  // Chat. Only the owner, because a chat can hold anything the owner wrote.
+  t('chat_send', 'Write a message in a chat. Calculations, definitions and workspace questions are answered without AI. Everything else uses one AI call, or starts background work for the modes research, code and team.', 'admin', {
+    chat: str('Chat id. Leave out to start a new chat.', ID), text: str('Message', { minLength: 1, maxLength: 20000 }), key: str('Id of this message. The same key is never stored twice.', ID),
+    mode: str('quick answers now. The others work in the background.', { enum: ['quick', 'research', 'code', 'team'] }), project: PROJECT, tier: str('small is faster and saves quota, large reasons better', { enum: ['small', 'large'] }), privacy: PRIVACY,
+    ai: bool('Ask a model even when an answer without AI exists') }, ['text'], O),
+  t('chat_list', 'Chats, newest first.', 'admin', { query: str('Only chats that contain these words', { maxLength: 200 }), project: PROJECT }, [], { owner: true }),
+  t('chat_read', 'Read a chat, with the progress and results of the work it started.', 'admin', { id: str('Chat id', ID) }, ['id'], { owner: true }),
+  t('chat_save', 'Rename or pin a chat, or move it to a project.', 'admin', { id: str('Chat id', ID), title: str('Title', { minLength: 1, maxLength: 120 }), pinned: bool('Keep it at the top'), project: PROJECT }, ['id'], O),
+  t('chat_delete', 'Move a chat to the bin of Google Drive, where it stays for 30 days.', 'admin', { id: str('Chat id', ID) }, ['id'], O),
+  t('research_find', 'Find open reference texts and scientific papers without AI: Wikipedia, Crossref or arXiv. Returns sources with links and licences.', 'read', {
+    query: str('What to look for', { minLength: 1, maxLength: 300 }), source: str('Default wikipedia', { enum: ['wikipedia', 'crossref', 'arxiv'] }), language: str('Language of Wikipedia. Default en.', { pattern: '^(en|hi|bn|ta|te|mr|gu|kn|ml|pa|ur)$' }), limit: int('How many', 1, 10) }, ['query']),
 
   // AI providers, approvals, connections
   t('ai_ask', 'Ask a model through the free-quota router. Falls back between free providers and never to a paid one.', 'ai', { prompt: str('Prompt', { minLength: 1, maxLength: 60000 }), tier: str('small is cheaper, large reasons better', { enum: ['small', 'large'] }), privacy: PRIVACY, project: PROJECT }, ['prompt'], W),

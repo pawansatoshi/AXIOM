@@ -1,7 +1,7 @@
 // What the engine can run by itself.
 /** The background agent acts with the rights of whoever created the task, and never as the owner. */
 const actorOf = (task) => ({ id: 'engine-agent', name: 'Workspace agent', role: task.role === 'owner' ? 'agent' : task.role, repos: task.repos });
-const AGENT_TOOLS = ['search', 'fetch', 'project_list', 'memory_save', 'memory_read', 'drive_list', 'drive_read', 'drive_save', 'doc_create', 'cloud_overview',
+const AGENT_TOOLS = ['research_find', 'search', 'fetch', 'project_list', 'memory_save', 'memory_read', 'drive_list', 'drive_read', 'drive_save', 'doc_create', 'cloud_overview',
   'github_repos', 'github_tree', 'github_read', 'github_search', 'github_commit', 'github_pr_open', 'github_prs', 'github_runs', 'github_merge', 'github_dispatch', 'calendar_create', 'notify'];
 const MAX_STEPS = 40;
 const BATCH = 6;
@@ -157,7 +157,7 @@ const KINDS = {
     if (out.status >= 400) tell('⚠️ ' + input.url + ' answered ' + out.status, 'http:' + input.url);
     return out;
   },
-  state_backup() { archiveOld(); return backupState('scheduled'); },
+  state_backup() { archiveOld(); const b = backupState('scheduled'); const c = backupChats(); return c ? Object.assign({ chats: c.id }, b) : b; },
   repo_backup(input, ctx) {
     if (input.repo) requireRepo(input.repo, [], ctx.task);
     const repos = input.repo ? [input.repo] : Object.values(readState().projects).filter((p) => p.backup && p.repo && !p.hidden && !p.unreachable).map((p) => p.repo);
@@ -342,6 +342,20 @@ function backupState(reason) {
   const file = Drive_.create('backups', 'state-' + iso().replace(/[:.]/g, '-') + '.json', body, JSON_TYPE);
   return recordBackup({ kind: 'state', source: 'workspace', file, size: body.length, sha256: sha256(body) });
 }
+/** One file with every chat, in the folder only the owner's tools can read. Unchanged chats are taken from the last file. */
+function backupChats() {
+  const ix = Docs_.read(CHAT_INDEX, {});
+  if (!Object.keys(ix).length) return null;
+  const last = readState().backups.filter((b) => b.kind === 'chats').pop();
+  const old = last ? attempt(() => JSON.parse(readBackup(last.id).blob.getDataAsString('UTF-8')).chats) : {};
+  const chats = {};
+  let fresh = 0;
+  Object.keys(ix).forEach((id) => { if (old[id] && old[id].updated === ix[id].updated) chats[id] = old[id]; else { chats[id] = JSON.parse(Drive_.read(ix[id].file)); fresh++; } });
+  if (last && !fresh && Object.keys(old).length === Object.keys(chats).length) return last;
+  const body = JSON.stringify({ format: 1, created: iso(), chats });
+  const file = Drive_.create('chats', 'backup-' + iso().replace(/[:.]/g, '-') + '.json', body, JSON_TYPE);
+  return recordBackup({ kind: 'chats', source: 'chats', file, size: body.length, sha256: sha256(body) });
+}
 /** Backups must never fill the owner's Google storage, which Gmail and Photos share. */
 const MAX_REPO_BACKUPS = 4e9;
 function storageProblem() {
@@ -384,7 +398,7 @@ function readBackup(id) {
   const b = readState().backups.find((x) => x.id === id);
   if (!b) throw new AppError('not_found', 'No backup ' + id);
   const blob = Drive_.readBlob(b.file);
-  const digest = b.kind === 'state' ? sha256(blob.getDataAsString('UTF-8')) : Drive_.meta(b.file).sha256Checksum;
+  const digest = b.kind !== 'repo' ? sha256(blob.getDataAsString('UTF-8')) : Drive_.meta(b.file).sha256Checksum;
   if (digest !== b.sha256) throw new AppError('backup_damaged', 'The backup does not match its recorded SHA-256');
   tx((s) => { const x = s.backups.find((y) => y.id === id); if (x) x.verified = iso(); });
   return { b, blob };
@@ -403,6 +417,23 @@ function restoreBackup(id, checked) {
       Object.values(s.tasks).forEach((t) => { if (t.status === 'running') { t.status = 'queued'; t.lease = null; t.after = now(); } });
     });
     return { restored: id, tasks: Object.keys(data.state.tasks).length, memory: Object.keys(data.memory).length, safety_copy: safety.id };
+  }
+  if (b.kind === 'chats') {
+    // Adds what is missing and replaces older copies. A newer chat is never overwritten.
+    const { chats } = JSON.parse(blob.getDataAsString('UTF-8'));
+    const back = withLock(() => {
+      const ix = Docs_.read(CHAT_INDEX, {});
+      const list = Object.keys(chats).filter((k) => !ix[k] || ix[k].updated < chats[k].updated);
+      list.forEach((k) => {
+        const text = JSON.stringify(chats[k]);
+        const file = ix[k] ? ix[k].file : Drive_.create('chats', k + '.json', text, JSON_TYPE);
+        if (ix[k]) Drive_.write(file, text, JSON_TYPE);
+        ix[k] = Object.assign(chatHead(chats[k]), { file });
+      });
+      Docs_.write(CHAT_INDEX, ix);
+      return list.length;
+    });
+    return { restored: id, chats: back, kept: Object.keys(chats).length - back };
   }
   const files = Utilities.unzip(blob.setContentType('application/zip')).map((f) => ({ path: f.getName().split('/').slice(1).join('/'), bytes: f.getBytes() })).filter((f) => f.path && !f.path.endsWith('/'));
   // The App has no permission to change workflow files, on purpose.

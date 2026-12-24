@@ -37,7 +37,8 @@ const redact = (s) => String(s)
 
 // ---- Zero-expenditure policy: every outbound request passes through http() ----
 const READ_ONLY_HOSTS = ['cloudresourcemanager.googleapis.com', 'serviceusage.googleapis.com', 'cloudbilling.googleapis.com',
-  'people.googleapis.com', 'youtube.googleapis.com', 'youtubeanalytics.googleapis.com'];
+  'people.googleapis.com', 'youtube.googleapis.com', 'youtubeanalytics.googleapis.com',
+  'api.crossref.org', 'export.arxiv.org'];
 const READ_WRITE_HOSTS = ['www.googleapis.com', 'docs.googleapis.com', 'sheets.googleapis.com', 'slides.googleapis.com', 'gmail.googleapis.com',
   'tasks.googleapis.com', 'api.github.com', 'api.telegram.org', 'generativelanguage.googleapis.com', 'api.groq.com', 'openrouter.ai'];
 // Never reachable, not even as an owner's own endpoint, because these can only cost money.
@@ -50,7 +51,7 @@ function assertAllowed(method, url, own) {
   if (host && own && host === own && !PAID_HOSTS.test(host)) return;
   const gateway = hostOf(props().getProperty('gateway') || '');
   if (host && (READ_WRITE_HOSTS.includes(host) || (gateway && host === gateway))) return;
-  if (host && READ_ONLY_HOSTS.includes(host) && method === 'GET') return;
+  if (host && method === 'GET' && (READ_ONLY_HOSTS.includes(host) || /^[a-z]{2}\.wikipedia\.org$/.test(host))) return;
   throw new AppError('zero_cost_policy', method + ' ' + (host || 'unknown host') + ' is not on the zero-cost allowlist');
 }
 

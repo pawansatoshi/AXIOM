@@ -2,7 +2,7 @@
 // work one after another, and the independent verifier checks the finished work itself. A role is a duty with its own
 // tools and its own conversation, not a running process, so 31 roles cost nothing while they are not needed.
 const TOOL_GROUPS = {
-  read: ['search', 'fetch', 'memory_read', 'drive_list', 'drive_read'],
+  read: ['research_find', 'search', 'fetch', 'memory_read', 'drive_list', 'drive_read'],
   repo: ['github_tree', 'github_read', 'github_search', 'github_prs', 'github_runs'],
   code: ['github_commit', 'github_pr_open'],
   save: ['memory_save', 'drive_save', 'doc_create'],

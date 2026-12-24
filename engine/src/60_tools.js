@@ -50,7 +50,7 @@ const TOOL = {
   },
   capabilities() {
     const s = readState();
-    return { roles: Object.keys(TEAM_ROLES).map((id) => ({ id, name: TEAM_ROLES[id].name, chief: TEAM_ROLES[id].chief, duty: TEAM_ROLES[id].duty })), task_kinds: INTERNAL_KINDS.filter((k) => k !== 'tool_call').concat('external'), drive_folders: FOLDERS, providers: Object.keys(PROVIDERS).map((id) => providerState(s, id)), never_available: PAID_ONLY, connections: TOOL.status().connections };
+    return { roles: Object.keys(TEAM_ROLES).map((id) => ({ id, name: TEAM_ROLES[id].name, chief: TEAM_ROLES[id].chief, duty: TEAM_ROLES[id].duty })), task_kinds: INTERNAL_KINDS.filter((k) => k !== 'tool_call').concat('external'), drive_folders: FOLDERS.filter((f) => f !== 'chats'), providers: Object.keys(PROVIDERS).map((id) => providerState(s, id)), never_available: PAID_ONLY, connections: TOOL.status().connections };
   },
   search(a) {
     const words = a.query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -204,7 +204,7 @@ const TOOL = {
 
   drive_list: (a) => ({ folder: a.folder, files: Drive_.list(a.folder, a.limit, a.name) }),
   drive_read(a) {
-    const m = workspaceFile(a.id, FOLDERS);
+    const m = workspaceFile(a.id, FOLDERS.filter((f) => f !== 'chats'));
     const base = DRIVE + '/' + a.id;
     const text = /^application\/vnd\.google-apps\.(document|presentation)$/.test(m.mimeType) ? google('GET', base + '/export?mimeType=text/plain').text
       : m.mimeType === 'application/vnd.google-apps.spreadsheet' ? google('GET', base + '/export?mimeType=text/csv').text
