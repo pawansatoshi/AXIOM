@@ -31,7 +31,13 @@ function telegramUpdate(u) {
       case '/run': if (!arg) { say('Write the goal after /run.'); break; } say('Queued: ' + run('task_create', { kind: 'ai_agent', title: clip(arg, 80), input: { prompt: text.slice(5) } }).id); break;
       case '/stop': run('emergency_stop', { reason: arg || 'from Telegram' }); break;
       case '/resume': run('emergency_resume'); break;
-      default: say('/status  /tasks  /approvals  /usage\n/run <goal>  start an AI task\n/stop  emergency stop\n/resume  continue');
+      default:
+        if (text && !text.startsWith('/')) {
+          const m = run('chat_send', { chat: 'chat_telegram_' + today().slice(0, 7), key: 'tg_' + u.update_id, text }).messages[1];
+          say(m.state === 'waiting' ? 'The free quota is used up. The answer comes here by itself after ' + m.until + '.' : m.text + (m.links || []).map((l) => '\n' + l.title + (l.url ? '\n' + l.url : '')).join('') + (m.source && m.source.kind === 'reference' ? '\n(' + m.source.name + ', ' + m.source.license + ')' : ''));
+          break;
+        }
+        say('Write a question, or use a command:\n/status  /tasks  /approvals  /usage\n/run <goal>  start an AI task\n/stop  emergency stop\n/resume  continue');
     }
   } catch (e) { say('Not done: ' + e.message); }
   if (cb) attempt(() => telegram('answerCallbackQuery', { callback_query_id: cb.id }));

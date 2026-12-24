@@ -123,6 +123,18 @@ export const TOOLS = [
   t('github_runs', 'Recent GitHub Actions runs, or the failed jobs and log tail of one run.', 'repo:read', { repo: REPO, run_id: int('Run id', 1, 1e15) }, ['repo']),
   t('github_dispatch', 'Start a GitHub Actions workflow, for example a deployment.', 'repo:write', { repo: REPO, workflow: str('Workflow file name', { maxLength: 200, pattern: '^[A-Za-z0-9_.-]+$' }), ref: BRANCH, inputs: obj('Workflow inputs') }, ['repo', 'workflow'], { ...A, needs: 'can_deploy' }),
 
+  // Chat. Only the owner, because a chat can hold anything the owner wrote.
+  t('chat_send', 'Write a message in a chat. Calculations, definitions and workspace questions are answered without AI. Everything else uses one AI call, or starts background work for the modes research, code and team.', 'admin', {
+    chat: str('Chat id. Leave out to start a new chat.', ID), text: str('Message', { minLength: 1, maxLength: 20000 }), key: str('Id of this message. The same key is never stored twice.', ID),
+    mode: str('quick answers now. The others work in the background.', { enum: ['quick', 'research', 'code', 'team'] }), project: PROJECT, tier: str('small is faster and saves quota, large reasons better', { enum: ['small', 'large'] }), privacy: PRIVACY,
+    ai: bool('Ask a model even when an answer without AI exists') }, ['text'], O),
+  t('chat_list', 'Chats, newest first.', 'admin', { query: str('Only chats that contain these words', { maxLength: 200 }), project: PROJECT }, [], { owner: true }),
+  t('chat_read', 'Read a chat, with the progress and results of the work it started.', 'admin', { id: str('Chat id', ID) }, ['id'], { owner: true }),
+  t('chat_save', 'Rename or pin a chat, or move it to a project.', 'admin', { id: str('Chat id', ID), title: str('Title', { minLength: 1, maxLength: 120 }), pinned: bool('Keep it at the top'), project: PROJECT }, ['id'], O),
+  t('chat_delete', 'Move a chat to the bin of Google Drive, where it stays for 30 days.', 'admin', { id: str('Chat id', ID) }, ['id'], O),
+  t('research_find', 'Find open reference texts and scientific papers without AI: Wikipedia, Crossref or arXiv. Returns sources with links and licences.', 'read', {
+    query: str('What to look for', { minLength: 1, maxLength: 300 }), source: str('Default wikipedia', { enum: ['wikipedia', 'crossref', 'arxiv'] }), language: str('Language of Wikipedia. Default en.', { pattern: '^(en|hi|bn|ta|te|mr|gu|kn|ml|pa|ur)$' }), limit: int('How many', 1, 10) }, ['query']),
+
   // AI providers, approvals, connections
   t('ai_ask', 'Ask a model through the free-quota router. Falls back between free providers and never to a paid one.', 'ai', { prompt: str('Prompt', { minLength: 1, maxLength: 60000 }), tier: str('small is cheaper, large reasons better', { enum: ['small', 'large'] }), privacy: PRIVACY, project: PROJECT }, ['prompt'], W),
   t('provider_list', 'AI providers with verified free limits, usage today and reset times.', 'read'),
