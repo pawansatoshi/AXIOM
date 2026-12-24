@@ -155,6 +155,18 @@ test('confidential prompts reach only approved providers, whatever fails', () =>
   assert.ok(!sent.join().includes('secret'), 'nothing confidential left for an unapproved provider');
 });
 
+test('explicit isolated public agent runs without confidential provider', () => {
+  const g = ready();
+  g.route('GET', /generativelanguage/, () => ({}));
+  g.engine.call('connector_set', { name: 'gemini', value: { key: 'k' } }, OWNER);
+  g.engine.call('provider_set', { id: 'gemini', enabled: true, no_billing_confirmed: true }, OWNER);
+  g.route('POST', /generativelanguage/, () => ({ candidates: [{ content: { parts: [{ text: 'public answer' }] } }] }));
+  g.engine.tx((s) => { s.providers.cloudflare = { blocked: g.clock + 36e5 }; });
+  const t = g.engine.call('task_create', { kind: 'ai_agent', title: 'public', input: { prompt: 'public question', privacy: 'public', isolated_public: true } }, OWNER);
+  g.engine.tick('trigger', 300000);
+  assert.equal(g.engine.call('task_get', { id: t.id }, OWNER).status, 'done');
+});
+
 test('an empty answer uses up an attempt and does not block the provider', () => {
   const g = ready();
   ai(g, ['', '', 'fine']);
