@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "phases": [
+    {
+      "id": "P0",
+      "acceptance": "Audit and reconcile",
+      "status": "partial"
+    },
+    {
+      "id": "P1",
+      "acceptance": "Portable runtime and restart",
+      "status": "partial"
+    },
+    {
+      "id": "P2",
+      "acceptance": "Vault export/import and encryption",
+      "status": "partial"
+    },
+    {
+      "id": "P3",
+      "acceptance": "Autonomous agents and bounded scheduler",
+      "status": "partial"
+    },
+    {
+      "id": "P4",
+      "acceptance": "Real local model inference",
+      "status": "partial"
+    },
+    {
+      "id": "P5",
+      "acceptance": "Mobile studio real edit/test",
+      "status": "open"
+    },
+    {
+      "id": "P6",
+      "acceptance": "Authenticated alternate runtime failover",
+      "status": "open"
+    },
+    {
+      "id": "P7",
+      "acceptance": "Rendered mobile and desktop verification",
+      "status": "open"
+    },
+    {
+      "id": "P8",
+      "acceptance": "Integrated reproducible evaluation",
+      "status": "open"
+    },
+    {
+      "id": "P9",
+      "acceptance": "Fresh environment restore",
+      "status": "partial"
+    },
+    {
+      "id": "P10",
+      "acceptance": "Release and rollback",
+      "status": "open"
+    }
+  ],
+  "checkpoint": "8f2d5bd8f31496dcd03c4fbafe787a72fda2fd1a",
+  "evidence": {
+    "scheduler": "ff8709a96de2e031f938ed0554987b8aa6a6cae1",
+    "tests": "5ac5c2297429e400625d7b32f02fbeb3b2ac0aa2",
+    "latest_ci": {
+      "node": "51544088884 success",
+      "compute": "51544098217 success",
+      "commit": "8f2d5bd8f31496dcd03c4fbafe787a72fda2fd1a"
+    },
+    "recovery": "Fresh-directory queue restore and subprocess restart verified in CI; archive rejection and retry validation included",
+    "local_studio": {
+      "commit": "1522dfd75f851f7b12001a233d4ef819a42b34ae",
+      "implementation": "loopback API, authenticated persistent queue, responsive studio, unified launcher",
+      "verification": "latest full CI pending; no actual model or browser verification"
+    }
+  },
+  "blockers": [
+    "Owner-controlled independent compute and installed local weights not verified",
+    "Autonomous schedule enabled; first task task_8edd6d32549d4af99b21 paused for confidential provider quota until 2026-12-25T00:00Z",
+    "Production merge/deployment requires approval"
+  ],
+  "next": "Verify current CI, actual rendered browser flows, then integrate production dashboard design without replacing live functionality."
+}

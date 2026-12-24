@@ -68,6 +68,12 @@ function runAgent(st, o, ctx) {
       o.save('Owner decision on ' + p.tool);
     }
     if (st.step >= o.limit) { if (o.partial) return o.partial(); throw new AppError('forbidden', 'Stopped after ' + o.limit + ' steps without finishing'); }
+    // Reported usage includes prompt and completion tokens; one in-flight request can exceed this threshold.
+    if ((st.tokens || 0) >= 24000 || (ctx.task.tokens || 0) >= 48000) {
+      o.save('AI token budget reached; preserving checkpoint');
+      if ((ctx.task.tokens || 0) < 48000 && o.partial && !o.check) return o.partial();
+      throw new AppError('token_budget', 'AI token budget reached; checkpoint preserved');
+    }
     if (now() > ctx.deadline - 60000) throw new Yield();
     st.messages = compact(st.messages);
     const left = o.limit - st.step;

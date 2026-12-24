@@ -89,7 +89,8 @@ class Engine(unittest.TestCase):
         self.assertFalse(q.add("j", "k"))
         q.add("better", "k", value=5)
         self.assertEqual(q.claim("k", "w", 60)[0], "better")
-        self.assertEqual(q.claim("k", "w1", -1)[0], "j")
+        with mock.patch("engine.jobs.time.time", return_value=1000):
+            self.assertEqual(q.claim("k", "w1", 1)[0], "j")
         self.assertEqual(q.claim("k", "w2", 60)[0], "j")
         with self.assertRaises(RuntimeError):
             q.finish("j", "w1", True)
