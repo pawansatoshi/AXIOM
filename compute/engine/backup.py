@@ -62,7 +62,9 @@ def save(name, folder):
     data = pack(folder)
     sha, last = hashlib.sha256(data).hexdigest(), pointer(name)
     if last and last["sha256"] == sha:
-        return f"unchanged since the backup of {last['at']}"
+        if fetch(last["task"], sha) != data:
+            raise SystemExit("Drive returned something else than was saved")
+        return f"unchanged and verified against the backup of {last['at']}"
     text = base64.b64encode(data).decode()
     if len(text) > LIMIT:
         raise SystemExit(f"the backup has {len(text)} bytes, more than the gateway accepts")
