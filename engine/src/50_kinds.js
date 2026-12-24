@@ -125,6 +125,16 @@ const KINDS = {
   // Always confidential, because the agent can read private repositories, files and memory.
   ai_agent(input, ctx) {
     if (!input.prompt) throw new AppError('invalid_arguments', 'ai_agent needs input.prompt');
+    // Explicit public jobs are isolated from agent tools, lessons, project memory and checkpoints.
+    // Never downgrade a confidential job automatically or reuse its accumulated context.
+    if (input.privacy === 'public' && input.isolated_public === true && !ctx.task.project) {
+      if (ctx.task.project || ctx.last() || (input.tools && input.tools.length)) throw new AppError('invalid_arguments', 'Public agent requires a fresh shared task with no tools or checkpoint');
+      const privacy = promptPrivacy('public', ctx.task.project);
+      if (privacy !== 'public') throw new AppError('invalid_arguments', 'Public execution is not permitted');
+      const r = askAI([{ role: 'user', content: input.prompt }], { tier: input.tier, privacy, cache: true, maxTokens: 1500 });
+      ctx.save('Isolated public answer by ' + r.provider + ' (' + r.model + ')');
+      return r.text;
+    }
     const last = ctx.last();
     let st = last && last.state && last.state.messages ? last.state : null;
     if (!st) st = { step: 0, messages: [{ role: 'user', content: 'Goal: ' + input.prompt + (last ? '\n\nAnother agent already worked on this and left this checkpoint. Continue from it.\n' + untrusted('the checkpoint', last.summary + '\n' + JSON.stringify(last.state)) : '') }] };
