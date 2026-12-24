@@ -42,7 +42,7 @@ class Queue:
                     j["state"] = "queued" if j["attempts"] < MAX_ATTEMPTS else "failed"
                     j["note"] = "worker stopped sending heartbeats"
             ready = [(j["value"] / j["cost"], k) for k, j in jobs.items()
-                     if j["state"] == "queued" and j["kind"] == kind]
+                     if j["state"] == "queued" and j["kind"] == kind and j.get("not_before", 0) <= t]
             if not ready:
                 return None
             key = max(ready)[1]
@@ -64,3 +64,11 @@ class Queue:
     def finish(self, key, worker, ok, **result):
         self._edit(lambda jobs: self._owned(jobs, key, worker).update(
             state="done" if ok else "failed", finished=now(), result=result))
+
+    def defer(self, key, worker, delay, **result):
+        """Provider unavailability is not a failed attempt."""
+        def fn(jobs):
+            j = self._owned(jobs, key, worker)
+            j.update(state="queued", not_before=time.time() + delay,
+                     attempts=max(0, j["attempts"] - 1), result=result)
+        self._edit(fn)
