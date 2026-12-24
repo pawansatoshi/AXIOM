@@ -295,8 +295,8 @@ def main():
         def everywhere(some):
             parts, errors = zip(*pool.map(batch, [some[k::a.cpus] for k in range(a.cpus)]))
             made = {i: prog for part in parts for i, prog in part.items()}
-            mine = {i: take((i, "idea", f"{i}\t{json.dumps(prog)}", 0, [])) for i, prog in made.items()}
             old = {i: best[i] for i in made}
+            mine = {i: take((i, "idea", f"{i}\t{json.dumps(prog)}", 0, [])) for i, prog in made.items()}
             if recombining:
                 list(map(take, pool.map(lambda i: combine(i, [*pools[i], made[i]], 1), made)))
             return mine, sum(old[i] - best[i] for i in made), next(filter(None, errors), None)
