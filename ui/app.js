@@ -104,6 +104,20 @@ const PAGES = {
     const auth = select([['oauth','OAuth / login'],['key','API key'],['env','Environment variable'],['none','None']]);
     return [h('h1', {}, 'Engine & Connector Manager'),
       card(h('h2', {}, 'Existing AI providers'), ...providers.providers.map(p => fact(p.label, p.available ? 'Available' : 'Unavailable')), h('a', {href:'#providers'}, 'Manage provider credentials')),
+      card(h('h2', {}, 'Engine catalog'), ...[
+      ['OpenCode','opencode','none','Promotional free models'],
+      ['Kilo CLI','@kilocode/cli','oauth','Auto Free; public data only'],
+      ['Freebuff','freebuff','oauth','Ad-supported; terms must be checked'],
+      ['Freepi','free-pi-cli','oauth','Offer and package must be verified'],
+      ['AtomCode','AtomCode','oauth','Package and offer unverified'],
+      ['CCode','CCode','oauth','Package and offer unverified'],
+      ['Google Antigravity','agy','oauth','Free allowance must be verified'],
+      ['Gemini CLI','gemini','key','Bring own eligible quota'],
+      ['Qwen Code','qwen','key','Bring own eligible quota'],
+      ['Aider','aider','key','Bring own eligible quota'],
+      ['Goose','goose','key','Bring own eligible quota'],
+      ['Ollama','ollama','none','Requires compute']
+      ].map(([n,p,a,note])=>h('div',{class:'item'},h('div',{},h('b',{},n),h('p',{class:'soft'},note)),act('Register',async()=>{await api('/api/owner/engines',{name:n,kind:n==='Ollama'?'local':'cli',target:p,auth:a});refresh();}))),h('p',{class:'soft'},'Catalog entries are not installed or authenticated. No guaranteed unlimited quota.')),
       card(h('h2', {}, 'Register any engine'), field('Name',name),field('Type',kind),field('Package or endpoint',target),field('Authentication',auth),
         h('p',{class:'soft'},'Registration only. Engines stay disabled until a trusted runner and free quota are verified. Never paste credentials here.'),
         act('Add engine',async()=>{await api('/api/owner/engines',{name:name.value,kind:kind.value,target:target.value,auth:auth.value});refresh();})),
