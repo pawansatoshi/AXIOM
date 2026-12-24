@@ -131,3 +131,26 @@ export async function issueCode(env: Env, name: "claim" | "pair", days: number):
   await setSetting(env, name, JSON.stringify({ ...fresh, older: old ? [{ hash: old.hash, expires: old.expires }, ...(old.older ?? [])].slice(0, 4) : undefined }));
   return code;
 }
+
+/** Generate a one-time recovery credential only after reauthentication. */
+export async function recoveryCreate(env: Env, ip: string, key: unknown) {
+  await rateLimit(env, "recovery-create:"+ip, 5, 900000);
+  const stored=await getSetting(env,"owner_hash");
+  if(typeof key!=="string" || !KEY.test(key) || !stored || !(await safeEqual(await sha256(key),stored))) throw new AppError(401,"bad_login","Wrong passphrase");
+  const code=random(32);
+  await setSetting(env,"owner_recovery_hash",await sha256(code));
+  await audit(env,"owner","recovery_created");
+  return {code};
+}
+export async function recoveryReset(env: Env, ip: string, code: unknown, key: unknown) {
+  await rateLimit(env,"recovery:"+ip,5,900000);
+  await rateLimit(env,"recovery:all",30,3600000);
+  if(typeof code!=="string" || !/^[A-Za-z0-9_-]{43}$/.test(code) || typeof key!=="string" || !KEY.test(key)) throw new AppError(403,"bad_recovery","Invalid recovery credential");
+  const hash=await sha256(code);
+  const won=await env.DB.prepare("DELETE FROM settings WHERE key='owner_recovery_hash' AND value=? RETURNING key").bind(hash).first();
+  if(!won) throw new AppError(403,"bad_recovery","Invalid recovery credential");
+  await setSetting(env,"owner_hash",await sha256(key));
+  await env.DB.prepare("DELETE FROM sessions").run();
+  await audit(env,"owner","recovery_used");
+  return newSession(env);
+}

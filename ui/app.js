@@ -36,6 +36,10 @@ function act(label, fn, cls) {
   return h('span', {}, b, err);
 }
 
+function recoveryForm(state) {
+  const token=h('input',{type:'password',autocomplete:'off',placeholder:'Recovery code'}),p=h('input',{type:'password',autocomplete:'new-password'}),p2=h('input',{type:'password',autocomplete:'new-password'});
+  show(h('h1',{},'Reset passphrase'),field('Saved recovery code',token),field('New passphrase',p),field('Repeat passphrase',p2),act('Reset',async()=>{if(p.value.length<12||p.value!==p2.value)throw new Error('Use matching passphrases of at least 12 characters');await api('/api/auth/recovery-reset',{code:token.value.trim(),key:await stretch(p.value,state)});start();}),act('Back to sign in',async()=>passForm(state)));
+}
 function passForm(state, code) {
   const p = h('input', { type: 'password', id: 'p', autocomplete: code ? 'new-password' : 'current-password', required: true, minlength: 12 });
   const p2 = code && h('input', { type: 'password', id: 'p2', autocomplete: 'new-password', required: true });
@@ -55,7 +59,7 @@ function passForm(state, code) {
         // Only paths on this site are followed.
         if (/^\/(oauth|connect)\/[^\\]*$/.test(next)) location.href = next; else start();
       } catch (e) { err.textContent = e.message; go.disabled = false; go.textContent = code ? t('Create my login') : t('Sign in'); }
-    } }, h('p', {}, h('label', { for: 'p' }, t('Passphrase')), p), code && h('p', {}, h('label', { for: 'p2' }, t('Repeat passphrase')), p2), err, go));
+    } }, h('p', {}, h('label', { for: 'p' }, t('Passphrase')), p), code && h('p', {}, h('label', { for: 'p2' }, t('Repeat passphrase')), p2), err, go),!code&&act('Forgot passphrase?',async()=>recoveryForm(state)));
 }
 
 
@@ -284,8 +288,12 @@ const PAGES = {
     return [h('h1', {}, 'Google Drive'), pick, h('ul', { class: 'list' }, r.files.map((x) => h('li', {}, h('a', { href: '#file/' + x.id }, h('b', {}, x.name), h('span', { class: 'soft' }, when(x.modifiedTime) + (x.size ? ' · ' + Math.ceil(x.size / 1024) + ' KB' : '')))))), !r.files.length && empty(t('This folder is empty.'))];
   },
   async file(id) { const f = await tool('drive_read', { id }); return [back('files/' + f.folder, f.folder), h('h1', {}, f.name), h('p', {}, h('a', { href: f.url, target: '_blank', rel: 'noopener' }, t('Open in Google Drive'))), code(f.content)]; },
+  async recovery() {
+    const state=await api('/api/auth/state');const pass=h('input',{type:'password',autocomplete:'current-password'}),out=h('div',{});
+    return [h('h1',{},'Account recovery'),h('p',{},'Create a single-use recovery code. Store it offline; generating another invalidates the previous code.'),field('Current passphrase',pass),act('Generate recovery code',async()=>{const r=await api('/api/auth/recovery-create',{key:await stretch(pass.value,state)});pass.value='';out.replaceChildren(h('pre',{},r.code),act('Copy code',async()=>navigator.clipboard.writeText(r.code)));}),out];
+  },
   async more() {
-    const l = [['files', 'Files in Google Drive'], ['memory', 'Memory'], ['backups', 'Backups'], ['providers', 'AI providers'], ['connect', 'Connect AI apps'], ['services', 'GitHub, Telegram and Google Cloud'], ['check', 'System test'], ['reconnect', 'Reconnect Google'], ['log', 'Activity log'], ['security', 'Security log']];
+    const l = [['recovery','Account recovery'],['files', 'Files in Google Drive'], ['memory', 'Memory'], ['backups', 'Backups'], ['providers', 'AI providers'], ['connect', 'Connect AI apps'], ['services', 'GitHub, Telegram and Google Cloud'], ['check', 'System test'], ['reconnect', 'Reconnect Google'], ['log', 'Activity log'], ['security', 'Security log']];
     return [h('h1', {}, t('More')), h('ul', { class: 'list' }, l.map(([k, n]) => h('li', {}, h('a', { href: '#' + k }, h('b', {}, t(n)))))),
       h('div', { class: 'row' }, h('button', { class: 'quiet', type: 'button', onclick: () => { lang = lang === 'hi' ? 'en' : 'hi'; localStorage.lang = lang; frame(); route(); } }, lang === 'hi' ? 'English' : 'हिन्दी'),
         act(t('Sign out'), async () => { await api('/api/auth/logout', {}); location.hash = ''; start(); }, 'quiet'), careful(t('Sign out everywhere'), async () => { await api('/api/auth/logout', { everywhere: true }); location.hash = ''; start(); }))];
