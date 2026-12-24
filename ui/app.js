@@ -63,13 +63,21 @@ function passForm(state, code) {
 
 // ---- dashboard ----
 let overview = null;
-const place = () => (overview && overview.portable ? 'Running on this computer' : 'Running on Google, even when your phone is off');
+const here = () => !!(overview && overview.portable);
+const place = () => (here() ? 'Running on this computer' : 'Running on Google, even when your phone is off');
 const when = (v) => (v ? new Date(v).toLocaleString(lang === 'hi' ? 'hi-IN' : 'en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : t('never'));
 const STATUS = { queued: 'Queued', running: 'Running', paused: 'Paused', waiting_approval: 'Waiting for you', done: 'Done', failed: 'Failed', cancelled: 'Cancelled' };
 const badge = (s) => h('span', { class: 'badge ' + s }, t(STATUS[s] || s));
 const card = (...k) => h('section', { class: 'card' }, ...k);
 const fact = (k, v) => h('div', { class: 'fact' }, h('span', { class: 'soft' }, k), h('b', {}, v));
 const field = (label, el) => h('label', { class: 'field' }, h('span', {}, label), el);
+/** The portable program cannot create a GitHub app, because GitHub has to reach a public address for that. */
+function githubKey() {
+  const id = input({ inputmode: 'numeric' }), slug = input({ autocapitalize: 'off' }), file = h('input', { type: 'file', accept: '.pem' });
+  return card(h('h2', {}, 'GitHub'), h('p', {}, t('Open your GitHub app, copy its App ID and name from the address, and generate a new private key.')), h('p', {}, h('a', { href: 'https://github.com/settings/apps', target: '_blank', rel: 'noopener' }, t('Your GitHub apps'))),
+    field('App ID', id), field(t('Name in the address'), slug), field(t('Private key file'), file),
+    act(t('Connect'), async () => { if (!file.files[0]) throw new Error(t('Choose a file')); await tool('connector_set', { name: 'github_app', value: { id: id.value.trim(), slug: slug.value.trim(), pem: await file.files[0].text() } }); refresh(); }));
+}
 const input = (attrs) => h('input', Object.assign({ type: 'text' }, attrs));
 const select = (opts, attrs) => h('select', attrs, opts.map(([v, l]) => h('option', { value: v }, l)));
 const empty = (text) => h('p', { class: 'soft' }, text);
@@ -124,7 +132,7 @@ const PAGES = {
     const last = (k) => b.backups.find((x) => x.kind === k), line = (label, x) => fact(label, x ? when(x.created) + (x.verified ? ' ✓' : '') : t('never'));
     const pass = input({ type: 'password', autocomplete: 'new-password', minlength: 12 }), note = h('p', { class: 'soft', role: 'status' });
     return [h('h1', {}, t('Vault')), h('p', { class: 'lead' }, t(overview && overview.portable ? 'Everything AXIOM knows is stored on this computer.' : 'Everything AXIOM knows is stored in your own Google Drive.')),
-      menu([['files', 'Files in Google Drive'], ['memory', 'Memory'], ['backups', 'Backups and restore']]),
+      menu([['files', here() ? 'Files' : 'Files in Google Drive'], ['memory', 'Memory'], ['backups', 'Backups and restore']]),
       card(h('h2', {}, t('Safety')), line(t('Workspace backup'), last('state')), line(t('Chat backup'), last('chats')), fact(t('Repositories with a backup'), new Set(b.backups.filter((x) => x.kind === 'repo').map((x) => x.source)).size), fact(t('Last scheduled run'), when(s.scheduler.last_trigger_run))),
       card(h('h2', {}, t('Portable copy')), h('p', { class: 'soft' }, t('Downloads tasks, schedules, projects, memory and chats as one encrypted file. It opens on any computer, without Google or Cloudflare. Only your passphrase opens it, and nobody can reset it.')),
         field(t('Passphrase for this file, at least 12 characters'), pass), act(t('Download the copy'), async (btn) => {
@@ -183,7 +191,7 @@ const PAGES = {
   },
   async projects() {
     const [{ projects }, s] = await Promise.all([tool('project_list'), tool('status')]);
-    if (!s.connections.github_app && !projects.length) return [h('h1', {}, t('Projects')), card(h('h2', {}, 'GitHub'), h('p', {}, t('GitHub creates a private app for you. You choose which repositories it sees.')), h('a', { class: 'button', href: '/connect/github' }, t('Connect GitHub')))];
+    if (!s.connections.github_app && !projects.length) return [h('h1', {}, t('Projects')), here() ? githubKey() : card(h('h2', {}, 'GitHub'), h('p', {}, t('GitHub creates a private app for you. You choose which repositories it sees.')), h('a', { class: 'button', href: '/connect/github' }, t('Connect GitHub')))];
     const chosen = new Set(), list = h('ul', { class: 'list' }), count = h('p', { class: 'soft', 'aria-live': 'polite' }), bar = h('div', {}), note = h('p', { 'aria-live': 'polite' });
     const find = input({ type: 'search', placeholder: t('Search repositories'), 'aria-label': t('Search repositories'), autocapitalize: 'off' });
     const views = { all: (p) => !p.hidden, private: (p) => !p.hidden && p.private, changeable: (p) => !p.hidden && PERMISSIONS.some(([k]) => p[k]), backup: (p) => !p.hidden && p.backup, unreachable: (p) => !p.hidden && p.unreachable, hidden: (p) => p.hidden };
@@ -251,7 +259,7 @@ const PAGES = {
     tongue.value = lang;
     const out = (everywhere) => async () => { await api('/api/auth/logout', everywhere ? { everywhere } : {}); saved.clear(); delete localStorage.known; chat = null; location.hash = ''; body = null; start(); };
     return [h('h1', {}, t('More')), card(field(t('Appearance'), theme), field(t('Language'), tongue)),
-      menu([['providers', 'Free AI and limits'], ['connect', 'Connect AI apps'], ['services', 'GitHub, Telegram and Google Cloud'], ['check', 'System test'], ['reconnect', 'Reconnect Google'], ['/connect/recovery', 'Emergency access'], ['log', 'Activity log'], ['security', 'Security log']]),
+      menu([['providers', 'Free AI and limits'], !here() && ['connect', 'Connect AI apps'], ['services', here() ? 'GitHub' : 'GitHub, Telegram and Google Cloud'], ['check', 'System test'], !here() && ['reconnect', 'Reconnect Google'], !here() && ['/connect/recovery', 'Emergency access'], ['log', 'Activity log'], !here() && ['security', 'Security log']].filter(Boolean)),
       installer && act(t('Put AXIOM on the home screen'), async () => { installer.prompt(); await installer.userChoice; installer = null; refresh(); }),
       h('p', { class: 'soft' }, t('Signing out also removes the chat copies from this phone. The originals stay in your Drive.')),
       h('div', { class: 'row' }, act(t('Sign out'), out(false), 'quiet'), careful(t('Sign out everywhere'), out(true)))];
@@ -303,6 +311,7 @@ const PAGES = {
   async services() {
     const s = await tool('status'), c = s.connections, token = input({ type: 'password', autocomplete: 'off' }), out = h('div', {});
     const link = h('div', {});
+    if (here()) return [back('more', t('More')), h('h1', {}, t('Services')), c.github_app ? card(h('h2', {}, 'GitHub'), h('p', {}, t('Connected'))) : githubKey()];
     return [back('more', t('More')), h('h1', {}, t('Services')), card(h('h2', {}, 'YouTube, Gmail'), h('a', { class: 'button', href: '/connect/google' }, t('Open'))), card(h('h2', {}, 'GitHub'), c.github_app ? h('p', {}, t('Connected')) : h('a', { class: 'button', href: '/connect/github' }, t('Connect GitHub'))),
       card(h('h2', {}, 'Telegram'), c.telegram ? h('p', {}, t('Connected')) : [h('p', {}, t('In Telegram, open @BotFather, send /newbot and copy the token it gives you.')), field(t('Bot token'), token), act(t('Connect'), async () => { const r = await api('/api/owner/telegram', { token: token.value.trim() }); token.value = ''; link.replaceChildren(h('p', {}, h('a', { class: 'button', href: r.open, target: '_blank', rel: 'noopener' }, t('Open the bot and tap Start')))); }), link]),
       card(h('h2', {}, 'Google Cloud'), act(t('Check now'), async () => { const r = await tool('cloud_overview'); out.replaceChildren(...r.projects.map((p) => h('div', {}, fact(t('Project'), p.id), fact(t('Billing'), p.billing_enabled === null ? t('unknown') : p.billing_enabled ? t('LINKED: costs are possible') : t('not linked')), fact(t('Enabled services'), p.services.length), p.billable_services.length > 0 && h('p', {}, t('Could cost money if billing is linked') + ': ' + p.billable_services.join(', ')), ...p.notes.map((n) => h('p', { class: 'err' }, n))))); }, 'quiet'), out)];
@@ -696,6 +705,7 @@ const HI = {
   "Saved": "सेव हो गया",
   "No projects yet.": "अभी कोई प्रोजेक्ट नहीं है।",
   "GitHub creates a private app for you. You choose which repositories it sees.": "GitHub आपके लिए एक निजी ऐप बनाता है। आप चुनते हैं कि वह कौन सी रिपॉज़िटरी देखे।",
+  "Open your GitHub app, copy its App ID and name from the address, and generate a new private key.": "अपना GitHub ऐप खोलें, पते से उसका नाम और App ID कॉपी करें, और नई private key बनाएँ।", "Your GitHub apps": "आपके GitHub ऐप", "Name in the address": "पते में नाम", "Private key file": "Private key फ़ाइल", "Choose a file": "फ़ाइल चुनें",
   "Connect GitHub": "GitHub जोड़ें",
   "Add a repository": "रिपॉज़िटरी जोड़ें",
   "Repository": "रिपॉज़िटरी",

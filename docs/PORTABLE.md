@@ -21,7 +21,7 @@ Only this computer can open the page. To reach it from a phone, use a private ne
 
 ## What is in the copy
 
-Chats, tasks, schedules, memory and project settings. Not in it: passwords, tokens, keys and the backups of repositories. Connect GitHub again on the new computer if you want coding there.
+Chats, tasks, schedules, memory and project settings. Not in it: passwords, tokens, keys and the backups of repositories. For coding there, open More, "GitHub", and give it the App ID, the name and a new private key of your GitHub app.
 
 ## What is different
 

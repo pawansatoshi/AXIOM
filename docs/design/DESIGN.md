@@ -30,6 +30,7 @@ The dashboard before this change: [home](before/home.png), [one goal](before/tas
 - editing a file, its branch, the pull request, a failed and a passed test run
 - calculations and definitions with no AI request
 - the encrypted portable copy
+- `tests/tour-portable.mjs` does the same for the portable program
 - no sideways scrolling from 320 to 1440 px, touch targets of at least 44 px
 - axe-core 4: no violations in the dark and the light theme
 
