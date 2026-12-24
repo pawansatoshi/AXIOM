@@ -1,10 +1,15 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AXIOM Local Studio</title>
-<style>body{font:16px system-ui;background:#101318;color:#edf0f5;max-width:760px;margin:auto;padding:20px}input,textarea,button{font:inherit;box-sizing:border-box;width:100%;padding:12px;margin:8px 0;border:1px solid #475569;border-radius:8px;background:#1e293b;color:white}button{background:#334155}pre{white-space:pre-wrap;overflow-wrap:anywhere}label{display:block;margin-top:12px}</style>
-<h1>AXIOM Local Studio</h1><p>Private local inference queue. No external AI fallback.</p>
+<style>
+:root{color-scheme:light dark;--bg:#f5f6f8;--surface:#fff;--ink:#171b24;--muted:#526071;--line:#cbd2dc;--accent:#244eaf;--on-accent:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#101318;--surface:#191e27;--ink:#edf0f5;--muted:#aab5c5;--line:#465365;--accent:#a8bfff;--on-accent:#101c3c}}
+*{box-sizing:border-box}body{font:16px/1.55 system-ui,sans-serif;background:var(--bg);color:var(--ink);max-width:800px;margin:auto;padding:clamp(16px,4vw,40px)}h1{font-size:clamp(26px,5vw,40px);letter-spacing:-.04em;line-height:1.15;margin:12px 0}p{color:var(--muted)}input,textarea,button{font:inherit;width:100%;padding:12px;margin:8px 0;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink)}button{min-height:48px;cursor:pointer;font-weight:600}#submit{background:var(--accent);color:var(--on-accent);border-color:transparent}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--accent);outline-offset:3px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--surface);padding:16px;border:1px solid var(--line);border-radius:8px}label{display:block;margin-top:16px;font-weight:600}textarea{resize:vertical}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
+</style>
+<main><h1>AXIOM Local Studio</h1><p>Private local inference queue. No external AI fallback.</p>
 <label>Local access token<input id="token" type="password" autocomplete="off"></label>
 <label>Task prompt<textarea id="prompt" rows="6"></textarea></label>
-<button id="submit">Queue private task</button><button id="refresh">Refresh tasks</button><p id="status" role="status"></p><pre id="tasks"></pre>
+<button id="submit">Queue private task</button><button id="refresh">Refresh tasks</button><p id="status" role="status"></p><pre id="tasks" aria-label="Task queue"></pre></main>
 <script>
 const el=id=>document.getElementById(id);
 async function call(path,data){const r=await fetch(path,{method:data?'POST':'GET',headers:{Authorization:'Bearer '+el('token').value,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined,cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);return r.json()}
