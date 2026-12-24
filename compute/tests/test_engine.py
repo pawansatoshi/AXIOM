@@ -306,6 +306,32 @@ class Engine(unittest.TestCase):
         found = recombine.middles({40, 44}, {2, 3, 40, 44}, 1000, 50, 1)
         self.assertTrue(found and not set(found) & {2, 3, 40, 44})
 
+    def second(self, status, files):
+        state = self.root / "state"
+
+        def outputs(slug, folder):
+            self.assertEqual(slug, "me/santa-2026-second-worker")
+            for n, v in files.items():
+                (folder / n).write_text(json.dumps(v))
+        with mock.patch.multiple(kaggle, username=lambda: "me", status=mock.Mock(**status), outputs=outputs,
+                                 competition_file=lambda c, n: self.PUZZLES.encode()):
+            return cloud_cycle.second(state, self.root / "second")
+
+    def test_second_notebook_only_adds_shorter_valid_programs_and_stops_after_failures(self):
+        self.cycle({"side_effect": kaggle.NotFound("404")})
+        self.assertEqual(self.second({"side_effect": kaggle.NotFound("404")}, {})[0], True)
+        self.assertEqual(self.second({"return_value": {"status": "RUNNING"}}, {})[0], False)
+        good = {"heartbeat.json": {"at": "t1", "seed": 1001}, "improved.json": {"x": self.SHORT, "y": [["+", 0, 0, 1]]}}
+        for _ in range(2):  # a repeat after a rejected save changes nothing
+            self.assertEqual(self.second({"return_value": {"status": "COMPLETE"}}, good)[0], True)
+        self.assertEqual(self.saved(), {"x": 2, "y": 3})
+        self.assertEqual(sum("second" in r for r in cloud_cycle.history(self.root / "state")), 1)
+        for n in range(3):
+            for f in (self.root / "second").glob("*.json"):
+                f.unlink()
+            go, _ = self.second({"return_value": {"status": "ERROR"}}, {})
+            self.assertEqual(go, n < 2)
+
     def test_walk_shortens_a_program_and_respects_the_rules(self):
         walk = self.root / "walk"
         subprocess.run(["g++", "-O2", "-w", "-o", walk, ROOT / "workers/parl/job/walk.cpp"], check=True)

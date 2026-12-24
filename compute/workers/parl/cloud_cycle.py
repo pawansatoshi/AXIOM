@@ -2,6 +2,8 @@
 
 cloud_cycle.py collect STATE OUT   if the private Kaggle notebook finished, verify its programs and save the best
 cloud_cycle.py launch STATE        start the next run from the best saved programs
+cloud_cycle.py second STATE OUT    the same as collect for a second notebook, which only optimizes
+cloud_cycle.py launch-second STATE  start that notebook again
 cloud_cycle.py trial STATE OUT     try the current code for ten minutes in a separate notebook, or show its result
 cloud_cycle.py bench STATE OUT --results FOLDER
                                    run the frontier benchmark in its own notebook, or collect its report into FOLDER
@@ -31,7 +33,9 @@ import worker  # noqa: E402
 
 JOB = HERE / "job"
 COMPETITION = "santa-2026"
+TRIAL_RUN = 600  # seconds
 TITLE, TRIAL = "Santa 2026 optimizer worker", "Santa 2026 worker trial"
+SECOND = "Santa 2026 second worker"
 BENCH = "AXIOM frontier bench"
 MAX_BENCH = 8  # runs before the chain stops by itself; restart continues
 BENCH_ARGS = "--panel 40 --heldout 20 --seconds 180"  # 60 puzzles x 2 arms x 180 s on 4 cores: about 1.5 hours
@@ -143,13 +147,13 @@ def packages(owner):
     return slug
 
 
-def launch(state, seconds, title=TITLE):
+def launch(state, seconds, title=TITLE, with_ideas=True, seed=None):
     owner = kaggle.username()
     slug = f"{owner}/{title.lower().replace(' ', '-')}"
     runs = [r for r in history(state) if "run" in r]
     if not runs:
         seconds = TRIAL_SECONDS
-    seed = len(runs) + 1
+    seed = seed or len(runs) + 1
     command = ("set -e; g++ -O2 -march=native -o solve solve.cpp; g++ -O2 -march=native -o walk walk.cpp; "
                "P=$(find /kaggle/input -name puzzles.csv | head -1); "
                "pip install -q --no-index --no-deps $(find /kaggle/input -name '*.whl') || echo no ortools; "
@@ -167,7 +171,7 @@ def launch(state, seconds, title=TITLE):
     files["best.csv.xz"] = lzma.compress(start.read_bytes(), preset=9)
     start.unlink()
     files["sandbox.py"] = (HERE / "lab/sandbox.py").read_bytes()
-    files["ideas.json"] = json.dumps(research.for_run(research.load(state))).encode()
+    files["ideas.json"] = json.dumps(research.for_run(research.load(state)) if with_ideas else []).encode()
     # The worker stops itself; the margin covers runs already in progress, up to ten minutes each.
     run = kaggle.push(owner, title, kaggle.bundle(files, command), min(seconds + 1500, HOURS_12), [COMPETITION],
                       [packages(owner)])
@@ -176,8 +180,9 @@ def launch(state, seconds, title=TITLE):
     return f"started private run {run['version']} for {seconds} seconds with seed {seed}"
 
 
-def trial(state, out, restart=False):
-    """Try the current code in its own notebook, next to the real run. Shows the last trial, or starts one."""
+def trial(state, out, restart=False, seconds=TRIAL_RUN):
+    """Try the current code in its own notebook, next to the real run. Shows the last trial, or starts one.
+    A longer trial only optimizes: it leaves out the measuring of ideas."""
     slug = f"{kaggle.username()}/{TRIAL.lower().replace(' ', '-')}"
     try:
         now = str(kaggle.status(slug).get("status", "QUEUED")).split(".")[-1].upper()
@@ -186,10 +191,35 @@ def trial(state, out, restart=False):
     if now in ("QUEUED", "RUNNING"):
         return f"trial is {now.lower()}"
     if now == "NONE" or restart:
-        return launch(state, 600, TRIAL)
+        return launch(state, seconds, TRIAL, with_ideas=seconds == TRIAL_RUN)
     kaggle.outputs(slug, out)
     log = (out / "kernel.log").read_text() if (out / "kernel.log").exists() else ""
     return f"trial {now}\n{load_json(out / 'ideas.json')}\n{log[-3000:]}"
+
+
+def second(state, out):
+    """Merge what the second notebook found. Returns (whether to launch it, message). Safe to repeat."""
+    slug = f"{kaggle.username()}/{SECOND.lower().replace(' ', '-')}"
+    try:
+        now = str(kaggle.status(slug).get("status", "QUEUED")).split(".")[-1].upper()
+    except kaggle.NotFound:
+        return True, "no second notebook yet"
+    if now in ("QUEUED", "RUNNING", "CANCEL_REQUESTED"):
+        return False, f"second notebook is {now.lower()}"
+    if now.startswith("CANCEL"):
+        return False, "the second notebook was cancelled, so it stays stopped"
+    out.mkdir(parents=True, exist_ok=True)
+    kaggle.outputs(slug, out)
+    seen = [r for r in history(state) if "second" in r]
+    beat = load_json(out / "heartbeat.json")
+    text = absorb(state, [out / "improved.json"], "second notebook")
+    key = beat.get("at") or f"no result {len(seen) + 1}"
+    if not seen or seen[-1]["second"] != key:
+        seen.append({"second": key, "ok": now == "COMPLETE" and bool(beat)})
+        add(state, **seen[-1], kaggle=now, seed=beat.get("seed"), kinds=load_json(out / "state.json").get("kinds"))
+    if failures(seen) >= MAX_FAILURES:
+        return False, text + "; three runs of the second notebook failed in a row, so it stays stopped"
+    return True, text
 
 
 def bench_files():
@@ -251,7 +281,7 @@ def bench(state, out, results, restart=False, collect_only=False):
     return f"started private bench run {run['version']} with seed {seed}"
 
 
-def absorb(state, files):
+def absorb(state, files, note="frontier bench programs"):
     """Merge the shorter programs of benchmark runs into STATE/best.csv after replaying each. Safe to repeat."""
     out = state.parent / "absorb-tmp"
     out.mkdir(exist_ok=True)
@@ -269,22 +299,27 @@ def absorb(state, files):
         raise SystemExit("refusing to replace a better result")
     if wins:
         campaign.write_submission(state / "best.csv", best)
-        add(state, total=total, note="frontier bench programs", wins=wins, invalid=bad)
+        add(state, total=total, note=note, wins=wins, invalid=bad)
     return f"merged {wins} shorter programs ({bad} invalid), total {before} -> {total}"
 
 
 def main():
     a = argparse.ArgumentParser()
-    a.add_argument("cmd", choices=["collect", "launch", "trial", "bench", "absorb"])
+    a.add_argument("cmd", choices=["collect", "launch", "second", "launch-second", "trial", "bench", "absorb"])
     a.add_argument("state", type=Path)
     a.add_argument("out", type=Path, nargs="*")
     a.add_argument("--seconds", type=int, default=LONG)
     a.add_argument("--restart", action="store_true")
+    a.add_argument("--trial-seconds", type=int, default=TRIAL_RUN)
     a.add_argument("--results", type=Path, help="bench: the folder that keeps benchmark reports")
     a.add_argument("--collect-only", action="store_true", help="bench: collect a finished run but start none")
     a = a.parse_args()
     if not os.environ.get("KAGGLE_API_TOKEN"):
         raise SystemExit("add the repository secret KAGGLE_API_TOKEN first")
+    if a.cmd == "launch-second":
+        count = len([r for r in history(a.state) if "second" in r])
+        print(launch(a.state, LONG, SECOND, with_ideas=False, seed=1001 + count))
+        return
     if a.cmd == "launch":
         if not 60 <= a.seconds <= HOURS_12 - 1500:
             raise SystemExit("seconds must be between 60 and 41700")
@@ -298,9 +333,9 @@ def main():
         print(bench(a.state, a.out, a.results, a.restart, a.collect_only))
         return
     if a.cmd == "trial":
-        print(trial(a.state, a.out, a.restart))
+        print(trial(a.state, a.out, a.restart, a.trial_seconds))
         return
-    go, text = collect(a.state, a.out, a.restart)
+    go, text = second(a.state, a.out) if a.cmd == "second" else collect(a.state, a.out, a.restart)
     print(text)
     with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a", encoding="utf-8") as f:
         f.write(f"launch={str(go).lower()}\n")

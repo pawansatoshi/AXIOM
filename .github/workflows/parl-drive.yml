@@ -26,11 +26,20 @@ jobs:
         with:
           ref: parl-state
           path: state
+      - uses: actions/checkout@v5
+        with:
+          ref: lab-state
+          path: lab-state
+      - name: Include specialist research memory
+        run: |
+          for f in research.json promoted.json scoreboard.json; do
+            if [ -f "lab-state/$f" ]; then cp "lab-state/$f" "state/lab-$f"; fi
+          done
       - name: Back up to Drive
         run: python3 compute/workers/parl/drive.py backup state
       - name: Restore from Drive alone and verify
         run: |
           python3 compute/workers/parl/drive.py restore restored
-          for f in best.csv history.jsonl research.json; do
+          for f in best.csv history.jsonl research.json lab-research.json lab-promoted.json lab-scoreboard.json; do
             if [ -f "state/$f" ]; then cmp "state/$f" "restored/$f"; fi
           done
