@@ -145,7 +145,7 @@ export async function recoveryCreate(env: Env, ip: string, key: unknown) {
 export async function recoveryReset(env: Env, ip: string, code: unknown, key: unknown) {
   await rateLimit(env,"recovery:"+ip,5,900000);
   await rateLimit(env,"recovery:all",30,3600000);
-  if(typeof code!=="string" || !/^[\\w-]{43}$/.test(code) || typeof key!=="string" || !KEY.test(key)) throw new AppError(403,"bad_recovery","Invalid recovery credential");
+  if(typeof code!=="string" || !/^[A-Za-z0-9_-]{43}$/.test(code) || typeof key!=="string" || !KEY.test(key)) throw new AppError(403,"bad_recovery","Invalid recovery credential");
   const hash=await sha256(code);
   const won=await env.DB.prepare("DELETE FROM settings WHERE key='owner_recovery_hash' AND value=? RETURNING key").bind(hash).first();
   if(!won) throw new AppError(403,"bad_recovery","Invalid recovery credential");
