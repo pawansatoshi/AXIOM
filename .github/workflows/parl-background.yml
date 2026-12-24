@@ -77,6 +77,12 @@ jobs:
         env:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
         run: python3 compute/workers/parl/cloud_cycle.py second state results/second
+      - name: Recover completed trial improvements
+        if: ${{ !inputs.trial }}
+        continue-on-error: true
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: python3 compute/workers/parl/cloud_cycle.py collect-trial state results/trial
       - name: Save the results
         if: ${{ !inputs.trial }}
         # The frontier benchmark also writes parl-state. On a rejected push, collect again on its newest commit.
@@ -93,6 +99,7 @@ jobs:
             git -C state fetch -q --depth 1 origin parl-state && git -C state reset -q --hard FETCH_HEAD
             python3 compute/workers/parl/cloud_cycle.py collect state results $RESTART
             python3 compute/workers/parl/cloud_cycle.py second state results/second || true
+            python3 compute/workers/parl/cloud_cycle.py collect-trial state results/trial || true
             python3 compute/workers/parl/research.py state promoted.json || echo "::warning::no research this time"
           done
           exit 1

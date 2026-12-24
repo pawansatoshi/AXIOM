@@ -197,6 +197,20 @@ def trial(state, out, restart=False, seconds=TRIAL_RUN):
     return f"trial {now}\n{load_json(out / 'ideas.json')}\n{log[-3000:]}"
 
 
+def collect_trial(state, out):
+    """Recover completed trial gains without restarting or touching the trial notebook."""
+    slug = f"{kaggle.username()}/{TRIAL.lower().replace(' ', '-')}"
+    try:
+        now = str(kaggle.status(slug).get("status", "QUEUED")).split(".")[-1].upper()
+    except kaggle.NotFound:
+        return "no trial yet"
+    if now != "COMPLETE":
+        return f"trial is {now.lower()}"
+    out.mkdir(parents=True, exist_ok=True)
+    kaggle.outputs(slug, out)
+    return absorb(state, [out / "improved.json"], "completed trial")
+
+
 def second(state, out):
     """Merge what the second notebook found. Returns (whether to launch it, message). Safe to repeat."""
     slug = f"{kaggle.username()}/{SECOND.lower().replace(' ', '-')}"
@@ -305,7 +319,7 @@ def absorb(state, files, note="frontier bench programs"):
 
 def main():
     a = argparse.ArgumentParser()
-    a.add_argument("cmd", choices=["collect", "launch", "second", "launch-second", "trial", "bench", "absorb"])
+    a.add_argument("cmd", choices=["collect", "launch", "second", "launch-second", "trial", "bench", "absorb", "collect-trial"])
     a.add_argument("state", type=Path)
     a.add_argument("out", type=Path, nargs="*")
     a.add_argument("--seconds", type=int, default=LONG)
@@ -331,6 +345,9 @@ def main():
     a.out = a.out[0] if a.out else None
     if a.cmd == "bench":
         print(bench(a.state, a.out, a.results, a.restart, a.collect_only))
+        return
+    if a.cmd == "collect-trial":
+        print(collect_trial(a.state, a.out))
         return
     if a.cmd == "trial":
         print(trial(a.state, a.out, a.restart, a.trial_seconds))
