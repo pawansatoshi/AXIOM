@@ -5,6 +5,8 @@ const AGENT_TOOLS = ['search', 'fetch', 'project_list', 'memory_save', 'memory_r
   'github_repos', 'github_tree', 'github_read', 'github_search', 'github_commit', 'github_pr_open', 'github_prs', 'github_runs', 'github_merge', 'github_dispatch', 'calendar_create', 'notify'];
 const MAX_STEPS = 40;
 const BATCH = 6;
+/** The free allowance of a day is about 130,000 to 200,000 tokens. Writing, testing and repairing a small module took 48,000. */
+const TOKENS = { role: 40000, task: 120000 };
 
 /** Finds the first complete JSON object in a model answer, whatever surrounds it. */
 function firstJson(s) {
@@ -68,12 +70,9 @@ function runAgent(st, o, ctx) {
       o.save('Owner decision on ' + p.tool);
     }
     if (st.step >= o.limit) { if (o.partial) return o.partial(); throw new AppError('forbidden', 'Stopped after ' + o.limit + ' steps without finishing'); }
-    // Reported usage includes prompt and completion tokens; one in-flight request can exceed this threshold.
-    if ((st.tokens || 0) >= 24000 || (ctx.task.tokens || 0) >= 48000) {
-      o.save('AI token budget reached; preserving checkpoint');
-      if ((ctx.task.tokens || 0) < 48000 && o.partial && !o.check) return o.partial();
-      throw new AppError('token_budget', 'AI token budget reached; checkpoint preserved');
-    }
+    // Prompt and answer both count. A role hands on what it has; a whole task ends, so that one goal cannot use up a day of free AI again and again.
+    if (o.partial && (st.tokens || 0) >= TOKENS.role) { o.save('Token budget of this role reached'); return o.partial(); }
+    if ((ctx.task.tokens || 0) - (ctx.task.spent_before || 0) >= TOKENS.task) { o.save('Token budget of this task reached'); throw new AppError('token_budget', 'Stopped after ' + ctx.task.tokens + ' AI tokens. The checkpoint is kept, and "Run again" continues from it with a new budget'); }
     if (now() > ctx.deadline - 60000) throw new Yield();
     st.messages = compact(st.messages);
     const left = o.limit - st.step;
