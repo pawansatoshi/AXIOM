@@ -112,11 +112,16 @@ test('the router falls back to another free provider and respects its own daily 
   g.engine.call('provider_set', { id: 'gemini', enabled: true, no_billing_confirmed: true, daily_requests: 1 }, OWNER);
   let gemini = 0;
   g.route('POST', /generativelanguage/, () => { gemini++; return { candidates: [{ content: { parts: [{ text: 'from gemini' }] } }] }; });
-  ai(g, ['from cloudflare']);
+  ai(g, ['from cloudflare', 'private answer']);
   assert.equal(g.engine.call('ai_ask', { prompt: '1', privacy: 'public' }, AGENT).provider, 'gemini');
   assert.equal(g.engine.call('ai_ask', { prompt: '2', privacy: 'public' }, AGENT).provider, 'cloudflare');
   assert.equal(gemini, 1);
-  assert.equal(g.engine.call('ai_ask', { prompt: '1' }, AGENT).cached, true);
+  assert.equal(g.engine.call('ai_ask', { prompt: '1', privacy: 'public' }, AGENT).cached, true);
+  const privateAnswer=g.engine.call('ai_ask', { prompt: '1' }, AGENT);
+  assert.equal(privateAnswer.provider, 'cloudflare');
+  assert.equal(privateAnswer.text, 'private answer');
+  assert.notEqual(privateAnswer.cached, true);
+  assert.throws(()=>g.engine.call('ai_ask',{prompt:'private',provider:'gemini'},AGENT),code('not_connected'));
 });
 
 test('confidential prompts reach only approved providers, whatever fails', () => {

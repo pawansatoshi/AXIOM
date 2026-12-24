@@ -124,7 +124,7 @@ export const TOOLS = [
   t('github_dispatch', 'Start a GitHub Actions workflow, for example a deployment.', 'repo:write', { repo: REPO, workflow: str('Workflow file name', { maxLength: 200, pattern: '^[A-Za-z0-9_.-]+$' }), ref: BRANCH, inputs: obj('Workflow inputs') }, ['repo', 'workflow'], { ...A, needs: 'can_deploy' }),
 
   // AI providers, approvals, connections
-  t('ai_ask', 'Ask a model through the free-quota router. Falls back between free providers and never to a paid one.', 'ai', { prompt: str('Prompt', { minLength: 1, maxLength: 60000 }), tier: str('small is cheaper, large reasons better', { enum: ['small', 'large'] }), privacy: PRIVACY, project: PROJECT }, ['prompt'], W),
+  t('ai_ask', 'Ask a model through the free-quota router. Falls back between free providers and never to a paid one.', 'ai', { prompt: str('Prompt', { minLength: 1, maxLength: 60000 }), tier: str('small is cheaper, large reasons better', { enum: ['small', 'large'] }), privacy: PRIVACY, project: PROJECT, provider: str('Specific free provider', { enum: ['cloudflare','gemini','groq','openrouter'] }) }, ['prompt'], W),
   t('provider_list', 'AI providers with verified free limits, usage today and reset times.', 'read'),
   t('provider_set', 'Turn a provider on or off, or lower its daily caps. A provider with a key works only after the owner confirms that its account has no billing.', 'admin', { id: str('Provider', { enum: ['cloudflare', 'gemini', 'groq', 'openrouter'] }), enabled: bool('On or off'), no_billing_confirmed: bool('The owner confirms that this key belongs to an account without billing'), daily_requests: int('Daily request cap', 0, 100000) }, ['id'], O),
   t('approval_list', 'Actions waiting for the owner.', 'read', { all: bool('Include decided ones') }),
