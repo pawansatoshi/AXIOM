@@ -284,9 +284,11 @@ const PAGES = {
   },
   async providers() {
     const r = await tool('provider_list');
-    return [back('more', t('More')), h('h1', {}, t('AI providers')), h('p', {}, t('Only free quota is used. When it runs out, work pauses and continues after the reset.')), ...r.providers.map((p) => {
+    const probe = async (p) => tool('task_create',{kind:'ai_prompt',title:'Live test: '+p.label,input:{prompt:'Public synthetic provider test',privacy:'public',provider_test:p.id},priority:10,max_attempts:1});
+    return [back('more', t('More')), h('h1', {}, t('AI providers')), act('Test all available providers',async()=>{for(const p of r.providers.filter(p=>p.available)) await probe(p);location.hash='tasks';}), h('p', {}, t('Only free quota is used. When it runs out, work pauses and continues after the reset.')), ...r.providers.map((p) => {
       const key = input({ type: 'password', autocomplete: 'off' }), ok = h('input', { type: 'checkbox' });
       return card(h('h2', {}, p.label), h('p', {}, p.free_terms + ' ', h('a', { href: p.source, target: '_blank', rel: 'noopener' }, t('Source'))), h('p', {}, t(p.confidential ? 'Approved for confidential work' : 'Only for public questions') + '. ' + p.privacy + ' ', h('a', { href: p.privacy_terms, target: '_blank', rel: 'noopener' }, t('Source'))), fact(t('Today'), p.used_today.requests + ' / ' + p.daily_requests), p.last_error && h('p', { class: 'err' }, p.last_error),
+        p.available && act('Test connection',async()=>{const job=await probe(p);location.hash='task/'+job.id;},'quiet'),
         p.connected ? act(p.enabled ? t('Turn off') : t('Turn on'), async () => { await tool('provider_set', { id: p.id, enabled: !p.enabled }); refresh(); }, 'quiet')
           : h('details', {}, h('summary', {}, t('Add a key')), field(t('API key'), key), h('label', { class: 'pick' }, ok, h('span', {}, t('This key belongs to an account without billing, so it can never cost money.'))), act(t('Save'), async () => {
             if (!ok.checked) throw new Error(t('Please confirm that no billing is linked.'));
