@@ -66,7 +66,7 @@ KINDS.project_memory = function (input, ctx) {
   const known = Drive_.list('memory', 200).map((f) => f.name.replace(/\.json$/, ''));
   for (const p of Object.values(s.projects)) {
     if (done[p.id] || p.hidden || (input.project && p.id !== input.project)) continue;
-    const mine = Object.values(s.tasks).filter((t) => t.project === p.id);
+    const mine = Object.values(s.tasks).filter((t) => t.project === p.id && !t.private); // any connected agent can read these files
     if (!mine.length && !known.includes(p.id)) continue;
     if (now() > ctx.deadline - 120000) throw new Yield();
     const mem = Docs_.read(memKey(p.id), {});

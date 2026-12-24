@@ -3,6 +3,9 @@ const TOOL_INDEX = {};
 TOOLS.forEach((t) => { if (!t.service && t.name !== 'connection_status') TOOL_INDEX[t.name] = t; }); // the gateway runs those itself
 
 const memKey = (project) => 'memory/' + (project || 'shared');
+/** Tasks that came from a chat are the owner's. The engine's own calls have no ctx. */
+const maySee = (t, ctx) => !t.private || !ctx || ctx.who.role === 'owner';
+const OWNER_FOLDERS = ['chats', 'state', 'checkpoints', 'archive', 'backups'];
 const taskView = (t) => ({ id: t.id, kind: t.kind, title: t.title, project: t.project, status: t.status, priority: t.priority, created_by: t.by, attempts: t.attempts, max_attempts: t.max,
   next_run: ACTIVE.includes(t.status) ? iso(t.after) : null, worker: t.lease ? t.lease.owner : null, lease_until: t.lease ? iso(t.lease.until) : null, checkpoint: t.seq, error: t.error, ai_tokens: t.tokens, team: t.team, created: iso(t.created), updated: iso(t.updated) });
 /** Only files inside the workspace folders are reachable, and state files are not writable through file tools. */
@@ -52,7 +55,7 @@ const TOOL = {
     const s = readState();
     return { roles: Object.keys(TEAM_ROLES).map((id) => ({ id, name: TEAM_ROLES[id].name, chief: TEAM_ROLES[id].chief, duty: TEAM_ROLES[id].duty })), task_kinds: INTERNAL_KINDS.filter((k) => k !== 'tool_call').concat('external'), drive_folders: FOLDERS.filter((f) => f !== 'chats'), providers: Object.keys(PROVIDERS).map((id) => providerState(s, id)), never_available: PAID_ONLY, connections: TOOL.status().connections };
   },
-  search(a) {
+  search(a, ctx) {
     const words = a.query.toLowerCase().split(/\s+/).filter(Boolean);
     const hit = (x) => { const l = x.toLowerCase(); return words.every((w) => l.includes(w)); };
     const s = readState();
@@ -62,7 +65,7 @@ const TOOL = {
       const m = Docs_.read('memory/' + f.name.slice(0, -5), {});
       Object.keys(m).forEach((k) => { if (hit(k + ' ' + m[k].value)) out.push({ id: 'memory:' + f.name.slice(0, -5) + ':' + k, title: k, text: clip(m[k].value, 200) }); });
     });
-    Object.values(s.tasks).sort((x, y) => y.created - x.created).forEach((t) => { if (hit([t.id, t.title, t.kind, t.result || ''].join(' '))) out.push({ id: 'task:' + t.id, title: t.title, text: t.status }); });
+    Object.values(s.tasks).sort((x, y) => y.created - x.created).forEach((t) => { if (maySee(t, ctx) && hit([t.id, t.title, t.kind, t.result || ''].join(' '))) out.push({ id: 'task:' + t.id, title: t.title, text: t.status }); });
     google('GET', DRIVE + '?' + query({ q: words.map((w) => 'fullText contains ' + q(w)).join(' and ') + " and trashed=false and mimeType!='" + FOLDER_MIME + "'", fields: 'files(id,name,webViewLink,parents)', pageSize: 20 })).json.files
       .filter((f) => ['datasets', 'research', 'reports', 'projects', 'archive'].some((d) => (f.parents || []).includes(props().getProperty('dir:' + d))))
       .forEach((f) => out.push({ id: 'file:' + f.id, title: f.name, url: f.webViewLink }));
@@ -72,7 +75,7 @@ const TOOL = {
     const [kind, one, ...rest] = a.id.split(':');
     if (kind === 'project') { const p = readState().projects[one]; if (p) return { id: a.id, title: p.name, text: JSON.stringify(p) }; }
     if (kind === 'memory') { const v = Docs_.read('memory/' + one.replace(/[^a-z0-9-]/g, ''), {})[rest.join(':')]; if (v) return { id: a.id, title: rest.join(':'), text: v.value, metadata: { author: v.author, updated: v.updated, version: v.version } }; }
-    if (kind === 'task') { const t = TOOL.task_get({ id: one }); return { id: a.id, title: t.title, text: JSON.stringify(t) }; }
+    if (kind === 'task') { const t = TOOL.task_get({ id: one }, ctx); return { id: a.id, title: t.title, text: JSON.stringify(t) }; }
     if (kind === 'file') { const f = call('drive_read', { id: one }, ctx.who, ctx); return { id: a.id, title: f.name, text: f.content, url: f.url }; }
     throw new AppError('not_found', 'Nothing found for ' + clip(a.id, 80));
   },
@@ -125,11 +128,11 @@ const TOOL = {
   },
 
   task_create(a, ctx) { const r = tx((s) => addTask(s, ctx.who, a)); return Object.assign(taskView(r.task), { created: r.created }); },
-  task_list(a) { return { tasks: Object.values(readState().tasks).filter((t) => (!a.status || t.status === a.status) && (!a.project || t.project === a.project)).sort((x, y) => y.created - x.created).slice(0, a.limit || 50).map(taskView) }; },
-  task_get(a) {
+  task_list(a, ctx) { return { tasks: Object.values(readState().tasks).filter((t) => maySee(t, ctx) && (!a.status || t.status === a.status) && (!a.project || t.project === a.project)).sort((x, y) => y.created - x.created).slice(0, a.limit || 50).map(taskView) }; },
+  task_get(a, ctx) {
     let t = readState().tasks[a.id];
     if (!t) for (const f of Drive_.list('archive', 24, 'tasks-')) { t = JSON.parse(Drive_.read(f.id))[a.id]; if (t) break; }
-    if (!t) throw new AppError('not_found', 'No task ' + a.id);
+    if (!t || !maySee(t, ctx)) throw new AppError('not_found', 'No task ' + a.id);
     return Object.assign(taskView(t), { input: t.input, result: t.result, checkpoints: readCheckpoints(a.id).slice(-10) });
   },
   task_claim(a, ctx) {
@@ -203,8 +206,9 @@ const TOOL = {
   memory_delete: (a) => withLock(() => { const m = Docs_.read(memKey(a.project), {}); if (!Object.prototype.hasOwnProperty.call(m, a.key)) throw new AppError('not_found', 'No such key'); delete m[a.key]; Docs_.write(memKey(a.project), m); return { deleted: a.key }; }),
 
   drive_list: (a) => ({ folder: a.folder, files: Drive_.list(a.folder, a.limit, a.name) }),
-  drive_read(a) {
-    const m = workspaceFile(a.id, FOLDERS.filter((f) => f !== 'chats'));
+  drive_read(a, ctx) {
+    // The state files and backups hold private tasks too, so only the owner reads them as files.
+    const m = workspaceFile(a.id, FOLDERS.filter((f) => f !== 'chats' && (!ctx || ctx.who.role === 'owner' || !OWNER_FOLDERS.includes(f))));
     const base = DRIVE + '/' + a.id;
     const text = /^application\/vnd\.google-apps\.(document|presentation)$/.test(m.mimeType) ? google('GET', base + '/export?mimeType=text/plain').text
       : m.mimeType === 'application/vnd.google-apps.spreadsheet' ? google('GET', base + '/export?mimeType=text/csv').text
