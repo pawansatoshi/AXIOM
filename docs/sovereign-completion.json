@@ -61,7 +61,11 @@
   "evidence": {
     "scheduler": "ff8709a96de2e031f938ed0554987b8aa6a6cae1",
     "tests": "5ac5c2297429e400625d7b32f02fbeb3b2ac0aa2",
-    "latest_ci": "pending"
+    "latest_ci": {
+      "node": "51542536242 success",
+      "compute": "51542545148 success",
+      "commit": "630addaf4fe10d3ed7571102629054501a92d783"
+    }
   },
   "blockers": [
     "Owner-controlled independent compute and installed local weights not verified",
