@@ -138,6 +138,23 @@ const KINDS = {
     const last = ctx.last();
     let st = last && last.state && last.state.messages ? last.state : null;
     if (!st) st = { step: 0, messages: [{ role: 'user', content: 'Goal: ' + input.prompt + (last ? '\n\nAnother agent already worked on this and left this checkpoint. Continue from it.\n' + untrusted('the checkpoint', last.summary + '\n' + JSON.stringify(last.state)) : '') }] };
+    // Explicitly configured read-only preflight runs without an AI provider.
+    // Never infer tool arguments from natural language or execute writes here.
+    if (!st.preflightDone && input.preflight !== undefined) {
+      const allowed = ['github_prs', 'github_runs', 'github_read', 'github_tree', 'cloud_overview'];
+      if (!Array.isArray(input.preflight) || input.preflight.length > 6 || input.preflight.some(p => !p || !allowed.includes(p.tool) || !AGENT_TOOLS.includes(p.tool) || (input.tools && !input.tools.includes(p.tool)) || !TOOL_INDEX[p.tool] || TOOL_INDEX[p.tool].write)) throw new AppError('invalid_arguments', 'Invalid read-only preflight');
+      st.preflightIndex = st.preflightIndex || 0;
+      while (st.preflightIndex < input.preflight.length) {
+        if (now() > ctx.deadline - 60000) throw new Yield();
+        const p = input.preflight[st.preflightIndex];
+        const out = attempt(() => call(p.tool, given(p.args), actorOf(ctx.task), { task: ctx.task.id }));
+        st.messages.push({ role: 'user', content: untrusted('preflight ' + p.tool, out, 5000) });
+        st.preflightIndex++;
+        ctx.save('Read-only preflight ' + st.preflightIndex + '/' + input.preflight.length, st);
+      }
+      st.preflightDone = true;
+      ctx.save('Read-only preflight complete; AI reasoning may resume when available', st);
+    }
     // ctx.save keeps the whole state, so a crash repeats at most one step.
     const act = runAgent(st, { system: agentPrompt(ctx.task) + '\n' + lessonsText(ctx.task.project), tier: input.tier, tools: AGENT_TOOLS.filter((n) => !input.tools || input.tools.includes(n)), limit: MAX_STEPS, save: (summary) => { ctx.save(summary, st); } }, ctx);
     const summary = redact(clip(act.summary || 'Done', 8000));
