@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AXIOM Local Studio</title>
+<style>body{font:16px system-ui;background:#101318;color:#edf0f5;max-width:760px;margin:auto;padding:20px}input,textarea,button{font:inherit;box-sizing:border-box;width:100%;padding:12px;margin:8px 0;border:1px solid #475569;border-radius:8px;background:#1e293b;color:white}button{background:#334155}pre{white-space:pre-wrap;overflow-wrap:anywhere}label{display:block;margin-top:12px}</style>
+<h1>AXIOM Local Studio</h1><p>Private local inference queue. No external AI fallback.</p>
+<label>Local access token<input id="token" type="password" autocomplete="off"></label>
+<label>Task prompt<textarea id="prompt" rows="6"></textarea></label>
+<button id="submit">Queue private task</button><button id="refresh">Refresh tasks</button><p id="status" role="status"></p><pre id="tasks"></pre>
+<script>
+const el=id=>document.getElementById(id);
+async function call(path,data){const r=await fetch(path,{method:data?'POST':'GET',headers:{Authorization:'Bearer '+el('token').value,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined,cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);return r.json()}
+async function refresh(){el('tasks').textContent=JSON.stringify(await call('/tasks'),null,2)}
+async function run(fn){try{await fn();el('status').textContent='OK'}catch(e){el('status').textContent=e.message}}
+el('refresh').onclick=()=>run(refresh);
+el('submit').onclick=()=>run(async()=>{if(!el('prompt').value.trim())throw Error('Enter a prompt');await call('/tasks',{id:crypto.randomUUID(),prompt:el('prompt').value});el('prompt').value='';await refresh()});
+</script></html>
