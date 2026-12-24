@@ -57,20 +57,21 @@
       "status": "open"
     }
   ],
-  "checkpoint": "5ac5c2297429e400625d7b32f02fbeb3b2ac0aa2",
+  "checkpoint": "8f2d5bd8f31496dcd03c4fbafe787a72fda2fd1a",
   "evidence": {
     "scheduler": "ff8709a96de2e031f938ed0554987b8aa6a6cae1",
     "tests": "5ac5c2297429e400625d7b32f02fbeb3b2ac0aa2",
     "latest_ci": {
-      "node": "51542536242 success",
-      "compute": "51542545148 success",
-      "commit": "630addaf4fe10d3ed7571102629054501a92d783"
-    }
+      "node": "51544088884 success",
+      "compute": "51544098217 success",
+      "commit": "8f2d5bd8f31496dcd03c4fbafe787a72fda2fd1a"
+    },
+    "recovery": "Fresh-directory queue restore and subprocess restart verified in CI; archive rejection and retry validation included"
   },
   "blockers": [
     "Owner-controlled independent compute and installed local weights not verified",
-    "Recurring AXIOM schedule approval apr_4128072253b545268aab pending",
+    "Schedule creation not observed after owner approval; new approval apr_5fd93bd0dff44b95bd72",
     "Production merge/deployment requires approval"
   ],
-  "next": "Verify combined CI, implement restart integration and independent vault recovery; continue other executable gates if host unavailable."
+  "next": "Implement portable authenticated runtime and mobile studio integration; verify actual local inference when host available."
 }
