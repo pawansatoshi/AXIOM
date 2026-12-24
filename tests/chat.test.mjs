@@ -125,3 +125,27 @@ test('an answer that got lost inside the engine is shown as failed, not as think
   g.clock += 7 * 60000;
   assert.equal(g.read(a.chat.id).messages[1].state, 'failed');
 });
+test('an open question goes to a public provider without notes, project rules or earlier private messages', () => {
+  const g = open();
+  g.engine.call('project_save', { id: 'app', public_ai: true }, OWNER);
+  g.engine.call('memory_save', { project: 'app', key: 'decision/pump', value: 'The pump delivers 40 litres' }, OWNER);
+  const a = g.say('Secret: which pump fits the merger?', { project: 'app' });
+  g.say('Which pump types exist?', { chat: a.chat.id, privacy: 'public' });
+  assert.doesNotMatch(JSON.stringify(g.ai[1]), /merger|40 litres|metric units/);
+  g.say('Which one is cheapest?', { chat: a.chat.id, privacy: 'public' });
+  assert.match(JSON.stringify(g.ai[2]), /pump types exist/);
+  assert.doesNotMatch(JSON.stringify(g.ai[2]), /merger/);
+  g.say('Private again: the pump?', { chat: a.chat.id });
+  assert.match(JSON.stringify(g.ai[3]), /merger[\s\S]*40 litres|40 litres[\s\S]*merger/);
+});
+test('other agents see neither the work of a chat nor the files that hold it', () => {
+  const g = open();
+  const id = g.say('Investigate the secret merger', { mode: 'research', project: 'app' }).messages[1].task;
+  assert.equal(g.engine.call('task_get', { id }, OWNER).id, id);
+  for (const who of [AGENT, READER]) {
+    assert.throws(() => g.engine.call('task_get', { id }, who), /No task/);
+    assert.throws(() => g.engine.call('fetch', { id: 'task:' + id }, who), /No task/);
+    assert.doesNotMatch(JSON.stringify([g.engine.call('task_list', {}, who), g.engine.call('search', { query: 'merger' }, who)]), /merger/);
+    assert.throws(() => g.engine.call("drive_read", { id: g.file("state.json").id }, who), /may not|workspace|folder/);
+  }
+});

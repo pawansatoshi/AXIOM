@@ -111,13 +111,13 @@ function routineAnswer(text, ctx, project) {
 }
 
 // ---- answers ----
-/** The latest messages that fit, oldest first. */
-function chatContext(messages, max) {
+/** The latest messages that fit, oldest first. With onlyOpen, what was written or answered as private stays out. */
+function chatContext(messages, max, onlyOpen) {
   const out = [];
   let size = 0;
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i], text = clip(m.text || '', 3000);
-    if (!text || m.state !== 'done') continue;
+    if (!text || m.state !== 'done' || (onlyOpen && !m.open)) continue;
     size += text.length;
     if (size > max) break;
     out.unshift({ role: m.role, content: text });
@@ -130,9 +130,10 @@ function relatedMemory(project, text) {
   const m = Docs_.read(memKey(project), {});
   return Object.keys(m).map((k) => { const l = (k + ' ' + m[k].value).toLowerCase(); return [words.filter((w) => l.includes(w)).length, k]; }).filter((x) => x[0]).sort((a, b) => b[0] - a[0]).slice(0, 5).map((x) => '- ' + x[1] + ': ' + clip(m[x[1]].value, 400));
 }
-function chatSystem(project, text) {
-  const p = project && readState().projects[project];
-  const notes = relatedMemory(project, text);
+/** Notes and project rules are private, so an open question goes without them. */
+function chatSystem(project, text, open) {
+  const p = !open && project && readState().projects[project];
+  const notes = open ? [] : relatedMemory(project, text);
   return ['You are AXIOM, the assistant inside the owner\'s private workspace. Answer in the language of the last message, directly and briefly, with short paragraphs or lists that read well on a phone.',
     'You cannot browse, run code or change anything in this answer. Never claim that you did. Say so when you are not sure or when something may have changed since your training. Never invent sources, numbers or results.',
     'Today is ' + today() + '.', p ? 'Project ' + p.name + (p.repo ? ' (' + p.repo + ')' : '') + '. Rules of the owner: ' + clip(p.instructions || 'none', 1500) : '',
@@ -152,6 +153,8 @@ function cannotStart(mode, project) {
   if (!p.can_code || !p.can_branch) return p.name + ' is read-only for the background AI. You can allow coding and branches on the page of the project.';
   return null;
 }
+/** Work of a chat carries its text, so other agents cannot see it. */
+function chatTask(s, ctx, t) { const x = addTask(s, ctx.who, t).task; x.private = true; return x.id; }
 function startWork(a, ctx, chat, before) {
   const b = BACKGROUND[a.mode];
   const context = chatContext(before, 5000).map((m) => (m.role === 'user' ? 'Owner: ' : 'You: ') + m.content).join('\n');
@@ -159,7 +162,7 @@ function startWork(a, ctx, chat, before) {
   const input = { prompt };
   if (b.tools) input.tools = b.tools;
   if (a.tier) input.tier = a.tier;
-  return tx((s) => addTask(s, ctx.who, { kind: b.kind, title: clip(a.text.replace(/\s+/g, ' '), 80), input, project: chat.project, priority: 3 }).task.id);
+  return tx((s) => chatTask(s, ctx, { kind: b.kind, title: clip(a.text.replace(/\s+/g, ' '), 80), input, project: chat.project, priority: 3 }));
 }
 function quickAnswer(a, ctx, chat, before) {
   if (!a.ai) {
@@ -175,16 +178,16 @@ function quickAnswer(a, ctx, chat, before) {
       if (found.error) log('engine', 'reference_failed', topic, 'error', found.error);
     }
   }
-  const messages = [{ role: 'system', content: chatSystem(chat.project, a.text) }].concat(chatContext(before, 9000), [{ role: 'user', content: a.text }]);
-  const privacy = promptPrivacy(a.privacy, chat.project || undefined);
+  const privacy = promptPrivacy(a.privacy, chat.project || undefined), open = privacy === 'public';
+  const messages = [{ role: 'system', content: chatSystem(chat.project, a.text, open) }].concat(chatContext(before, 9000, open), [{ role: 'user', content: a.text }]);
   try {
     const r = askAI(messages, { tier: a.tier, privacy, maxTokens: a.tier === 'large' ? 3500 : 1800 });
-    return { text: redact(r.text), source: { kind: 'ai', name: r.provider, model: r.model, tokens: r.tokens } };
+    return { text: redact(r.text), open, source: { kind: 'ai', name: r.provider, model: r.model, tokens: r.tokens } };
   } catch (e) {
     if (!(e instanceof QuotaPause)) throw e;
     const prompt = messages.map((m) => ({ system: '', user: 'Owner: ', assistant: 'You: ' })[m.role] + m.content).join('\n\n');
-    const task = tx((s) => addTask(s, ctx.who, { kind: 'ai_prompt', title: clip(a.text.replace(/\s+/g, ' '), 80), input: { prompt, privacy, tier: a.tier, max_tokens: 2500 }, project: chat.project, priority: 5 }).task.id);
-    return { task, state: 'waiting', until: iso(e.resumeAt), source: { kind: 'ai' } };
+    const task = tx((s) => chatTask(s, ctx, { kind: 'ai_prompt', title: clip(a.text.replace(/\s+/g, ' '), 80), input: { prompt, privacy, tier: a.tier, max_tokens: 2500 }, project: chat.project, priority: 5 }));
+    return { task, open, state: 'waiting', until: iso(e.resumeAt), source: { kind: 'ai' } };
   }
 }
 
@@ -262,6 +265,7 @@ Object.assign(TOOL, {
       if (!h) Object.assign(c, { title: clip(shown.replace(/\s+/g, ' ').trim(), 60).split('… [')[0], project: a.project || null, created: iso(), pinned: false });
       const before = c.messages.slice();
       const ask = { id: key, role: 'user', text: shown, at: iso(), state: 'done', mode };
+      if (a.privacy === 'public') ask.open = true;
       const answer = { id: newId('msg'), role: 'assistant', text: '', at: iso(), state: 'thinking', mode };
       c.messages.push(ask, answer);
       return { before, ask, answer, chat: chatHead(c) };
