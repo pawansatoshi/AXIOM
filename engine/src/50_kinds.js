@@ -137,6 +137,13 @@ const KINDS = {
   ai_prompt(input, ctx) {
     if (!input.prompt) throw new AppError('invalid_arguments', 'ai_prompt needs input.prompt');
     const privacy = promptPrivacy(input.privacy, ctx.task.project);
+    if (input.provider_test) {
+      if (!Object.hasOwn(PROVIDERS,input.provider_test)) throw new AppError('invalid_arguments','Unknown provider');
+      const began = now();
+      const r = askAI([{role:'user',content:'Public synthetic connectivity test. Reply with the number 391.'}], {tier:'small',cache:false,privacy:'public',maxTokens:256,onlyProvider:input.provider_test});
+      ctx.save('Provider test: '+r.provider+' ('+r.model+') · '+(now()-began)+' ms · '+r.tokens+' tokens');
+      return JSON.stringify({provider:r.provider,model:r.model,latency_ms:now()-began,tokens:r.tokens,answer:r.text,passed:r.text.trim()==='391'});
+    }
     const r = askAI([{ role: 'user', content: input.prompt }], { tier: input.tier, cache: true, privacy, maxTokens: Math.min(4000, Math.max(16, Number(input.max_tokens) || 1500)) });
     ctx.save('Answered by ' + r.provider + ' (' + r.model + ') as a ' + privacy + ' prompt');
     if (input.save_as) Drive_.create('reports', clip(input.save_as, 150), r.text, 'text/plain');
