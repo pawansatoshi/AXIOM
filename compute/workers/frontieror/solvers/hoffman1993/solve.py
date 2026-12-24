@@ -16,6 +16,18 @@ from optkit import main, spare
 SCALE = 10000
 
 
+def clean(d):
+    """Keep what the checker reads: the first num_cols columns, the first num_rows legs, every leg once per column."""
+    n, m = d["dimensions"]["num_cols"], d["dimensions"]["num_rows"]
+    cols = d["constraint_matrix_A"]["columns"][:n]
+    d["constraint_matrix_A"]["columns"] = [sorted({i for i in c if 0 <= i < m}) for c in cols]
+    d["cost_vector"] = d["cost_vector"][:n]
+    b = d.get("base_constraints")
+    if d.get("has_base_constraints") and b:
+        b["D_matrix"]["rows"] = [w[:n] for w in b["D_matrix"]["rows"]]
+    return d
+
+
 def rules(d):
     b = d.get("base_constraints")
     if not d.get("has_base_constraints") or not b:
@@ -290,4 +302,4 @@ def small_only(d, report, deadline):
 
 
 if __name__ == "__main__":
-    main([core, rows_at_a_time, spare(small_only)], "min", margin=4.0)
+    main([core, rows_at_a_time, spare(small_only)], "min", margin=4.0, prepare=clean)
