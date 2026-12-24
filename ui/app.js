@@ -153,6 +153,8 @@ const PAGES = {
     const question = h('textarea',{rows:1,placeholder:'Ask anything…','aria-label':'Chat message',style:'width:100%;font-size:16px'});
     const welcome=h('div',{class:'chat-welcome'},h('h1',{},'How can I help you?'),h('p',{class:'soft'},'Research. Create. Build. Solve.')); chat.append(welcome);
     const publicOK = h('input',{type:'checkbox'});
+    const provider=select([['','Auto'],['cloudflare','Cloudflare'],['gemini','Gemini'],['groq','Groq'],['openrouter','OpenRouter']]);
+    const skill=select([['','General'],['writing','Writing / X posts'],['research','Research'],['code','Coding'],['education','Education']]);
     const send = async () => {
       const q = question.value.trim(); if(!q) return;
       question.value=''; welcome.remove();
@@ -163,12 +165,13 @@ const PAGES = {
       if(m){const a=Number(m[1]),b=Number(m[3]),op=m[2];const n=op==='+'?a+b:op==='-'?a-b:op==='*'||op==='×'?a*b:a/b;answer.textContent=Number.isFinite(n)?String(n)+'\nBuilt-in calculator · no AI quota used':'Cannot calculate a finite result.';return;}
       try {
         answer.textContent='Contacting free AI router…';
-        const r=await tool('ai_ask',{prompt:q,privacy:publicOK.checked?'public':'confidential',tier:'small'});
+        const modes={writing:'Write polished, copy-ready content in the requested language and format. Respect requested Unicode styling and platform length. ',research:'Distinguish verified facts from uncertainty. Do not invent citations or claim browsing. ',code:'Provide complete usable code in fenced blocks and explain testing limits. ',education:'Explain step by step at the requested educational level. '};
+        const r=await tool('ai_ask',{prompt:(modes[skill.value]||'')+q,privacy:publicOK.checked?'public':'confidential',tier:'small',...(provider.value?{provider:provider.value}:{})});
         answer.replaceChildren(responseMarkup(r.text||'No text returned'),act('Copy response',async b=>{await navigator.clipboard.writeText(r.text||'');b.textContent='Copied';}),h('p',{class:'soft'},[r.provider,r.model,r.tokens!==undefined?r.tokens+' tokens':''].filter(Boolean).join(' · ')));
       }catch(e){answer.replaceChildren(h('p',{class:'err'},e.message),h('p',{class:'soft'},'For non-sensitive questions, allow public providers and try again. Private prompts are never automatically sent to public providers.'));}
     };
     
-    return [h('section',{class:'chat-shell'},h('header',{class:'chat-header'},h('b',{},'AXIOM'),h('a',{href:'#providers'},'AI engines'),h('a',{href:'#operations'},'Workspace'),act('New chat',async()=>{chat.replaceChildren(welcome);question.value='';})),chat,h('div',{class:'composer'},question,h('div',{class:'composer-actions'},h('label',{class:'pick'},publicOK,h('span',{},'Public AI (non-sensitive)')),act('Send ↑',send))))];
+    return [h('section',{class:'chat-shell'},h('header',{class:'chat-header'},h('b',{},'AXIOM'),h('a',{href:'#providers'},'AI engines'),h('a',{href:'#operations'},'Workspace'),act('New chat',async()=>{chat.replaceChildren(welcome);question.value='';})),chat,h('div',{class:'composer'},h('div',{class:'composer-actions'},provider,skill),question,h('div',{class:'composer-actions'},h('label',{class:'pick'},publicOK,h('span',{},'Public AI (non-sensitive)')),act('Send ↑',send))))];
   },
   async operations() {
     const [s, p, o, list] = await Promise.all([tool('status'), tool('provider_list'), api('/api/owner/overview'), tool('task_list', { limit: 100 }), roleList().catch(() => null)]);
