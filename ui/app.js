@@ -35,7 +35,7 @@ function localAnswer(q){
   const units={km:[0,1000],m:[0,1],cm:[0,.01],mm:[0,.001],kg:[1,1000],g:[1,1],mg:[1,.001],h:[2,3600],min:[2,60],s:[2,1]};
   if(u){const a=units[u[2].toLowerCase()],b=units[u[3].toLowerCase()];if(a[0]===b[0])return Number((Number(u[1])*a[1]/b[1]).toPrecision(12))+' '+u[3];}
   const p=q.match(/^\s*(-?\d+(?:\.\d+)?)\s*%\s+of\s+(-?\d+(?:\.\d+)?)\s*\??$/i);if(p)return String(Number(p[1])*Number(p[2])/100);
-  const b=q.match(/^\s*unicode bold:\s*(.+)$/i);if(b)return Array.from(b[1],x=>/[A-Z]/.test(x)?String.fromCodePoint(0x1d400+x.charCodeAt(0)-65):/[a-z]/.test(x)?String.fromCodePoint(0x1d41a+x.charCodeAt(0)-97):/[0-9]/.test(x)?String.fromCodePoint(0x1d7ce+x.charCodeAt(0)-48):x).join('');
+  const b=q.match(/^\s*unicode (bold|italic|bold italic):\s*(.+)$/i);if(b)return Array.from(b[2],x=>{const mode=b[1].toLowerCase(),base=mode==='bold'?0x1d400:mode==='italic'?0x1d434:0x1d468;if(mode==='italic'&&x==='h')return 'ℎ';return /[A-Z]/.test(x)?String.fromCodePoint(base+x.charCodeAt(0)-65):/[a-z]/.test(x)?String.fromCodePoint(base+26+x.charCodeAt(0)-97):mode==='bold'&&/[0-9]/.test(x)?String.fromCodePoint(0x1d7ce+x.charCodeAt(0)-48):x;}).join('');
   const g=q.match(/^\s*(?:gcd|hcf|lcm)\s*\(?\s*(\d+)\s*[, ]\s*(\d+)\s*\)?\s*\??$/i);
   if(g){let a=Number(g[1]),b=Number(g[2]);if(Number.isSafeInteger(a)&&Number.isSafeInteger(b)){const x=a,y=b;while(b){const t=a%b;a=b;b=t;}const r=/^\s*lcm/i.test(q)?(a?x/a*y:0):a;if(Number.isSafeInteger(r))return String(r);}}
   const temp=q.match(/^\s*(-?\d+(?:\.\d+)?)\s*°?\s*([cfk])\s+(?:to|in)\s+°?\s*([cfk])\s*\??$/i);
@@ -159,7 +159,7 @@ const PAGES = {
     const welcome=h('div',{class:'chat-welcome'},h('h1',{},'How can I help you?'),h('p',{class:'soft'},'Research. Create. Build. Solve.')); chat.append(welcome);
     const publicOK = h('input',{type:'checkbox'});
     const provider=select([['','Auto'],['cloudflare','Cloudflare'],['gemini','Gemini'],['groq','Groq'],['openrouter','OpenRouter']]);
-    const skill=select([['','General'],['writing','Writing / X posts'],['research','Research'],['code','Coding'],['education','Education']]);
+    const skill=select([['','General'],['writing','Writing / X posts'],['research','Research'],['code','Coding'],['education','Education'],['translate','Translation'],['dictionary','Dictionary']]);
     const send = async () => {
       const q = question.value.trim(); if(!q) return;
       question.value=''; welcome.remove();
@@ -170,7 +170,7 @@ const PAGES = {
       if(m){const a=Number(m[1]),b=Number(m[3]),op=m[2];const n=op==='+'?a+b:op==='-'?a-b:op==='*'||op==='×'?a*b:a/b;answer.textContent=Number.isFinite(n)?String(n)+'\nBuilt-in calculator · no AI quota used':'Cannot calculate a finite result.';return;}
       try {
         answer.textContent='Contacting free AI router…';
-        const modes={writing:'Write polished, copy-ready content in the requested language and format. Respect requested Unicode styling and platform length. ',research:'Distinguish verified facts from uncertainty. Do not invent citations or claim browsing. ',code:'Provide complete usable code in fenced blocks and explain testing limits. ',education:'Explain step by step at the requested educational level. '};
+        const modes={translate:'Translate into the requested language, preserve meaning and formatting; ask for target language if missing. ',dictionary:'Explain meaning, pronunciation, part of speech, examples and synonyms; acknowledge uncertainty. ',writing:'Write polished, copy-ready content in the requested language and format. Respect requested Unicode styling and platform length. ',research:'Distinguish verified facts from uncertainty. Do not invent citations or claim browsing. ',code:'Provide complete usable code in fenced blocks and explain testing limits. ',education:'Explain step by step at the requested educational level. '};
         const r=await tool('ai_ask',{prompt:(modes[skill.value]||'')+q,privacy:publicOK.checked?'public':'confidential',tier:'small',...(provider.value?{provider:provider.value}:{})});
         answer.replaceChildren(responseMarkup(r.text||'No text returned'),act('Copy response',async b=>{await navigator.clipboard.writeText(r.text||'');b.textContent='Copied';}),h('p',{class:'soft'},[r.provider,r.model,r.tokens!==undefined?r.tokens+' tokens':''].filter(Boolean).join(' · ')));
       }catch(e){answer.replaceChildren(h('p',{class:'err'},e.message),h('p',{class:'soft'},'For non-sensitive questions, allow public providers and try again. Private prompts are never automatically sent to public providers.'));}
