@@ -100,8 +100,9 @@ const PAGES = {
     const [s, p, o, list] = await Promise.all([tool('status'), tool('provider_list'), api('/api/owner/overview'), tool('task_list', { limit: 100 }), roleList().catch(() => null)]);
     const live = list.tasks.filter((x) => LIVE.includes(x.status) && x.kind !== 'external');
     overview = o;
-    const who = select([['ai_team', t('Expert team, checked')], ['ai_agent', t('One agent, uses less quota')]]);
-    const goal = h('textarea', { rows: 3, 'aria-label': t('Give the AI a task'), placeholder: t('For example: research free hosting options and save a report') });
+    const who = select([['ai_agent', t('One agent, uses less quota')], ['ai_team', t('Expert team, checked')]]);
+    const goal = h('textarea', { rows: 3, class: 'chat-input', 'aria-label': t('Give the AI a task'), placeholder: t('For example: research free hosting options and save a report') });
+    const answer = h('div', { class: 'chat-answer', role: 'status' });
     const w = o.watchdog;
     return [
       h('h1', {}, 'AXIOM'),
@@ -110,11 +111,18 @@ const PAGES = {
       ...o.services.filter((x) => x.problem || (x.connected && x.ends_at && x.ends_at < Date.now() + 3 * 864e5)).map((x) => h('p', { class: 'err' }, x.label + ': ' + (x.problem || t('access ends') + ' ' + when(x.ends_at)) + ' ', h('a', { href: x.page }, t('Open')))),
       o.gateway_approvals > 0 && h('a', { class: 'button wide', href: '/connect/approvals' }, t('Emails waiting for you') + ' (' + o.gateway_approvals + ')'),
       s.approvals_waiting > 0 && h('a', { class: 'button wide', href: '#approvals' }, t('Decide now') + ' (' + s.approvals_waiting + ')'),
-      card(h('h2', {}, t('Give the AI a task')), goal, field(t('Who does it'), who), act(t('Start'), async () => {
+      h('section', { class: 'card chat-composer' }, h('h2', {}, 'What can I help you with?'), goal, field('AI mode', who), act('Send', async () => {
         if (!goal.value.trim()) throw new Error(t('Write what should be done.'));
+        const m = /^\s*(-?\d{1,15})\s*([+*×−-])\s*(-?\d{1,15})\s*$/.exec(goal.value);
+        if (m) {
+          const a = BigInt(m[1]), b = BigInt(m[3]);
+          const result = m[2] === '+' ? a+b : ['*','×'].includes(m[2]) ? a*b : a-b;
+          answer.replaceChildren(h('p', {class:'soft'}, goal.value.trim()), h('h2', {}, result.toString()), h('p', {class:'fine'}, 'Calculated locally · no AI quota used'));
+          return;
+        }
         const r = await tool('task_create', { kind: who.value, title: goal.value.trim().split('\n')[0].slice(0, 100), input: { prompt: goal.value.trim() } });
         location.hash = 'task/' + r.id;
-      }), h('p', { class: 'soft' }, t('It starts within 5 minutes and uses only free AI quota.'))),
+      }), answer, h('p', { class: 'soft' }, 'Tasks run in the background using available free AI quota. Track the result in Tasks.')),
       card(h('h2', {}, t('Working now')), live.length ? liveList(live.slice(0, 6)) : empty(t('Nothing is running. Scheduled work starts by itself.')), live.length > 6 && h('a', { href: '#tasks' }, t('Show all') + ' (' + live.length + ')')),
       card(h('h2', {}, t('Free limits today')), meter(t('Google run time'), s.scheduler.runtime_today_min, s.scheduler.runtime_limit_min, 'min'), ...p.providers.filter((x) => x.enabled).map((x) => meter(x.label, x.used_today.requests, x.daily_requests, t('requests'), x.blocked_until && t('Used up. Returns') + ' ' + when(x.blocked_until))),
         h('a', { href: '#providers' }, t('Manage providers'))),
@@ -144,7 +152,7 @@ const PAGES = {
     const r = await tool('task_list', Object.assign({ limit: 100 }, status ? { status } : {}));
     return [h('h1', {}, t('Tasks')),
       select([['', t('All')]].concat(Object.keys(STATUS).map((k) => [k, t(STATUS[k])])), { 'aria-label': t('Status'), onchange: (e) => { location.hash = 'tasks/' + e.target.value; } }),
-      h('ul', { class: 'list' }, r.tasks.map((x) => h('li', {}, h('a', { href: '#task/' + x.id }, h('b', {}, x.title), h('span', { class: 'soft' }, x.kind + ' · ' + when(x.updated)), badge(x.status))))),
+      h('ul', { class: 'list' }, r.tasks.map((x) => h('li', {}, h('a', { href: '#task/' + x.id }, h('b', {}, x.title), h('span', { class: 'soft' }, x.kind + ' · ' + when(x.updated)), x.status === 'paused' && h('span', { class: 'soft' }, (x.error || 'Paused') + ' · ' + when(x.next_run)), badge(x.status))))),
       !r.tasks.length && empty(t('No tasks here yet.')), h('p', {}, h('a', { href: '#schedules' }, t('Recurring work')))];
   },
   async task(id) {

@@ -53,3 +53,14 @@ Connected apps keep working. Remove any you do not know in "Connect AI apps".
 ## Continue the engineering work
 
 Read [ENGINEERING-CHECKPOINT.md](../ENGINEERING-CHECKPOINT.md), then [DEPLOYMENT.md](DEPLOYMENT.md).
+
+## Offline state recovery (Sovereign integration)
+
+For small state folders, the portable Python runtime can create and restore a local archive without contacting the gateway, Google Drive or an AI provider. From the repository root:
+
+```sh
+python3 -m compute.engine.offline_backup save /path/to/state /separate/backup.xz
+python3 -m compute.engine.offline_backup restore /separate/backup.xz /new/restore-folder SHA256_FROM_SAVE
+```
+
+Keep the printed SHA-256 separately in a trusted location. The archive is compressed, not encrypted; use owner-controlled encrypted storage for private data. Restore requires a new destination and rejects checksum mismatch. Do not archive active writers without first quiescing them. This is state-folder recovery, not a complete system image. Automated component tests passed on PR 47; combined integration and real outage rehearsal remain pending.
