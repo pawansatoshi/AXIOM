@@ -48,3 +48,6 @@ Deliver working code, tests, architecture diagram, schema and migration notes, A
 
 ## 16. First instruction to next coding agent
 Read this mission and existing repository instructions, reconcile conflicts in favor of owner/security constraints, inspect actual implementation, and begin P0 then the highest-priority missing safe component. Reuse existing modules, avoid rebuilding AXIOM from scratch, and leave reproducible evidence. This file does not itself activate an agent, schedule or deployment.
+
+## Companion design specification
+Read [Architecture & Visual Design Blueprint](AUTONOMOUS-INTELLIGENCE-DESIGN.md) before implementing UI or architecture changes. It defines diagrams, mobile and desktop wireframes, design tokens, interaction contracts and acceptance criteria.
