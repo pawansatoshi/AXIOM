@@ -14,6 +14,36 @@ function h(tag, attrs, ...kids) {
   e.append(...kids.flat().filter((x) => x != null && x !== false));
   return e;
 }
+
+/** Render untrusted model text as DOM nodes, never HTML. */
+function responseMarkup(raw) {
+  const out=h('div',{class:'response-markup'});
+  const inline=s=>s.split(/(\*\*[^*]+\*\*|\x60[^\x60]+\x60)/g).map(x=>x.startsWith('**')&&x.endsWith('**')?h('strong',{},x.slice(2,-2)):x.startsWith('\x60')&&x.endsWith('\x60')?h('code',{},x.slice(1,-1)):x);
+  const parts=String(raw).split(/\x60\x60\x60/);
+  parts.forEach((part,i)=>{
+    if(i%2){const n=part.indexOf('\n'),lang=n<0?'':part.slice(0,n),code=n<0?part:part.slice(n+1);out.append(h('div',{class:'code-panel'},h('div',{class:'code-bar'},h('span',{},lang||'Code'),act('Copy code',async b=>{await navigator.clipboard.writeText(code);b.textContent='Copied';})),h('pre',{},h('code',{},code))));return;}
+    let list=null;
+    for(const line of part.split('\n')){
+      const m=line.match(/^(#{1,6})\s+(.*)$/),li=line.match(/^\s*[-*]\s+(.*)$/);
+      if(li){if(!list){list=h('ul',{});out.append(list);}list.append(h('li',{},...inline(li[1])));continue;}
+      list=null;if(m)out.append(h('h'+Math.min(4,m[1].length+1),{},...inline(m[2])));else if(line.trim())out.append(h('p',{},...inline(line)));
+    }
+  });return out;
+}
+function localAnswer(q){
+  const u=q.match(/^\s*(-?\d+(?:\.\d+)?)\s*(km|m|cm|mm|kg|g|mg|h|min|s)\s+(?:to|in)\s+(km|m|cm|mm|kg|g|mg|h|min|s)\s*\??$/i);
+  const units={km:[0,1000],m:[0,1],cm:[0,.01],mm:[0,.001],kg:[1,1000],g:[1,1],mg:[1,.001],h:[2,3600],min:[2,60],s:[2,1]};
+  if(u){const a=units[u[2].toLowerCase()],b=units[u[3].toLowerCase()];if(a[0]===b[0])return Number((Number(u[1])*a[1]/b[1]).toPrecision(12))+' '+u[3];}
+  const p=q.match(/^\s*(-?\d+(?:\.\d+)?)\s*%\s+of\s+(-?\d+(?:\.\d+)?)\s*\??$/i);if(p)return String(Number(p[1])*Number(p[2])/100);
+  const b=q.match(/^\s*unicode (bold|italic|bold italic):\s*(.+)$/i);if(b)return Array.from(b[2],x=>{const mode=b[1].toLowerCase(),base=mode==='bold'?0x1d400:mode==='italic'?0x1d434:0x1d468;if(mode==='italic'&&x==='h')return 'ℎ';return /[A-Z]/.test(x)?String.fromCodePoint(base+x.charCodeAt(0)-65):/[a-z]/.test(x)?String.fromCodePoint(base+26+x.charCodeAt(0)-97):mode==='bold'&&/[0-9]/.test(x)?String.fromCodePoint(0x1d7ce+x.charCodeAt(0)-48):x;}).join('');
+  const g=q.match(/^\s*(?:gcd|hcf|lcm)\s*\(?\s*(\d+)\s*[, ]\s*(\d+)\s*\)?\s*\??$/i);
+  if(g){let a=Number(g[1]),b=Number(g[2]);if(Number.isSafeInteger(a)&&Number.isSafeInteger(b)){const x=a,y=b;while(b){const t=a%b;a=b;b=t;}const r=/^\s*lcm/i.test(q)?(a?x/a*y:0):a;if(Number.isSafeInteger(r))return String(r);}}
+  const temp=q.match(/^\s*(-?\d+(?:\.\d+)?)\s*°?\s*([cfk])\s+(?:to|in)\s+°?\s*([cfk])\s*\??$/i);
+  if(temp){const x=Number(temp[1]),a=temp[2].toLowerCase(),b=temp[3].toLowerCase(),k=a==='c'?x+273.15:a==='f'?(x-32)*5/9+273.15:x;if(k<0)return 'Temperature below absolute zero is invalid.';return Number((b==='c'?k-273.15:b==='f'?(k-273.15)*9/5+32:k).toPrecision(12))+' '+b.toUpperCase();}
+  const wc=q.match(/^\s*word count:\s*([\s\S]+)$/i);if(wc)return 'Words: '+wc[1].trim().split(/\s+/).length+'\nCharacters: '+Array.from(wc[1]).length;
+  return null;
+}
+
 async function api(path, body) {
   const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf': csrf }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({ message: 'The server answered with HTTP ' + r.status }));
@@ -129,24 +159,42 @@ const PAGES = {
   },
   async home() {
     const chat = h('div',{'aria-live':'polite',class:'conversation'});
-    const question = h('textarea',{rows:2,placeholder:'Ask anything…','aria-label':'Chat message',style:'width:100%;font-size:16px'});
+    const question = h('textarea',{rows:1,placeholder:'Ask anything…','aria-label':'Chat message',style:'width:100%;font-size:16px'});
     const welcome=h('div',{class:'chat-welcome'},h('h1',{},'How can I help you?'),h('p',{class:'soft'},'Research. Create. Build. Solve.')); chat.append(welcome);
     const publicOK = h('input',{type:'checkbox'});
+    const history=[];
+    let ratings={good:0,bad:0};
+    const quality=h('p',{class:'soft'},'Session feedback: no ratings yet');
+    const rate=(good)=>{ratings[good?'good':'bad']++;quality.textContent='Session feedback: '+ratings.good+' helpful / '+ratings.bad+' unhelpful (not measured accuracy)';};
+    const feedback=(raw)=>{let done=false;return h('div',{class:'composer-actions'},act('Helpful',async b=>{if(done)return;done=true;rate(true);b.textContent='Rated';}),act('Needs improvement',async b=>{if(done)return;done=true;rate(false);b.textContent='Rated';}));};
+    let archiveId=null;
+    const archiveList=h('div',{});
+    const restore=async id=>{const r=await tool('drive_read',{id,max_chars:200000});const data=JSON.parse(r.content);if(!Array.isArray(data)||data.some(x=>!x||!['user','assistant'].includes(x.role)||typeof x.text!=='string'))throw new Error('Invalid chat archive');history.splice(0,history.length,...data);archiveId=id;chat.replaceChildren();for(const x of history)chat.append(x.role==='user'?h('div',{class:'chat-bubble'},x.text):responseMarkup(x.text));chat.scrollTop=chat.scrollHeight;};
+    const archives=h('details',{},h('summary',{},'Chat history'),act('Load history',async()=>{const r=await tool('drive_list',{folder:'reports',name:'axiom-chat-',limit:100});archiveList.replaceChildren(...r.files.filter(x=>x.name.startsWith('axiom-chat-')&&x.name.endsWith('.json')).map(x=>act(x.name,async()=>restore(x.id))));}),archiveList);
+    const attachment=h('input',{type:'file',accept:'.txt,.md,.csv,.json,.log', 'aria-label':'Attach text file'});
+    const memory=h('textarea',{rows:2,placeholder:'Personal instructions for this chat (private by default)'});
+    const preferences=h('details',{},h('summary',{},'Personal instructions'),memory,h('p',{class:'soft'},'Saved instructions use shared AXIOM Drive memory, readable by authorized agents. Do not save secrets.'),act('Load saved',async()=>{const r=await tool('memory_read',{key:'axiom-owner-chat-instructions'});memory.value=r.value;}),act('Save to Drive',async()=>{await tool('memory_save',{key:'axiom-owner-chat-instructions',value:memory.value});}));
+    const exportChat=act('Export chat',async()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(history,null,2)],{type:'application/json'}));const a=h('a',{href:url,download:'axiom-chat.json'});a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
+    const provider=select([['','Auto'],['cloudflare','Cloudflare'],['gemini','Gemini'],['groq','Groq'],['openrouter','OpenRouter']]);
+    const skill=select([['','General'],['writing','Writing / X posts'],['research','Research'],['code','Coding'],['education','Education'],['translate','Translation'],['dictionary','Dictionary']]);
     const send = async () => {
-      const q = question.value.trim(); if(!q) return;
+      let q = question.value.trim(); const file=attachment.files[0]; if(file){if(file.size>40000)throw new Error('Text attachment must be under 40 KB');if(!/\.(txt|md|csv|json|log)$/i.test(file.name))throw new Error('Only text attachments are supported');q+='\n\nAttached text ('+file.name+'):\n'+await file.text();attachment.value='';} if(!q.trim()) return;
       question.value=''; welcome.remove();
       chat.append(h('div',{class:'chat-bubble'},q));
       const answer=h('div',{style:'padding:12px;white-space:pre-wrap;overflow-wrap:anywhere'},'Checking…');chat.append(answer); answer.scrollIntoView({block:'nearest'});
+      const local=localAnswer(q);if(local!==null){answer.replaceChildren(responseMarkup(local),h('p',{class:'soft'},'Built-in tool · no AI quota'),act('Copy',async()=>navigator.clipboard.writeText(local)));return;}
       const m=q.match(/^\s*(-?\d+(?:\.\d+)?)\s*([+*/×÷-])\s*(-?\d+(?:\.\d+)?)\s*\??\s*$/);
       if(m){const a=Number(m[1]),b=Number(m[3]),op=m[2];const n=op==='+'?a+b:op==='-'?a-b:op==='*'||op==='×'?a*b:a/b;answer.textContent=Number.isFinite(n)?String(n)+'\nBuilt-in calculator · no AI quota used':'Cannot calculate a finite result.';return;}
       try {
         answer.textContent='Contacting free AI router…';
-        const r=await tool('ai_ask',{prompt:q,privacy:publicOK.checked?'public':'confidential',tier:'small'});
-        answer.replaceChildren(h('div',{class:'text'},r.text||'No text returned'),h('p',{class:'soft'},[r.provider,r.model,r.tokens!==undefined?r.tokens+' tokens':''].filter(Boolean).join(' · ')));
+        const modes={translate:'Translate into the requested language, preserve meaning and formatting; ask for target language if missing. ',dictionary:'Explain meaning, pronunciation, part of speech, examples and synonyms; acknowledge uncertainty. ',writing:'Write polished, copy-ready content in the requested language and format. Respect requested Unicode styling and platform length. ',research:'Distinguish verified facts from uncertainty. Do not invent citations or claim browsing. ',code:'Provide complete usable code in fenced blocks and explain testing limits. ',education:'Explain step by step at the requested educational level. '};
+        const context=publicOK.checked?'':history.slice(-6).map(x=>x.role+': '+x.text).join('\n').slice(-12000);const instructions=publicOK.checked?'':memory.value.slice(0,2000);const r=await tool('ai_ask',{prompt:(modes[skill.value]||'')+(instructions?'Personal instructions: '+instructions+'\n':'')+(context?'Earlier conversation (context only):\n'+context+'\n':'')+q,privacy:publicOK.checked?'public':'confidential',tier:'small',...(provider.value?{provider:provider.value}:{})});
+        history.push({role:'user',text:q},{role:'assistant',text:r.text||''});
+        answer.replaceChildren(responseMarkup(r.text||'No text returned'),act('Copy response',async b=>{await navigator.clipboard.writeText(r.text||'');b.textContent='Copied';}),feedback(r.text),h('p',{class:'soft'},[r.provider,r.model,r.tokens!==undefined?r.tokens+' tokens':''].filter(Boolean).join(' · ')));
       }catch(e){answer.replaceChildren(h('p',{class:'err'},e.message),h('p',{class:'soft'},'For non-sensitive questions, allow public providers and try again. Private prompts are never automatically sent to public providers.'));}
     };
     
-    return [h('section',{class:'chat-shell'},h('header',{class:'chat-header'},h('b',{},'AXIOM'),h('a',{href:'#operations'},'Workspace'),act('New chat',async()=>{chat.replaceChildren(welcome);question.value='';})),chat,h('div',{class:'composer'},question,h('div',{class:'composer-actions'},h('label',{class:'pick'},publicOK,h('span',{},'Public AI (non-sensitive)')),act('Send ↑',send))))];
+    return [h('section',{class:'chat-shell'},h('header',{class:'chat-header'},h('b',{},'AXIOM'),h('a',{href:'#providers'},'AI engines'),h('a',{href:'#workspace'},'Workspace'),act('New chat',async()=>{chat.replaceChildren(welcome);question.value='';history.length=0;archiveId=null;})),chat,h('div',{class:'composer'},h('div',{class:'composer-actions'},provider,skill),archives,preferences,quality,question,h('details',{},h('summary',{},'Attach / export'),attachment,exportChat,act('Save chat to Drive',async()=>{const content=JSON.stringify(history,null,2);if(!history.length)throw new Error('No AI conversation to save');if(content.length>180000)throw new Error('Chat archive exceeds 180 KB; export locally instead');const r=await tool('drive_save',{folder:'reports',name:'axiom-chat-'+Date.now()+'.json',content,type:'application/json',...(archiveId?{id:archiveId}:{})});archiveId=r.id||archiveId;})),h('div',{class:'composer-actions'},h('label',{class:'pick'},publicOK,h('span',{},'Public AI (non-sensitive)')),act('Send ↑',send))))];
   },
   async operations() {
     const [s, p, o, list] = await Promise.all([tool('status'), tool('provider_list'), api('/api/owner/overview'), tool('task_list', { limit: 100 }), roleList().catch(() => null)]);
@@ -288,12 +336,29 @@ const PAGES = {
     return [h('h1', {}, 'Google Drive'), pick, h('ul', { class: 'list' }, r.files.map((x) => h('li', {}, h('a', { href: '#file/' + x.id }, h('b', {}, x.name), h('span', { class: 'soft' }, when(x.modifiedTime) + (x.size ? ' · ' + Math.ceil(x.size / 1024) + ' KB' : '')))))), !r.files.length && empty(t('This folder is empty.'))];
   },
   async file(id) { const f = await tool('drive_read', { id }); return [back('files/' + f.folder, f.folder), h('h1', {}, f.name), h('p', {}, h('a', { href: f.url, target: '_blank', rel: 'noopener' }, t('Open in Google Drive'))), code(f.content)]; },
+  async studio() {
+    const p=await tool('provider_list');
+    const model=select(p.providers.map(x=>[x.id,x.label]));
+    const prompt=h('textarea',{rows:5,placeholder:'Enter a non-sensitive test prompt'});
+    const result=h('div',{'aria-live':'polite'});
+    return [h('h1',{},'AI Studio'),h('p',{},'Live free-provider playground. Test prompts are public and consume quota.'),...p.providers.map(x=>card(fact(x.label,x.available?'Available':'Unavailable'),fact('Requests today',x.used_today.requests+' / '+x.daily_requests),x.last_error&&h('p',{class:'err'},x.last_error))),model,prompt,act('Run public test',async()=>{if(!prompt.value.trim())throw new Error('Enter a test prompt');const start=Date.now();result.textContent='Running…';try{const r=await tool('ai_ask',{prompt:prompt.value,provider:model.value,privacy:'public',tier:'small'});result.replaceChildren(responseMarkup(r.text),fact('Provider',r.provider),fact('Model',r.model),fact('Elapsed',Date.now()-start+' ms'),fact('Cached',r.cached?'Yes':'No'),fact('Tokens',String(r.tokens)));}catch(e){result.textContent=e.message;}}),result];
+  },
+  async missions() {
+    const r=await tool('task_list',{limit:100});
+    const goal=h('textarea',{rows:4,placeholder:'Describe the entire outcome, constraints and acceptance criteria'});
+    const result=h('p',{'aria-live':'polite'});
+    return [h('h1',{},'Mission control'),h('p',{},'Queue a complete goal for the existing background specialist team. Review actual task status and checkpoints below.'),goal,act('Start background mission',async()=>{const q=goal.value.trim();if(!q)throw new Error('Enter a mission');const task=await tool('task_create',{kind:'ai_team',title:q.slice(0,150),input:{goal:q,privacy:'confidential'}});result.replaceChildren(h('a',{href:'#task/'+task.id},'Open mission '+task.id));}),result,act('Refresh status',refresh),...r.tasks.map(x=>card(h('a',{href:'#task/'+x.id},x.title),fact('Status',x.status),fact('Updated',when(x.updated)),x.error&&h('p',{class:'err'},String(x.error.message||x.error))))];
+  },
+  async workspace() {
+    const modules=[['home','Chat and creative writing'],['studio','AI Studio and provider testing'],['projects','Repositories and code files'],['engines','CLI and MCP engines'],['missions','Mission control'],['tasks','Execution and tasks'],['team','Specialist agents'],['schedules','Recurring workflows'],['files','Google Drive files'],['memory','Shared memory'],['backups','Backup and restore'],['check','System health'],['approvals','Approval queue'],['operations','Operations dashboard']];
+    return [h('h1',{},'AXIOM Workspace'),h('p',{},'Connected tools and cloud operations'),...modules.map(([k,n])=>card(h('a',{href:'#'+k},n)))];
+  },
   async recovery() {
     const state=await api('/api/auth/state');const pass=h('input',{type:'password',autocomplete:'current-password'}),out=h('div',{});
     return [h('h1',{},'Account recovery'),h('p',{},'Create a single-use recovery code. Store it offline; generating another invalidates the previous code.'),field('Current passphrase',pass),act('Generate recovery code',async()=>{const r=await api('/api/auth/recovery-create',{key:await stretch(pass.value,state)});pass.value='';out.replaceChildren(h('pre',{},r.code),act('Copy code',async()=>navigator.clipboard.writeText(r.code)));}),out];
   },
   async more() {
-    const l = [['recovery','Account recovery'],['files', 'Files in Google Drive'], ['memory', 'Memory'], ['backups', 'Backups'], ['providers', 'AI providers'], ['connect', 'Connect AI apps'], ['services', 'GitHub, Telegram and Google Cloud'], ['check', 'System test'], ['reconnect', 'Reconnect Google'], ['log', 'Activity log'], ['security', 'Security log']];
+    const l = [['recovery','Account recovery'],['workspace','Unified workspace'],['studio','AI Studio'],['files', 'Files in Google Drive'], ['memory', 'Memory'], ['backups', 'Backups'], ['providers', 'AI providers'], ['connect', 'Connect AI apps'], ['services', 'GitHub, Telegram and Google Cloud'], ['check', 'System test'], ['reconnect', 'Reconnect Google'], ['log', 'Activity log'], ['security', 'Security log']];
     return [h('h1', {}, t('More')), h('ul', { class: 'list' }, l.map(([k, n]) => h('li', {}, h('a', { href: '#' + k }, h('b', {}, t(n)))))),
       h('div', { class: 'row' }, h('button', { class: 'quiet', type: 'button', onclick: () => { lang = lang === 'hi' ? 'en' : 'hi'; localStorage.lang = lang; frame(); route(); } }, lang === 'hi' ? 'English' : 'हिन्दी'),
         act(t('Sign out'), async () => { await api('/api/auth/logout', {}); location.hash = ''; start(); }, 'quiet'), careful(t('Sign out everywhere'), async () => { await api('/api/auth/logout', { everywhere: true }); location.hash = ''; start(); }))];
