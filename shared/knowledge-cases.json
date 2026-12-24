@@ -1,0 +1,991 @@
+{
+ "about": "Questions with the exact answer shared/knowledge.js must give (engine and answer), or null where it must not answer. Every non-null answer was checked against independent oracles (sympy 1.x, periodictable 2.1.0, Python fractions, statistics, math and datetime) on 2026-12-24.",
+ "solve": [
+  {
+   "q": "4*888",
+   "engine": "arithmetic",
+   "answer": "3552"
+  },
+  {
+   "q": "(2+3)/7",
+   "engine": "arithmetic",
+   "answer": "5/7 ≈ 0.7142857143"
+  },
+  {
+   "q": "1/3+1/6",
+   "engine": "arithmetic",
+   "answer": "1/2 = 0.5"
+  },
+  {
+   "q": "0.1+0.2",
+   "engine": "arithmetic",
+   "answer": "0.3"
+  },
+  {
+   "q": "15% of 200",
+   "engine": "arithmetic",
+   "answer": "30"
+  },
+  {
+   "q": "sqrt(50)",
+   "engine": "arithmetic",
+   "answer": "5√2 ≈ 7.071067812"
+  },
+  {
+   "q": "sqrt(144)",
+   "engine": "arithmetic",
+   "answer": "12"
+  },
+  {
+   "q": "sin(30°)",
+   "engine": "arithmetic",
+   "answer": "0.5"
+  },
+  {
+   "q": "cos(60°)",
+   "engine": "arithmetic",
+   "answer": "0.5"
+  },
+  {
+   "q": "tan(45°)",
+   "engine": "arithmetic",
+   "answer": "1"
+  },
+  {
+   "q": "cos(pi)",
+   "engine": "arithmetic",
+   "answer": "-1"
+  },
+  {
+   "q": "2^10",
+   "engine": "arithmetic",
+   "answer": "1024"
+  },
+  {
+   "q": "2^-3",
+   "engine": "arithmetic",
+   "answer": "0.125"
+  },
+  {
+   "q": "(-8)^(1/3)",
+   "engine": "arithmetic",
+   "answer": "-2"
+  },
+  {
+   "q": "10!",
+   "engine": "arithmetic",
+   "answer": "3628800"
+  },
+  {
+   "q": "log(1000)",
+   "engine": "arithmetic",
+   "answer": "3"
+  },
+  {
+   "q": "ln(1)",
+   "engine": "arithmetic",
+   "answer": "0"
+  },
+  {
+   "q": "-2^2",
+   "engine": "arithmetic",
+   "answer": "-4"
+  },
+  {
+   "q": "3.5*4.2",
+   "engine": "arithmetic",
+   "answer": "14.7"
+  },
+  {
+   "q": "1e3 + 1",
+   "engine": "arithmetic",
+   "answer": "1001"
+  },
+  {
+   "q": "2 + 3 * 4",
+   "engine": "arithmetic",
+   "answer": "14"
+  },
+  {
+   "q": "(1+2)*(3+4)/7",
+   "engine": "arithmetic",
+   "answer": "3"
+  },
+  {
+   "q": "20!",
+   "engine": "arithmetic",
+   "answer": "2432902008176640000"
+  },
+  {
+   "q": "sqrt(2)",
+   "engine": "arithmetic",
+   "answer": "√2 ≈ 1.414213562"
+  },
+  {
+   "q": "Calculate 4 x 888",
+   "engine": "arithmetic",
+   "answer": "3552"
+  },
+  {
+   "q": "what is 12 times 12",
+   "engine": "arithmetic",
+   "answer": "144"
+  },
+  {
+   "q": "5 squared",
+   "engine": "arithmetic",
+   "answer": "25"
+  },
+  {
+   "q": "square root of 81",
+   "engine": "arithmetic",
+   "answer": "9"
+  },
+  {
+   "q": "200 का 15 प्रतिशत",
+   "engine": "arithmetic",
+   "answer": "30"
+  },
+  {
+   "q": "49 का वर्गमूल",
+   "engine": "arithmetic",
+   "answer": "7"
+  },
+  {
+   "q": "solve 2x+3=7",
+   "engine": "algebra",
+   "answer": "x = 2"
+  },
+  {
+   "q": "x^2-5x+6=0",
+   "engine": "algebra",
+   "answer": "x = 2, x = 3"
+  },
+  {
+   "q": "solve x^2+x+1=0",
+   "engine": "algebra",
+   "answer": "x = -1/2 ± √3i/2"
+  },
+  {
+   "q": "solve x^2-2=0",
+   "engine": "algebra",
+   "answer": "x = ±√2"
+  },
+  {
+   "q": "solve 4x^2-4x+1=0",
+   "engine": "algebra",
+   "answer": "x = 1/2 (double root)"
+  },
+  {
+   "q": "solve x+y=3, x-y=1",
+   "engine": "algebra",
+   "answer": "x = 2, y = 1"
+  },
+  {
+   "q": "solve x+y+z=6, x-y=0, 2x+z=5",
+   "engine": "algebra",
+   "answer": "No solution: the equations are inconsistent."
+  },
+  {
+   "q": "x^3-6x^2+11x-6=0",
+   "engine": "algebra",
+   "answer": "x = 1, x = 2, x = 3"
+  },
+  {
+   "q": "solve x^4 - 5x^2 + 4 = 0",
+   "engine": "algebra",
+   "answer": "x = -2, x = -1, x = 1, x = 2"
+  },
+  {
+   "q": "find x if 3x - 7 = 11",
+   "engine": "algebra",
+   "answer": "x = 6"
+  },
+  {
+   "q": "solve 2x+1=2x+3",
+   "engine": "algebra",
+   "answer": "No solution: the equation reduces to -2 = 0."
+  },
+  {
+   "q": "solve for x: a*x + b = c",
+   "engine": "algebra",
+   "answer": "x = (-b + c)/a"
+  },
+  {
+   "q": "solve x+y=2, 2x+2y=4",
+   "engine": "algebra",
+   "answer": "Infinitely many solutions: the equations are dependent."
+  },
+  {
+   "q": "solve x+y=2, x+y=3",
+   "engine": "algebra",
+   "answer": "No solution: the equations are inconsistent."
+  },
+  {
+   "q": "factor x^2-5x+6",
+   "engine": "algebra",
+   "answer": "x^2 - 5x + 6 = (x - 2)(x - 3)"
+  },
+  {
+   "q": "factor 2x^2+x-1",
+   "engine": "algebra",
+   "answer": "2x^2 + x - 1 = (x + 1)(2x - 1)"
+  },
+  {
+   "q": "solve 3(x-1) = 2(x+4)",
+   "engine": "algebra",
+   "answer": "x = 11"
+  },
+  {
+   "q": "solve x/2 + 1 = 4",
+   "engine": "algebra",
+   "answer": "x = 6"
+  },
+  {
+   "q": "derivative of x^3+2x",
+   "engine": "calculus",
+   "answer": "3x^2 + 2"
+  },
+  {
+   "q": "d/dx x^5",
+   "engine": "calculus",
+   "answer": "5x^4"
+  },
+  {
+   "q": "second derivative of x^4",
+   "engine": "calculus",
+   "answer": "12x^2"
+  },
+  {
+   "q": "differentiate 3x^2 - 7x + 2",
+   "engine": "calculus",
+   "answer": "6x - 7"
+  },
+  {
+   "q": "integrate x^2 from 0 to 3",
+   "engine": "calculus",
+   "answer": "9"
+  },
+  {
+   "q": "integral of 3x^2 + 2x dx",
+   "engine": "calculus",
+   "answer": "x^3 + x^2 + C"
+  },
+  {
+   "q": "integrate 2x+1 from 1 to 4",
+   "engine": "calculus",
+   "answer": "18"
+  },
+  {
+   "q": "derivative of (x+1)^3",
+   "engine": "calculus",
+   "answer": "3x^2 + 6x + 3"
+  },
+  {
+   "q": "determinant of [[1,2],[3,4]]",
+   "engine": "matrices",
+   "answer": "-2"
+  },
+  {
+   "q": "det [[2,0,1],[1,3,2],[1,1,1]]",
+   "engine": "matrices",
+   "answer": "0"
+  },
+  {
+   "q": "inverse of [[1,2],[3,4]]",
+   "engine": "matrices",
+   "answer": "[[-2, 1], [3/2, -1/2]]"
+  },
+  {
+   "q": "inverse of [[1,2],[2,4]]",
+   "engine": "matrices",
+   "answer": "No inverse: the matrix is singular (determinant 0)."
+  },
+  {
+   "q": "eigenvalues of [[2,1],[1,2]]",
+   "engine": "matrices",
+   "answer": "λ = 1, λ = 3"
+  },
+  {
+   "q": "rank of [[1,2],[2,4]]",
+   "engine": "matrices",
+   "answer": "1"
+  },
+  {
+   "q": "[[1,2],[3,4]] * [[5,6],[7,8]]",
+   "engine": "matrices",
+   "answer": "[[19, 22], [43, 50]]"
+  },
+  {
+   "q": "transpose of [[1,2,3],[4,5,6]]",
+   "engine": "matrices",
+   "answer": "[[1, 4], [2, 5], [3, 6]]"
+  },
+  {
+   "q": "[[1,2],[3,4]] + [[1,1],[1,1]]",
+   "engine": "matrices",
+   "answer": "[[2, 3], [4, 5]]"
+  },
+  {
+   "q": "trace of [[1,2],[3,4]]",
+   "engine": "matrices",
+   "answer": "5"
+  },
+  {
+   "q": "mean of 1,2,3,4",
+   "engine": "statistics",
+   "answer": "2.5"
+  },
+  {
+   "q": "average of 10, 20, 30",
+   "engine": "statistics",
+   "answer": "20"
+  },
+  {
+   "q": "median of 3, 1, 4, 1, 5",
+   "engine": "statistics",
+   "answer": "3"
+  },
+  {
+   "q": "mode of 1,1,2,3",
+   "engine": "statistics",
+   "answer": "1"
+  },
+  {
+   "q": "range of 4, 9, 2",
+   "engine": "statistics",
+   "answer": "7"
+  },
+  {
+   "q": "sum of 1.5, 2.5, 3",
+   "engine": "statistics",
+   "answer": "7"
+  },
+  {
+   "q": "variance of 1, 2, 3, 4",
+   "engine": "statistics",
+   "answer": "population variance = 1.25, sample variance = 1.666666667 (exactly 5/3)"
+  },
+  {
+   "q": "sample variance of 2, 4, 4, 4, 5, 5, 7, 9",
+   "engine": "statistics",
+   "answer": "4.571428571 (exactly 32/7)"
+  },
+  {
+   "q": "standard deviation of 2,4,4,4,5,5,7,9",
+   "engine": "statistics",
+   "answer": "population SD = 2, sample SD = 2.138089935"
+  },
+  {
+   "q": "population standard deviation of 1, 2, 3, 4",
+   "engine": "statistics",
+   "answer": "1.118033989"
+  },
+  {
+   "q": "5 choose 2",
+   "engine": "combinatorics",
+   "answer": "10"
+  },
+  {
+   "q": "C(10,3)",
+   "engine": "combinatorics",
+   "answer": "120"
+  },
+  {
+   "q": "10P3",
+   "engine": "combinatorics",
+   "answer": "720"
+  },
+  {
+   "q": "nCr(52,5)",
+   "engine": "combinatorics",
+   "answer": "2598960"
+  },
+  {
+   "q": "probability of exactly 3 heads in 5 tosses",
+   "engine": "probability",
+   "answer": "5/16 = 0.3125"
+  },
+  {
+   "q": "probability of at least 1 sixes in 4 rolls",
+   "engine": "probability",
+   "answer": "671/1296 ≈ 0.5177469136"
+  },
+  {
+   "q": "probability of rolling a sum of 7 with 2 dice",
+   "engine": "probability",
+   "answer": "1/6 ≈ 0.1666666667"
+  },
+  {
+   "q": "probability of exactly 2 successes in 6 trials with p = 0.3",
+   "engine": "probability",
+   "answer": "64827/200000 = 0.324135"
+  },
+  {
+   "q": "is 97 prime",
+   "engine": "number-theory",
+   "answer": "97 is prime."
+  },
+  {
+   "q": "is 91 prime",
+   "engine": "number-theory",
+   "answer": "91 is not prime (7 × 13)."
+  },
+  {
+   "q": "is 1000000007 prime",
+   "engine": "number-theory",
+   "answer": "1000000007 is prime."
+  },
+  {
+   "q": "prime factorization of 360",
+   "engine": "number-theory",
+   "answer": "360 = 2^3 × 3^2 × 5"
+  },
+  {
+   "q": "factorize 9973",
+   "engine": "number-theory",
+   "answer": "9973 is prime."
+  },
+  {
+   "q": "gcd of 12 and 18",
+   "engine": "number-theory",
+   "answer": "6"
+  },
+  {
+   "q": "hcf of 48, 180",
+   "engine": "number-theory",
+   "answer": "12"
+  },
+  {
+   "q": "lcm of 4, 6 and 10",
+   "engine": "number-theory",
+   "answer": "60"
+  },
+  {
+   "q": "divisors of 28",
+   "engine": "number-theory",
+   "answer": "1, 2, 4, 7, 14, 28"
+  },
+  {
+   "q": "17 mod 5",
+   "engine": "number-theory",
+   "answer": "2"
+  },
+  {
+   "q": "remainder when 100 is divided by 7",
+   "engine": "number-theory",
+   "answer": "2"
+  },
+  {
+   "q": "is 2028 a leap year",
+   "engine": "dates",
+   "answer": "2028 is a leap year."
+  },
+  {
+   "q": "is 1900 a leap year",
+   "engine": "dates",
+   "answer": "1900 is not a leap year."
+  },
+  {
+   "q": "percentage change from 50 to 65",
+   "engine": "arithmetic",
+   "answer": "30%"
+  },
+  {
+   "q": "30 is what percent of 200",
+   "engine": "arithmetic",
+   "answer": "15%"
+  },
+  {
+   "q": "increase 200 by 15%",
+   "engine": "arithmetic",
+   "answer": "230"
+  },
+  {
+   "q": "decrease 80 by 25%",
+   "engine": "arithmetic",
+   "answer": "60"
+  },
+  {
+   "q": "convert 5 km to miles",
+   "engine": "units",
+   "answer": "3.106855961 (exactly 78125/25146) miles"
+  },
+  {
+   "q": "36 km/h to m/s",
+   "engine": "units",
+   "answer": "10 m/s"
+  },
+  {
+   "q": "100 F to C",
+   "engine": "units",
+   "answer": "37.77777778 (exactly 340/9) °C"
+  },
+  {
+   "q": "0 C to F",
+   "engine": "units",
+   "answer": "32 °F"
+  },
+  {
+   "q": "300 K to C",
+   "engine": "units",
+   "answer": "26.85 °C"
+  },
+  {
+   "q": "how many cm in 3 m",
+   "engine": "units",
+   "answer": "300 cm"
+  },
+  {
+   "q": "1 GB to MB",
+   "engine": "units",
+   "answer": "1000 MB"
+  },
+  {
+   "q": "1 kWh to J",
+   "engine": "units",
+   "answer": "3600000 J"
+  },
+  {
+   "q": "60 mph in km/h",
+   "engine": "units",
+   "answer": "96.56064 km/h"
+  },
+  {
+   "q": "1 atm to psi",
+   "engine": "units",
+   "answer": "14.69594878 psi"
+  },
+  {
+   "q": "2 square meters to square feet",
+   "engine": "units",
+   "answer": "21.52782083 (exactly 3125000/145161) square feet"
+  },
+  {
+   "q": "10 kg to pounds",
+   "engine": "units",
+   "answer": "22.04622622 pounds"
+  },
+  {
+   "q": "1 gallon to liters",
+   "engine": "units",
+   "answer": "3.785411784 liters"
+  },
+  {
+   "q": "1 light year to km",
+   "engine": "units",
+   "answer": "9460730472580.8 km"
+  },
+  {
+   "q": "1 year in seconds",
+   "engine": "units",
+   "answer": "31557600 seconds"
+  },
+  {
+   "q": "500 g to kg",
+   "engine": "units",
+   "answer": "0.5 kg"
+  },
+  {
+   "q": "3 hours to minutes",
+   "engine": "units",
+   "answer": "180 minutes"
+  },
+  {
+   "q": "1 mile to feet",
+   "engine": "units",
+   "answer": "5280 feet"
+  },
+  {
+   "q": "1 inch to cm",
+   "engine": "units",
+   "answer": "2.54 cm"
+  },
+  {
+   "q": "100 kPa to bar",
+   "engine": "units",
+   "answer": "1 bar"
+  },
+  {
+   "q": "kinetic energy of a 2 kg ball moving at 3 m/s",
+   "engine": "physics",
+   "answer": "9 J"
+  },
+  {
+   "q": "weight of 70 kg",
+   "engine": "physics",
+   "answer": "686.4655 N"
+  },
+  {
+   "q": "force on 5 kg with acceleration 2 m/s^2",
+   "engine": "physics",
+   "answer": "10 N"
+  },
+  {
+   "q": "potential energy of 10 kg at 5 m",
+   "engine": "physics",
+   "answer": "490.3325 J"
+  },
+  {
+   "q": "power of 100 J in 5 s",
+   "engine": "physics",
+   "answer": "20 W"
+  },
+  {
+   "q": "momentum of 3 kg at 4 m/s",
+   "engine": "physics",
+   "answer": "12 kg·m/s"
+  },
+  {
+   "q": "time to travel 100 km at 50 km/h",
+   "engine": "physics",
+   "answer": "7200 s"
+  },
+  {
+   "q": "current through 10 ohm at 5 V",
+   "engine": "physics",
+   "answer": "0.5 A"
+  },
+  {
+   "q": "density of 10 kg in 2 m^3",
+   "engine": "physics",
+   "answer": "5 kg/m³"
+  },
+  {
+   "q": "pressure of 100 N on 4 m^2",
+   "engine": "physics",
+   "answer": "25 Pa"
+  },
+  {
+   "q": "energy of a photon with wavelength 500 nm",
+   "engine": "physics",
+   "answer": "≈ 3.972891714×10^-19 J"
+  },
+  {
+   "q": "speed of light",
+   "engine": "constants",
+   "answer": "299792458 m/s"
+  },
+  {
+   "q": "planck constant",
+   "engine": "constants",
+   "answer": "6.62607015×10^-34 J·s"
+  },
+  {
+   "q": "avogadro number",
+   "engine": "constants",
+   "answer": "6.02214076×10^23 mol⁻¹"
+  },
+  {
+   "q": "boltzmann constant",
+   "engine": "constants",
+   "answer": "1.380649×10^-23 J/K"
+  },
+  {
+   "q": "acceleration due to gravity",
+   "engine": "constants",
+   "answer": "9.80665 m/s²"
+  },
+  {
+   "q": "gas constant",
+   "engine": "constants",
+   "answer": "8.31446261815324 J/(mol·K)"
+  },
+  {
+   "q": "electron mass",
+   "engine": "constants",
+   "answer": "9.1093837139×10^-31 kg"
+  },
+  {
+   "q": "molar mass of H2O",
+   "engine": "chemistry",
+   "answer": "18.015 g/mol"
+  },
+  {
+   "q": "molar mass of CuSO4·5H2O",
+   "engine": "chemistry",
+   "answer": "249.677 g/mol"
+  },
+  {
+   "q": "molar mass of Ca(OH)2",
+   "engine": "chemistry",
+   "answer": "74.092 g/mol"
+  },
+  {
+   "q": "molar mass of C6H12O6",
+   "engine": "chemistry",
+   "answer": "180.156 g/mol"
+  },
+  {
+   "q": "molecular weight of NaCl",
+   "engine": "chemistry",
+   "answer": "58.440 g/mol"
+  },
+  {
+   "q": "molar mass of K4[Fe(CN)6]",
+   "engine": "chemistry",
+   "answer": "368.346 g/mol"
+  },
+  {
+   "q": "how many moles in 36 g of H2O",
+   "engine": "chemistry",
+   "answer": "1.99833 mol"
+  },
+  {
+   "q": "mass of 2 mol of NaCl",
+   "engine": "chemistry",
+   "answer": "116.8795 g"
+  },
+  {
+   "q": "atomic number of iron",
+   "engine": "chemistry",
+   "answer": "Iron (Fe): atomic number 26, standard atomic weight 55.845"
+  },
+  {
+   "q": "element 79",
+   "engine": "chemistry",
+   "answer": "Gold (Au): atomic number 79, standard atomic weight 196.96657"
+  },
+  {
+   "q": "symbol of gold",
+   "engine": "chemistry",
+   "answer": "Gold (Au): atomic number 79, standard atomic weight 196.96657"
+  },
+  {
+   "q": "balance H2 + O2 -> H2O",
+   "engine": "chemistry",
+   "answer": "2H2 + O2 → 2H2O"
+  },
+  {
+   "q": "balance Fe + O2 -> Fe2O3",
+   "engine": "chemistry",
+   "answer": "4Fe + 3O2 → 2Fe2O3"
+  },
+  {
+   "q": "balance C3H8 + O2 -> CO2 + H2O",
+   "engine": "chemistry",
+   "answer": "C3H8 + 5O2 → 3CO2 + 4H2O"
+  },
+  {
+   "q": "balance KMnO4 + HCl -> KCl + MnCl2 + Cl2 + H2O",
+   "engine": "chemistry",
+   "answer": "2KMnO4 + 16HCl → 2KCl + 2MnCl2 + 5Cl2 + 8H2O"
+  },
+  {
+   "q": "Al + O2 -> Al2O3",
+   "engine": "chemistry",
+   "answer": "4Al + 3O2 → 2Al2O3"
+  },
+  {
+   "q": "balance CH4 + O2 = CO2 + H2O",
+   "engine": "chemistry",
+   "answer": "CH4 + 2O2 → CO2 + 2H2O"
+  },
+  {
+   "q": "simple interest on 5000 at 6% for 3 years",
+   "engine": "finance",
+   "answer": "Interest 900.00, amount 5900.00"
+  },
+  {
+   "q": "compound interest on 10000 at 8% for 5 years compounded quarterly",
+   "engine": "finance",
+   "answer": "Amount 14859.47, interest 4859.47"
+  },
+  {
+   "q": "compound interest on 10000 at 10% for 2 years",
+   "engine": "finance",
+   "answer": "Amount 12100.00, interest 2100.00"
+  },
+  {
+   "q": "emi for 5 lakh at 9% for 20 years",
+   "engine": "finance",
+   "answer": "4498.63 per month for 240 months"
+  },
+  {
+   "q": "emi for 10 lakh at 8.5% for 15 years",
+   "engine": "finance",
+   "answer": "9847.40 per month for 180 months"
+  },
+  {
+   "q": "monthly payment on a loan of $20000 at 6% for 5 years",
+   "engine": "finance",
+   "answer": "386.66 per month for 60 months"
+  },
+  {
+   "q": "days between 2026-01-01 and 2026-12-25",
+   "engine": "dates",
+   "answer": "358 days"
+  },
+  {
+   "q": "what day is 25 December 2026",
+   "engine": "dates",
+   "answer": "Friday, 25 December 2026"
+  },
+  {
+   "q": "what day was 15 August 1947",
+   "engine": "dates",
+   "answer": "Friday, 15 August 1947"
+  },
+  {
+   "q": "10 days after 2026-12-24",
+   "engine": "dates",
+   "answer": "Sunday, 3 January 2027"
+  },
+  {
+   "q": "2026-12-24 + 100 days",
+   "engine": "dates",
+   "answer": "Saturday, 3 April 2027"
+  },
+  {
+   "q": "days from 1 Jan 2026 to 1 Jan 2027",
+   "engine": "dates",
+   "answer": "365 days"
+  },
+  {
+   "q": "30 days before 1 March 2024",
+   "engine": "dates",
+   "answer": "Wednesday, 31 January 2024"
+  },
+  {
+   "q": "explain photosynthesis",
+   "engine": null,
+   "answer": null
+  },
+  {
+   "q": "what is the capital of France",
+   "engine": null,
+   "answer": null
+  },
+  {
+   "q": "who is Albert Einstein",
+   "engine": null,
+   "answer": null
+  },
+  {
+   "q": "what is love",
+   "engine": null,
+   "answer": null
+  },
+  {
+   "q": "5 m in 2 s",
+   "engine": null,
+   "answer": null
+  },
+  {
+   "q": "sin(30)",
+   "engine": null,
+   "answer": null
+  },
+  {
+   "q": "100/0",
+   "engine": null,
+   "answer": null
+  },
+  {
+   "q": "sqrt(-4)",
+   "engine": null,
+   "answer": null
+  },
+  {
+   "q": "solve x^5+x+1=0",
+   "engine": null,
+   "answer": null
+  },
+  {
+   "q": "hello",
+   "engine": null,
+   "answer": null
+  },
+  {
+   "q": "what is 42",
+   "engine": null,
+   "answer": null
+  },
+  {
+   "q": "1 ton to kg",
+   "engine": null,
+   "answer": null
+  },
+  {
+   "q": "the answer is 2 + 2 maybe",
+   "engine": null,
+   "answer": null
+  },
+  {
+   "q": "x",
+   "engine": null,
+   "answer": null
+  },
+  {
+   "q": "what time is it",
+   "engine": null,
+   "answer": null
+  },
+  {
+   "q": "write a poem",
+   "engine": null,
+   "answer": null
+  },
+  {
+   "q": "integrate sin(x)",
+   "engine": null,
+   "answer": null
+  },
+  {
+   "q": "5 apples plus 3 apples",
+   "engine": null,
+   "answer": null
+  },
+  {
+   "q": "10/03/2026 plus 3 days",
+   "engine": null,
+   "answer": null
+  }
+ ],
+ "topic": [
+  {
+   "q": "what is photosynthesis",
+   "topic": "photosynthesis"
+  },
+  {
+   "q": "Who was Mahatma Gandhi?",
+   "topic": "Mahatma Gandhi"
+  },
+  {
+   "q": "define entropy",
+   "topic": "entropy"
+  },
+  {
+   "q": "tell me about the Taj Mahal",
+   "topic": "Taj Mahal"
+  },
+  {
+   "q": "what is a black hole",
+   "topic": "black hole"
+  },
+  {
+   "q": "प्रकाश संश्लेषण क्या है",
+   "topic": "प्रकाश संश्लेषण"
+  },
+  {
+   "q": "what is 2+2",
+   "topic": null
+  },
+  {
+   "q": "what is the time",
+   "topic": null
+  },
+  {
+   "q": "who are you",
+   "topic": null
+  },
+  {
+   "q": "write a poem",
+   "topic": null
+  },
+  {
+   "q": "what is it",
+   "topic": null
+  }
+ ]
+}
