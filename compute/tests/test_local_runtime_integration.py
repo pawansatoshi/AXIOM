@@ -24,7 +24,7 @@ class RuntimeIntegrationTests(unittest.TestCase):
                     req=urllib.request.Request(url,json.dumps({"id":"demo","prompt":"hello"}).encode(),headers)
                     with urllib.request.urlopen(req,timeout=5) as response:
                         self.assertEqual(response.status,201)
-                    with patch("compute.engine.local_queue.route",return_value={"status":"done","response":"fixture"}):
+                    with patch("compute.engine.local_queue.route",return_value={"status":"done","source":"local","response":"fixture"}):
                         tick(project,"test-model")
                     with urllib.request.urlopen(urllib.request.Request(url,headers=headers),timeout=5) as response:
                         job=json.load(response)["tasks"]["demo"]
