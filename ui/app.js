@@ -102,7 +102,9 @@ const PAGES = {
     const kind = select([['cli','CLI'],['mcp','MCP'],['api','API'],['local','Local AI']]);
     const target = input({ maxlength: 300, placeholder: 'Package name or endpoint (no secrets)' });
     const auth = select([['oauth','OAuth / login'],['key','API key'],['env','Environment variable'],['none','None']]);
+    const discovered = await api('/api/owner/free-models').catch(e => ({models:[], error:e.message}));
     return [h('h1', {}, 'Engine & Connector Manager'),
+      card(h('h2', {}, 'Live free model discovery'), h('p',{class:'soft'},'Zero-priced OpenRouter catalog entries; availability and execution are not guaranteed. Public prompts only.'), discovered.error && h('p',{class:'err'},discovered.error), ...discovered.models.map(m=>fact(m.name||m.id,m.id)), !discovered.models.length && empty('No verified zero-priced catalog entries returned.'), act('Refresh models',refresh)),
       card(h('h2', {}, 'Existing AI providers'), ...providers.providers.map(p => fact(p.label, p.available ? 'Available' : 'Unavailable')), h('a', {href:'#providers'}, 'Manage provider credentials')),
       card(h('h2', {}, 'Engine catalog'), ...[
       ['OpenCode','opencode','none','Promotional free models'],
