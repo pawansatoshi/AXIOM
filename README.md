@@ -19,6 +19,8 @@ The gateway exists because an Apps Script web app cannot read request headers, s
 
 ## Documents
 
+- [Autonomous Intelligence Upgrade — Master Execution Mission](docs/AUTONOMOUS-INTELLIGENCE-MISSION.md): ASRON-inspired persistent memory, self-improvement, provider independence and autonomous execution backlog.
+
 - [ENGINEERING-CHECKPOINT.md](ENGINEERING-CHECKPOINT.md): what is proven, what is not, and what comes next. Start here.
 - [docs/SETUP.md](docs/SETUP.md): first setup on a phone
 - [docs/CLIENTS.md](docs/CLIENTS.md): connecting Claude, ChatGPT, Codex, Gemini CLI and scripts
