@@ -2,6 +2,7 @@
 import argparse
 import os
 import threading
+import signal
 from http.server import HTTPServer
 from .local_api import handler
 from .local_scheduler import serve
@@ -28,6 +29,7 @@ def main():
             finally:
                 stop.set()
         thread=threading.Thread(target=worker,daemon=True)
+        previous = signal.signal(signal.SIGTERM, lambda *_: stop.set())
         thread.start()
         server.timeout=1
         try:
@@ -38,6 +40,7 @@ def main():
         finally:
             stop.set()
             thread.join(125)
+            signal.signal(signal.SIGTERM, previous)
         if thread.is_alive():
             raise RuntimeError("worker did not stop within inference timeout")
         if errors:
