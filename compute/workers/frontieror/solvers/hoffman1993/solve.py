@@ -51,6 +51,8 @@ class Columns:
             self.A = vstack([self.cover, csr_matrix(np.array([w for w, _, _ in self.side], float))], format="csc")
         self.lo = np.r_[np.ones(self.rows), [a for _, a, _ in self.side]]
         self.hi = np.r_[np.ones(self.rows), [b for _, _, b in self.side]]
+        self.limits = (np.array([w for w, _, _ in self.side], float).reshape(len(self.side), self.n),  # weights, least, most
+                       *(np.array([x[k] for x in self.side], float) for k in (1, 2)))
         self.whole = bool(np.all(self.cost == np.round(self.cost)))
 
     def highs(self, A, cost, up, lo, hi, integer):
@@ -257,7 +259,7 @@ def rows_at_a_time(d, report, deadline):
 
 
 @njit(cache=False)
-def swap(seed, steps, cp, ci, rp, ri, red, cost, weight, own, inside, best, chosen, heat, grow, decay):
+def swap(seed, steps, cp, ci, rp, ri, side, lo, hi, red, cost, weight, own, inside, best, chosen, heat, grow, decay):
     """Local search over plans in which some legs are open: put in a column for an open leg, take out what it hits.
 
     A plan costs its reduced costs plus a weight for every open leg. Weights grow while a leg stays open and shrink
@@ -270,7 +272,12 @@ def swap(seed, steps, cp, ci, rp, ri, red, cost, weight, own, inside, best, chos
         if own[i] < 0:
             todo[k], where[i] = i, k
             k += 1
-    tabu, seen = np.zeros(n, np.int64), np.full(n, -1)
+    tabu, seen, sides = np.zeros(n, np.int64), np.full(n, -1), len(lo)
+    total_side, change = np.zeros(sides), np.zeros(sides)
+    for j in range(n):
+        if inside[j]:
+            total_side += side[:, j]
+    unit = heat * 1000 / np.maximum(1e-9, np.abs(hi))  # what breaking a side limit costs
     for it in range(steps):
         if k == 0:
             break
@@ -282,6 +289,8 @@ def swap(seed, steps, cp, ci, rp, ri, red, cost, weight, own, inside, best, chos
         for q in range(min(many, 300)):
             j = ri[rp[i] + (first + q) % many]
             v = red[j] - heat * np.log(1.0 - np.random.random())
+            for z in range(sides):
+                change[z] = side[z, j]
             for a in range(cp[j], cp[j + 1]):
                 o = own[ci[a]]
                 v -= weight[ci[a]]
@@ -290,9 +299,14 @@ def swap(seed, steps, cp, ci, rp, ri, red, cost, weight, own, inside, best, chos
                     v -= red[o]
                     for z in range(cp[o], cp[o + 1]):
                         v += weight[ci[z]]
+                    for z in range(sides):
+                        change[z] -= side[z, o]
             for a in range(cp[j], cp[j + 1]):
                 if own[ci[a]] >= 0:
                     seen[own[ci[a]]] = -1
+            for z in range(sides):
+                x = total_side[z] + change[z]
+                v += unit[z] * (max(0.0, x - hi[z]) + max(0.0, lo[z] - x))
             if tabu[j] > it:
                 v += 1e9
             if v < low:
@@ -301,6 +315,8 @@ def swap(seed, steps, cp, ci, rp, ri, red, cost, weight, own, inside, best, chos
             o = own[ci[a]]
             if o >= 0:
                 inside[o], tabu[o] = 0, it + 10 + np.random.randint(10)
+                for z in range(sides):
+                    total_side[z] -= side[z, o]
                 for z in range(cp[o], cp[o + 1]):
                     r = ci[z]
                     own[r], todo[k], where[r] = -1, r, k
@@ -313,6 +329,8 @@ def swap(seed, steps, cp, ci, rp, ri, red, cost, weight, own, inside, best, chos
             todo[where[r]], where[last] = last, where[r]
             where[r] = -1
         inside[pick] = 1
+        for z in range(sides):
+            total_side[z] += side[z, pick]
         for q in range(k):
             weight[todo[q]] += grow
         if k == 0:
@@ -320,7 +338,7 @@ def swap(seed, steps, cp, ci, rp, ri, red, cost, weight, own, inside, best, chos
             for j in range(n):
                 if inside[j]:
                     total += cost[j]
-            if total < best:
+            if total < best and np.all(total_side >= lo - 1e-7) and np.all(total_side <= hi + 1e-7):
                 best = total
                 chosen[:] = inside
             weight *= decay
@@ -328,6 +346,8 @@ def swap(seed, steps, cp, ci, rp, ri, red, cost, weight, own, inside, best, chos
                 o = own[np.random.randint(m)]
                 if o >= 0:
                     inside[o], tabu[o] = 0, it + 20
+                    for z in range(sides):
+                        total_side[z] -= side[z, o]
                     for z in range(cp[o], cp[o + 1]):
                         r = ci[z]
                         own[r], todo[k], where[r] = -1, r, k
@@ -336,7 +356,7 @@ def swap(seed, steps, cp, ci, rp, ri, red, cost, weight, own, inside, best, chos
 
 
 @njit(cache=False)
-def tree(bits, red, cp, ci, m, best, cand, many, branch, wide, at, cover, used, size, path, out, level, nodes):
+def tree(bits, side, lo, hi, load, red, cp, ci, m, best, cand, many, branch, wide, at, cover, used, size, path, out, level, nodes):
     """Depth first search for exact covers: take the open leg with the fewest columns left and try each of them.
 
     All arrays with a row per level keep the state, so a search can be continued. A plan costs its reduced costs, which
@@ -354,7 +374,12 @@ def tree(bits, red, cp, ci, m, best, cand, many, branch, wide, at, cover, used, 
             continue
         nodes -= 1
         path[level] = j
-        full = size[level] + cp[j + 1] - cp[j]
+        full, good = size[level] + cp[j + 1] - cp[j], True
+        for z in range(len(lo)):  # weights are never negative, so a plan that has too much stays that way
+            load[new, z] = load[level, z] + side[z, j]
+            good &= load[new, z] <= hi[z] + 1e-7 and (full < m or load[new, z] >= lo[z] - 1e-7)
+        if not good:
+            continue
         if full == m:
             best, found = value, new
             out[:new] = path[:new]
@@ -405,6 +430,7 @@ class Tree:
         self.cand, self.branch = (np.zeros((deep, len(order)), np.int32) for _ in range(2))
         self.many, self.wide, self.at, self.size = (np.zeros(deep, np.int64) for _ in range(4))
         self.used, self.cover, self.path = np.zeros(deep), np.zeros((deep, words), np.uint64), np.zeros(deep + 1, np.int64)
+        self.load = np.zeros((deep + 1, len(c.side)))
         legs = np.bincount(np.concatenate([c.cover.indices[c.cover.indptr[j]:c.cover.indptr[j + 1]] for j in order]), minlength=c.rows)
         leg = int(np.argmin(legs))
         self.has = (bits[:, leg // 64] >> np.uint64(leg % 64)) & np.uint64(1)
@@ -416,7 +442,7 @@ class Tree:
 
     def go(self, c, bits, columns, best, nodes):
         out = np.zeros(len(self.path), np.int64)
-        got, found, self.level, _ = tree(bits, c.base, *columns, c.rows, best, self.cand, self.many, self.branch, self.wide, self.at,
+        got, found, self.level, _ = tree(bits, *c.limits, self.load, c.base, *columns, c.rows, best, self.cand, self.many, self.branch, self.wide, self.at,
                                          self.cover, self.used, self.size, self.path, out, self.level, nodes)
         return got, out[:found]
 
@@ -442,7 +468,7 @@ def guess(d, report, deadline):
     np.bitwise_or.at(bits, (names, c.cover.indices // 64), np.uint64(1) << (c.cover.indices % 64).astype(np.uint64))
     order = np.argsort(c.base, kind="stable")
     order = order[c.size[order] > 0]
-    every, order = len(order) <= 50000 and not c.side, order[:50000]
+    every, order = len(order) <= 50000 and np.all(c.limits[0] >= 0), order[:50000]
     whole, short = Tree(c, bits, order), Tree(c, bits, order)
     turn, steps, nodes, per = 0, 1000, 1000, np.maximum(c.size, 1)
     while time.time() < deadline - 0.5:
@@ -465,7 +491,7 @@ def guess(d, report, deadline):
             if turn % 8 == 3:
                 heat, grow, decay = mean * rng.choice([0.01, 0.02, 0.05]), mean * rng.choice([0.0002, 0.0005, 0.002]), rng.choice([0.5, 0.7, 0.9])
                 weight *= decay
-            swap(int(rng.integers(1 << 30)), steps, *parts, c.base, c.cost, weight, own, inside, best, chosen, heat, grow, decay)
+            swap(int(rng.integers(1 << 30)), steps, *parts, *c.limits, c.base, c.cost, weight, own, inside, best, chosen, heat, grow, decay)
             new = np.flatnonzero(chosen)
         if len(new):
             take(new)
