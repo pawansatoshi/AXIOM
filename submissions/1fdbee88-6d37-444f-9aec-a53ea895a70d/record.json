@@ -4,15 +4,10 @@
  "note": "crew scheduling: ignore columns and legs beyond the stated size",
  "result": {
   "id": "1fdbee88-6d37-444f-9aec-a53ea895a70d",
-  "status": "running",
-  "score": null,
+  "status": "completed",
+  "score": 0.9030364338941396,
   "error": null,
-  "progress": {
-   "ahead": 6,
-   "instances_done": 16,
-   "instances_total": 25,
-   "results_in_minutes": 46
-  },
+  "progress": null,
   "problems": [
    {
     "slug": "cordeau2006",
@@ -40,8 +35,26 @@
    },
    {
     "slug": "stocksim2026",
-    "score": null,
+    "score": 0.8724548939910267,
     "instances": [
+     {
+      "name": "large_instance_1",
+      "set": "private",
+      "score": 0.9789418630257652,
+      "error": null
+     },
+     {
+      "name": "large_instance_2",
+      "set": "private",
+      "score": 0.6339195533341714,
+      "error": null
+     },
+     {
+      "name": "large_instance_4",
+      "set": "private",
+      "score": 1.0045032656131434,
+      "error": null
+     },
      {
       "name": "tiny_instance",
       "set": "public",
@@ -52,8 +65,26 @@
    },
    {
     "slug": "wang2019_lmts",
-    "score": null,
+    "score": 1.085818182570053,
     "instances": [
+     {
+      "name": "large_instance_1",
+      "set": "private",
+      "score": 1.1239669421487604,
+      "error": null
+     },
+     {
+      "name": "large_instance_2",
+      "set": "private",
+      "score": 1.1161356628982528,
+      "error": null
+     },
+     {
+      "name": "large_instance_4",
+      "set": "private",
+      "score": 1.0173519426631459,
+      "error": null
+     },
      {
       "name": "tiny_instance",
       "set": "public",
@@ -88,8 +119,14 @@
    },
    {
     "slug": "barnhart2000",
-    "score": null,
+    "score": 0.9985881403791852,
     "instances": [
+     {
+      "name": "large_instance_1",
+      "set": "private",
+      "score": 0.9985881403791852,
+      "error": null
+     },
      {
       "name": "tiny_instance",
       "set": "public",
@@ -100,8 +137,20 @@
    },
    {
     "slug": "hoffman1993",
-    "score": null,
+    "score": 0.11791098348887294,
     "instances": [
+     {
+      "name": "large_instance_1",
+      "set": "private",
+      "score": 0.23582196697774588,
+      "error": null
+     },
+     {
+      "name": "large_instance_5",
+      "set": "private",
+      "score": 0,
+      "error": "Exited with code 1"
+     },
      {
       "name": "tiny_instance",
       "set": "public",
