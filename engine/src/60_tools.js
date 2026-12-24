@@ -165,7 +165,7 @@ const TOOL = {
     return taskView(tx((s) => {
       const t = mustTask(s, a.id);
       if (ACTIVE.includes(t.status) || t.status === 'done' || t.kind === 'tool_call') throw new AppError('conflict', 'A task that is ' + t.status + ' cannot be retried');
-      return Object.assign(t, { status: 'queued', attempts: 0, after: now(), error: null, updated: now() });
+      return Object.assign(t, { status: 'queued', attempts: 0, after: now(), error: null, updated: now(), spent_before: t.tokens || 0 });
     }));
   },
   schedule_list: () => ({ schedules: Object.entries(readState().schedules).map(([id, c]) => ({ id, kind: c.kind, title: c.title, project: c.project, every_minutes: c.every, enabled: c.enabled, next_run: iso(c.next), last_run: c.last ? iso(c.last) : null })) }),

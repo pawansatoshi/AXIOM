@@ -63,7 +63,7 @@ KINDS.ai_team = function (input, ctx) {
       // Out of steps is not the end: whatever was done stays, and the independent check decides what is missing.
       partial: () => {
         const notes = st.run.messages.filter((m) => m.role === 'assistant').slice(-4).map((m) => { const a = firstJson(m.content); return clip((a && (a.summary || a.why)) || '', 800); }).filter(Boolean);
-        const reason = (st.run.tokens || 0) >= 24000 ? 'the role token budget' : TEAM.steps + ' steps';
+        const reason = (st.run.tokens || 0) >= TOKENS.role ? 'the role token budget' : TEAM.steps + ' steps';
         const text = 'Not finished within ' + reason + '. Last notes: ' + (notes.join(' | ') || 'none');
         return role === VERIFIER ? { verdict: 'fail', problems: 'The check itself did not finish. ' + text } : { summary: text };
       },
@@ -77,7 +77,7 @@ KINDS.ai_team = function (input, ctx) {
     return act;
   };
   if (!st.plan) {
-    const p = part('coordinator', 'Plan the work', planPrompt(input.tools) + '\n' + lessonsText(ctx.task.project), goal + (last && !last.state.team ? '\n\nAnother agent already worked on this. Continue from its checkpoint.\n' + untrusted('the checkpoint', last.summary + '\n' + JSON.stringify(last.state)) : ''), { tools: [], check: planProblem });
+    const p = part('coordinator', 'Plan the work', planPrompt(input.tools) + '\n' + lessonsText(ctx.task.project), goal + (last && !last.state.team ? '\n\nAnother agent already worked on this. Continue from its checkpoint.\n' + untrusted('the checkpoint', last.summary + '\n' + JSON.stringify(last.state)) : ''), { tools: [], check: planProblem, partial: null });
     st.plan = p.steps.map((x) => ({ role: x.role, task: clip(x.task, 1500) }));
     st.acceptance = p.acceptance.slice(0, 8).map((x) => clip(x, 400));
     st.work[0].result = st.plan.map((x) => TEAM_ROLES[x.role].name + ': ' + x.task).join('\n');
