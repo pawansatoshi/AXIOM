@@ -38,7 +38,10 @@ def pack(folder):
 
 def unpack(data, folder):
     with tarfile.open(fileobj=io.BytesIO(lzma.decompress(data))) as t:
-        t.extractall(folder, filter="data")  # refuses links and paths that leave the folder
+        members = t.getmembers()
+        if any(not (m.isfile() or m.isdir()) for m in members):
+            raise ValueError("backup contains unsupported archive member")
+        t.extractall(folder, members=members, filter="data")
 
 
 def pointer(name):
