@@ -84,6 +84,8 @@ function runSchedules(s) {
     const slot = c.next;
     // After downtime, run once and move to the next future slot instead of replaying every missed run.
     c.next = slot + Math.ceil((now() - slot + 1) / (c.every * 60000)) * c.every * 60000;
+    // Coalesce recurring work while an earlier occurrence remains unfinished.
+    if (Object.values(s.tasks).some(t => t.by === 'schedule:' + id && ACTIVE.includes(t.status))) continue;
     c.last = now();
     addTask(s, { name: 'schedule:' + id, role: c.role || 'agent', repos: c.repos || ['*'] }, { kind: c.kind, title: c.title, input: c.input, project: c.project, idempotency_key: 'schedule:' + id + ':' + slot });
   }
