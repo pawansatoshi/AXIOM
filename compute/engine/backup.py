@@ -80,8 +80,8 @@ def save(name, folder):
                  state={"sha256": sha, "archive": text})
     if fetch(task, sha) != data:
         raise SystemExit("Drive returned something else than was saved")
-    gateway.tool("memory_save", repeat=True, key=f"{name}-drive-backup", value=json.dumps({"task": task, "sha256": sha, "at": at}))
     gateway.tool("task_finish", id=task, lease=lease, ok=True, result="saved and read back")
+    gateway.tool("memory_save", repeat=True, key=f"{name}-drive-backup", value=json.dumps({"task": task, "sha256": sha, "at": at}))
     return f"saved {len(data)} bytes to Drive and read them back, sha256 {sha}"
 
 
