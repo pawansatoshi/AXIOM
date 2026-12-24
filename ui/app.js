@@ -31,6 +31,9 @@ function responseMarkup(raw) {
   });return out;
 }
 function localAnswer(q){
+  const hindiPercent=q.match(/^\s*(-?\d+(?:\.\d+)?)\s*(?:ka|ke|का|के)\s*(-?\d+(?:\.\d+)?)\s*%\s*(?:(?:kitna|kitne|कितना|कितने)\s*(?:hai|है)?)?\s*\??$/iu);
+  if(hindiPercent)return String(Number(hindiPercent[1])*Number(hindiPercent[2])/100);
+
   const u=q.match(/^\s*(-?\d+(?:\.\d+)?)\s*(km|m|cm|mm|kg|g|mg|h|min|s)\s+(?:to|in)\s+(km|m|cm|mm|kg|g|mg|h|min|s)\s*\??$/i);
   const units={km:[0,1000],m:[0,1],cm:[0,.01],mm:[0,.001],kg:[1,1000],g:[1,1],mg:[1,.001],h:[2,3600],min:[2,60],s:[2,1]};
   if(u){const a=units[u[2].toLowerCase()],b=units[u[3].toLowerCase()];if(a[0]===b[0])return Number((Number(u[1])*a[1]/b[1]).toPrecision(12))+' '+u[3];}
