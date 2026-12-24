@@ -164,20 +164,18 @@ const PAGES = {
     const publicOK = h('input',{type:'checkbox'});
     const history=[];
     // Device-local archive is not a cloud backup. Keep it opt-in on shared devices.
-    const storageKey='axiom-chat-archive-v1';
-    const readChats=()=>{try{return JSON.parse(localStorage.getItem(storageKey)||'[]');}catch{return [];}};
-    let chatId=crypto.randomUUID();
-    const autoSave=h('input',{type:'checkbox'});
-    autoSave.checked=localStorage.getItem('axiom-chat-autosave')==='yes';
-    const saveState=h('span',{class:'soft'});
-    const persist=()=>{if(!autoSave.checked||!history.length)return;try{const all=readChats().filter(x=>x.id!==chatId);all.unshift({id:chatId,title:history[0].text.slice(0,80),updated:new Date().toISOString(),messages:history.slice()});localStorage.setItem(storageKey,JSON.stringify(all));saveState.textContent='Saved on this device';}catch(e){saveState.textContent='Local storage full or unavailable; export this chat.';}};
-    autoSave.addEventListener('change',()=>{localStorage.setItem('axiom-chat-autosave',autoSave.checked?'yes':'no');persist();});
-    const searchBox=h('input',{type:'search',placeholder:'Search saved chats'});
+    // Drive is the durable archive; the in-memory cache is disposable.
+    let chatId=crypto.randomUUID(), cloudChats=[], cloudQueue=Promise.resolve();
+    const saveState=h('span',{class:'soft'},'Drive sync ready');
+    const cloudIds=new Map();
+    const persist=()=>{if(!history.length)return;const id=chatId, messages=JSON.parse(JSON.stringify(history)), title=messages[0].text.slice(0,80), updated=new Date().toISOString();const record={id,title,updated,messages};cloudChats=[record,...cloudChats.filter(x=>x.id!==id)];saveState.textContent='Drive sync pending';cloudQueue=cloudQueue.catch(()=>{}).then(async()=>{const content=JSON.stringify(record);if(content.length>180000)throw Error('Chat exceeds current Drive read limit; export before continuing');const r=await tool('drive_save',{folder:'reports',name:'axiom-thread-'+id+'.json',content,type:'application/json',...(cloudIds.has(id)?{id:cloudIds.get(id)}:{})});if(!r.id)throw Error('Drive did not return a file ID');cloudIds.set(id,r.id);saveState.textContent='Saved to Google Drive';}).catch(e=>{saveState.textContent='Drive sync failed: '+e.message;});};
+    const searchBox=h('input',{type:'search',placeholder:'Search synced chats'});
     const results=h('div',{class:'chat-search-results'});
     const drawer=h('dialog',{class:'chat-settings chat-drawer'});
-    const showChats=()=>{const q=searchBox.value.trim().toLowerCase();const all=readChats();results.replaceChildren(h('p',{class:'soft'},all.length+' device-local chats'),...all.filter(x=>!q||x.title.toLowerCase().includes(q)||x.messages.some(m=>m.text.toLowerCase().includes(q))).map(x=>act(x.title,async()=>{chatId=x.id;archiveId=null;history.splice(0,history.length,...x.messages);chat.replaceChildren();for(const m of history)chat.append(m.role==='user'?h('div',{class:'chat-bubble'},m.text):responseMarkup(m.text));drawer.close();chat.scrollTop=chat.scrollHeight;},'quiet')));};
+    const showChats=()=>{const q=searchBox.value.trim().toLowerCase();results.replaceChildren(h('p',{class:'soft'},cloudChats.length+' loaded chats'),...cloudChats.filter(x=>!q||x.title.toLowerCase().includes(q)||x.messages.some(m=>m.text.toLowerCase().includes(q))).map(x=>act(x.title,async()=>{chatId=x.id;archiveId=null;history.splice(0,history.length,...x.messages);chat.replaceChildren();for(const m of history)chat.append(m.role==='user'?h('div',{class:'chat-bubble'},m.text):responseMarkup(m.text));drawer.close();chat.scrollTop=chat.scrollHeight;},'quiet')));};
+    const syncChats=async()=>{await cloudQueue;const r=await tool('drive_list',{folder:'reports',name:'axiom-thread-',limit:200});let failed=0;for(const file of r.files||[]){try{const data=JSON.parse((await tool('drive_read',{id:file.id,max_chars:200000})).content);if(!data.id||typeof data.title!=='string'||!Array.isArray(data.messages)||data.messages.some(m=>!['user','assistant'].includes(m.role)||typeof m.text!=='string'))throw Error('Invalid archive');cloudIds.set(data.id,file.id);cloudChats=[data,...cloudChats.filter(x=>x.id!==data.id)];}catch{failed++;}}cloudChats.sort((a,b)=>String(b.updated).localeCompare(String(a.updated)));saveState.textContent='Drive loaded '+cloudChats.length+' chats; '+failed+' failed. Current listing limited to 200.';showChats();};
     searchBox.addEventListener('input',showChats);
-    drawer.append(h('h2',{},'Chats'),searchBox,h('label',{class:'pick'},autoSave,'Save chats on this device'),saveState,results,act('Close',async()=>drawer.close()));
+    drawer.append(h('h2',{},'Chats'),searchBox,saveState,act('Sync from Google Drive',syncChats),act('Retry current chat backup',async()=>{persist();await cloudQueue;}),results,act('Close',async()=>drawer.close()));
     let ratings={good:0,bad:0};
     const quality=h('p',{class:'soft'},'Session feedback: no ratings yet');
     const rate=(good)=>{ratings[good?'good':'bad']++;quality.textContent='Session feedback: '+ratings.good+' helpful / '+ratings.bad+' unhelpful (not measured accuracy)';};
@@ -214,7 +212,7 @@ const PAGES = {
     const fileLabel=h('span',{class:'soft chat-file'});
     attachment.addEventListener('change',()=>{fileLabel.textContent=attachment.files[0]?.name||'';});
     question.addEventListener('input',()=>{question.style.height='auto';question.style.height=Math.min(question.scrollHeight,120)+'px';});
-    return [h('section',{class:'chat-shell'},h('header',{class:'chat-header'},act('☰',async()=>{showChats();drawer.showModal();},'quiet'),h('b',{},'AXIOM'),act('Settings',async()=>settings.showModal(),'quiet'),act('New chat',async()=>{chat.replaceChildren(welcome);question.value='';history.length=0;archiveId=null;chatId=crypto.randomUUID();})),chat,drawer,settings,h('div',{class:'composer compact-composer'},fileLabel,attachment,h('div',{class:'chat-input-row'},act('+',async()=>attachment.click(),'quiet'),question,act('↑',async()=>{await send();fileLabel.textContent=attachment.files[0]?.name||'';question.style.height='auto';})),h('div',{class:'chat-footer'},h('a',{href:'#workspace'},'Workspace'),h('a',{href:'#providers'},'AI engines'))))];
+    return [h('section',{class:'chat-shell'},h('header',{class:'chat-header'},act('☰',async()=>{showChats();drawer.showModal();await syncChats();},'quiet'),h('b',{},'AXIOM'),act('Settings',async()=>settings.showModal(),'quiet'),act('New chat',async()=>{chat.replaceChildren(welcome);question.value='';history.length=0;archiveId=null;chatId=crypto.randomUUID();})),chat,drawer,settings,h('div',{class:'composer compact-composer'},fileLabel,attachment,h('div',{class:'chat-input-row'},act('+',async()=>attachment.click(),'quiet'),question,act('↑',async()=>{await send();fileLabel.textContent=attachment.files[0]?.name||'';question.style.height='auto';})),h('div',{class:'chat-footer'},h('a',{href:'#workspace'},'Workspace'),h('a',{href:'#providers'},'AI engines'))))];
   },
   async operations() {
     const [s, p, o, list] = await Promise.all([tool('status'), tool('provider_list'), api('/api/owner/overview'), tool('task_list', { limit: 100 }), roleList().catch(() => null)]);
