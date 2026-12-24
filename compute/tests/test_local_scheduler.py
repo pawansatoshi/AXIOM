@@ -13,3 +13,14 @@ class SchedulerTests(unittest.TestCase):
     def test_invalid_interval(self):
         with self.assertRaises(ValueError):
             serve("project", "model", threading.Event(), 0)
+
+    def test_lock_contention_retries(self):
+        from compute.engine.store import Busy
+        stop = threading.Event()
+        def attempt(*args):
+            if tick.call_count == 1:
+                raise Busy("held")
+            stop.set()
+        with patch("compute.engine.local_scheduler.tick", side_effect=attempt) as tick:
+            serve("project", "model", stop, interval=1)
+            self.assertEqual(tick.call_count, 2)
