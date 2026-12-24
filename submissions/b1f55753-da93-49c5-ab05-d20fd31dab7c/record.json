@@ -1,0 +1,18 @@
+{
+ "id": "b1f55753-da93-49c5-ab05-d20fd31dab7c",
+ "at": "2026-12-24T14:34:48+00:00",
+ "note": "crew scheduling: branch and bound with fresh relaxations",
+ "result": {
+  "id": "b1f55753-da93-49c5-ab05-d20fd31dab7c",
+  "status": "pending",
+  "score": null,
+  "error": null,
+  "progress": {
+   "ahead": 101,
+   "instances_done": null,
+   "instances_total": null,
+   "results_in_minutes": 691
+  },
+  "problems": []
+ }
+}
