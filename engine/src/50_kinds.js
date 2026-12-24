@@ -127,7 +127,7 @@ const KINDS = {
     if (!input.prompt) throw new AppError('invalid_arguments', 'ai_agent needs input.prompt');
     // Explicit public jobs are isolated from agent tools, lessons, project memory and checkpoints.
     // Never downgrade a confidential job automatically or reuse its accumulated context.
-    if (input.privacy === 'public') {
+    if (input.privacy === 'public' && input.isolated_public === true && !ctx.task.project) {
       if (ctx.task.project || ctx.last() || (input.tools && input.tools.length)) throw new AppError('invalid_arguments', 'Public agent requires a fresh shared task with no tools or checkpoint');
       const privacy = promptPrivacy('public', ctx.task.project);
       if (privacy !== 'public') throw new AppError('invalid_arguments', 'Public execution is not permitted');
