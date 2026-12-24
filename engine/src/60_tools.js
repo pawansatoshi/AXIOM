@@ -164,7 +164,7 @@ const TOOL = {
   task_retry(a) {
     return taskView(tx((s) => {
       const t = mustTask(s, a.id);
-      if (ACTIVE.includes(t.status) || t.status === 'done' || t.kind === 'tool_call') throw new AppError('conflict', 'A task that is ' + t.status + ' cannot be retried');
+      if ((ACTIVE.includes(t.status) && t.status !== 'paused') || t.lease || t.status === 'done' || t.kind === 'tool_call') throw new AppError('conflict', 'A task that is ' + t.status + ' cannot be retried');
       return Object.assign(t, { status: 'queued', attempts: 0, after: now(), error: null, updated: now() });
     }));
   },
