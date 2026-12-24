@@ -1,6 +1,7 @@
 // Builds dist/engine.json (from engine/src, shared/registry.js and shared/roles.json) and dist/gateway.js, which carries it.
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { gzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { transformSync } from 'esbuild';
 const root = new URL('..', import.meta.url);
@@ -17,7 +18,11 @@ export function build() {
   const src = engineSource();
   new vm.Script(src, { filename: 'Engine.gs' }); // syntax check
   // ASCII output, because Apps Script limits stored values by bytes.
-  const code = transformSync(src, { minify: true, target: 'es2022', charset: 'ascii', legalComments: 'none' }).code.trim();
+  const small = transformSync(src, { minify: true, target: 'es2022', charset: 'ascii', legalComments: 'none' }).code.trim();
+  // Google keeps 500 KB of properties for a script, and the installed Main.gs stores this version and the one before it
+  // there. So the engine travels packed and unpacks itself when it starts.
+  const code = `var Engine=new Function(Utilities.ungzip(Utilities.newBlob(Utilities.base64Decode("${gzipSync(small, { level: 9 }).toString('base64')}"),"application/x-gzip")).getDataAsString("UTF-8")+"\\nreturn Engine;")();`;
+  if (code.length > 200000) throw new Error('The engine is ' + code.length + ' bytes. Two versions would not fit into the script properties.');
   const engine = { sha: createHash('sha256').update(code).digest('hex'), code };
   mkdirSync(new URL('dist/', root), { recursive: true });
   writeFileSync(new URL('dist/engine.json', root), JSON.stringify(engine));
@@ -54,7 +59,7 @@ export async function buildPortable() {
   const { shell } = await import('../ui/shell.mjs'), ui = uiFiles();
   const engine = transformSync(engineSource(read('portable/inside.js'), ['setup', 'tick', 'call', 'importCopy', 'flushLog']), { minify: true, target: 'es2022', charset: 'ascii', legalComments: 'none' }).code.trim();
   await bundle({ entryPoints: [new URL('portable/host.mjs', root).pathname], outfile: new URL('dist/axiom.mjs', root).pathname, bundle: true, format: 'esm', platform: 'node', target: 'node22', minify: true, legalComments: 'none',
-    plugins: [{ name: 'files', setup(b) { b.onResolve({ filter: /^axiom:files$/ }, (a) => ({ path: a.path, namespace: 'files' })); b.onLoad({ filter: /.*/, namespace: 'files' }, () => ({ contents: 'export const ENGINE = ' + JSON.stringify(engine) + ', UI = ' + JSON.stringify({ ...ui, shell: shell(ui.hash) }), loader: 'js' })); } }] });
+    plugins: [{ name: 'files', setup(b) { b.onResolve({ filter: /^axiom:files$/ }, (a) => ({ path: a.path, namespace: 'files' })); b.onLoad({ filter: /.*/, namespace: 'files' }, () => ({ contents: 'export const PAID = ' + /const PAID_HOSTS = (\/.+\/i?);/.exec(read('engine/src/10_base.js'))[1] + ', ENGINE = ' + JSON.stringify(engine) + ', UI = ' + JSON.stringify({ ...ui, shell: shell(ui.hash) }), loader: 'js' })); } }] });
   return read('dist/axiom.mjs');
 }
 /** Bundles the second way in, one file that runs on any host. */

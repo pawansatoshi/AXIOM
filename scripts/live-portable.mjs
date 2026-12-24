@@ -21,6 +21,10 @@ let a = await start('/api/auth/claim');
 const calc = await a.tool('chat_send', { text: 'What is 17 * 19?' }); assert.equal(calc.messages[1].text, '323'); assert.equal(calc.messages[1].source.kind, 'calculated');
 const said = (await a.tool('chat_send', { text: 'Name the capital of France in one word.', chat: calc.chat.id, ai: true })).messages[1];
 console.log(JSON.stringify(said)); assert.match(said.text, /Paris/i); assert.equal(said.source.kind, 'ai'); assert.ok(said.source.tokens > 0);
+for (const [source, query, want] of [['wikipedia', 'photosynthesis', /light/i], ['crossref', 'attention is all you need', /doi\.org/], ['arxiv', 'graph neural networks', /arxiv\.org/]]) {
+  const r = await a.tool('research_find', { source, query, limit: 3 }); assert.ok(r.results.length, source); assert.match(JSON.stringify(r.results), want);
+  console.log(source, r.results.length, 'results, first:', r.results[0].title, r.results[0].url);
+}
 const { id } = await a.tool('task_create', { kind: 'ai_prompt', title: 'Background', input: { prompt: 'Name the capital of Japan in one word.' } });
 await a.kill(); a = await start('/api/auth/login');
 for (let i = 0; ; i++) { const t = await a.tool('task_get', { id }); if (t.status === 'done') { console.log(t.result); assert.match(t.result, /Tokyo/i); break; } assert.ok(i < 120, t.status + ' ' + t.error); await new Promise((r) => setTimeout(r, 2000)); }

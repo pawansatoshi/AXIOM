@@ -94,6 +94,12 @@ test('the Google engine pairs with a one-time code and then answers tool calls',
   assert.ok(!Buffer.from(stored, 'base64url').toString('latin1').includes(google.key), 'the key is encrypted at rest');
 });
 
+test('only the owner downloads the portable program', async () => {
+  assert.equal((await f('/axiom.mjs')).status, 303);
+  assert.equal((await f('/axiom.mjs?v=1', { method: 'HEAD' })).status, 303);
+  assert.equal(await (await f('/axiom.mjs', { headers: { cookie } })).text(), readFileSync('dist/axiom.mjs', 'utf8'));
+});
+
 test('another host can fetch the relay of this build by its hash only', async () => {
   const file = readFileSync('dist/relay.js', 'utf8');
   assert.equal(await (await f(`/relay/${sha(file)}.mjs`)).text(), file);

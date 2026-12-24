@@ -10,7 +10,7 @@ import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { MessageChannel, Worker, isMainThread, parentPort, receiveMessageOnPort, workerData } from 'node:worker_threads';
 import { Store, runEngine } from './google.mjs';
-import { ENGINE, UI } from 'axiom:files';
+import { ENGINE, PAID, UI } from 'axiom:files';
 
 const OWNER = { id: 'owner', name: 'owner', role: 'owner', repos: ['*'] };
 const LOOPBACK = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/;
@@ -55,6 +55,7 @@ export function openCopy(raw, pass) {
 
 export async function host({ data, port = 8787, model, modelUrl = 'http://127.0.0.1:11434/v1', modelKey = '', every = 60000, copy = null, worker = import.meta.url }) {
   if (!LOOPBACK.test(modelUrl) && !/^https:\/\//.test(modelUrl)) throw new Error('--model-url must be on this computer or start with https://');
+  if (PAID.test(new URL(modelUrl).hostname)) throw new Error(new URL(modelUrl).hostname + ' has no free use, so AXIOM does not connect to it');
   mkdirSync(data, { recursive: true, mode: 0o700 });
   const db = join(data, 'axiom.db'), store = new Store(db);
   chmodSync(db, 0o600);
