@@ -83,6 +83,14 @@ async function staging() {
     out.usage = (await (await fetch(STAGING + '/api/owner/overview', { headers: { cookie } })).json()).workers_ai;
     return out;
   });
+  await step('staging: the phone app, its files and the emergency page', async () => {
+    const r = await fetch(STAGING + '/'), html = await r.text();
+    assert.match(r.headers.get('content-security-policy'), /default-src 'none'.*frame-ancestors 'none'/);
+    for (const f of [...html.matchAll(/(?:src|href)="(\/[^"]+)"/g)].map((x) => x[1]).concat('/sw.js', '/know.js')) assert.equal((await fetch(STAGING + f)).status, 200, f);
+    const e = await fetch(STAGING + '/connect/recovery', { redirect: 'manual' });
+    assert.equal(e.status, 303); assert.match(e.headers.get('location'), /\/login/);
+    return { build: (await (await fetch(STAGING + '/health')).json()).build };
+  });
   await step('staging: the real Claude Code client connects', async () => {
     const { token } = await (await post(STAGING + '/api/owner/identities', { name: 'Claude Code', role: 'reader', days: 1 }, owner)).json();
     const out = await claudeCode(STAGING + '/mcp', token);

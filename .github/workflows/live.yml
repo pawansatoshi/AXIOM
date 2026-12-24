@@ -1,5 +1,5 @@
 name: Live checks
-# Runs against the deployed gateway. Change deploy/live.txt to start it from a branch.
+# Runs against the deployed gateway. Changing deploy/live.txt on a branch checks staging, on main everything.
 on:
   push:
     paths: [deploy/live.txt]
@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && github.actor != github.repository_owner) && '["services"]' || '["staging", "services", "production"]') }}
+        part: ${{ fromJSON(github.event_name == 'push' && github.ref != 'refs/heads/main' && '["staging"]' || (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && github.actor != github.repository_owner) && '["services"]' || '["staging", "services", "production"]') }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
