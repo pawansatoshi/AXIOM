@@ -16,3 +16,16 @@ class LocalQueueTests(unittest.TestCase):
                 route.assert_called_once_with("test","model",confidential=True)
                 self.assertIsNone(tick(p,"model"))
             self.assertEqual(Queue(Project(root,"demo")).all()["one"]["state"],"done")
+
+    def test_unavailable_provider_defers_without_losing_task(self):
+        with tempfile.TemporaryDirectory() as root:
+            p = Project(root, "demo")
+            q = Queue(p)
+            q.add("one", "local_inference", prompt="test")
+            with patch("compute.engine.jobs.time.time", return_value=1000), patch("compute.engine.local_queue.route", return_value={"source":None,"status":"paused"}):
+                self.assertEqual(tick(p,"model")["status"],"paused")
+                self.assertIsNone(tick(p,"model"))
+                self.assertEqual(q.all()["one"]["attempts"],0)
+            with patch("compute.engine.jobs.time.time", return_value=1301), patch("compute.engine.local_queue.route", return_value={"source":"local","answer":"ok"}):
+                self.assertEqual(tick(p,"model")["answer"],"ok")
+            self.assertEqual(q.all()["one"]["state"],"done")
