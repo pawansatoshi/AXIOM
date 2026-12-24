@@ -39,3 +39,28 @@ def route(prompt, local_model, gateways=(), confidential=True):
             except (OSError, ValueError, RuntimeError, KeyError, TypeError, IndexError):
                 continue
     return {"source": None, "status": "paused", "reason": "no eligible inference route"}
+
+def main():
+    """Read prompts from stdin; keys are supplied through environment variables."""
+    import argparse
+    import os
+    import sys
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--local-model", default=os.environ.get("AXIOM_LOCAL_MODEL", ""))
+    p.add_argument("--public", action="store_true", help="Explicitly allow public-only routes")
+    a = p.parse_args()
+    gateways = []
+    for name in ("FREELLMAPI", "OMNIROUTE", "CUSTOM"):
+        prefix = "AXIOM_" + name + "_"
+        if os.environ.get(prefix + "FREE_ONLY_VERIFIED") != "true":
+            continue
+        endpoint, key, model = (os.environ.get(prefix + k) for k in ("ENDPOINT", "KEY", "MODEL"))
+        if endpoint and key and model:
+            gateways.append({"name": name, "enabled": True, "free_only_verified": True,
+                             "endpoint": endpoint, "key": key, "model": model})
+    result = route(sys.stdin.read(), a.local_model, gateways, confidential=not a.public)
+    print(json.dumps(result))
+    return 2 if result.get("status") == "paused" else 0
+
+if __name__ == "__main__":
+    raise SystemExit(main())
