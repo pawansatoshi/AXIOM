@@ -11,6 +11,8 @@ export interface Env {
   GOOGLE_CLOUD_PROJECT?: string;
   /** "staging" enables the CI-only test hooks. Anything else is production. */
   ENVIRONMENT?: string;
+  /** Address of the relay on another host, the second way in. */
+  FALLBACK_ORIGIN?: string;
   /** Commit of this build, set when it is deployed. */
   BUILD?: string;
 }

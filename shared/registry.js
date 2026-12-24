@@ -140,12 +140,12 @@ export const TOOLS = [
   // AI providers, approvals, connections
   t('ai_ask', 'Ask a model through the free-quota router. Falls back between free providers and never to a paid one.', 'ai', { prompt: str('Prompt', { minLength: 1, maxLength: 60000 }), tier: str('small is cheaper, large reasons better', { enum: ['small', 'large'] }), privacy: PRIVACY, project: PROJECT }, ['prompt'], W),
   t('provider_list', 'AI providers with verified free limits, usage today and reset times.', 'read'),
-  t('provider_set', 'Turn a provider on or off, or lower its daily caps. A provider with a key works only after the owner confirms that its account has no billing.', 'admin', { id: str('Provider', { enum: ['cloudflare', 'gemini', 'groq', 'openrouter'] }), enabled: bool('On or off'), no_billing_confirmed: bool('The owner confirms that this key belongs to an account without billing'), daily_requests: int('Daily request cap', 0, 100000) }, ['id'], O),
+  t('provider_set', 'Turn a provider on or off, or lower its daily caps. A provider with a key works only after the owner confirms that its account has no billing.', 'admin', { id: str('Provider', { enum: ['cloudflare', 'gemini', 'groq', 'openrouter', 'freellmapi', 'omniroute', 'custom'] }), enabled: bool('On or off'), no_billing_confirmed: bool('The owner confirms that this key belongs to an account without billing'), private_work: bool('The owner allows private work on this provider. Possible only where its terms rule out training, or for an own endpoint'), daily_requests: int('Daily request cap', 0, 100000) }, ['id'], O),
   t('approval_list', 'Actions waiting for the owner.', 'read', { all: bool('Include decided ones') }),
   t('approval_decide', 'Approve or deny a waiting action.', 'admin', { id: str('Approval id', ID), approve: bool('true to approve') }, ['id', 'approve'], { owner: true, write: true }),
   t('notify', 'Send the owner a Telegram message.', 'tasks', { text: str('Message', { minLength: 1, maxLength: 3500 }) }, ['text'], W),
-  t('connector_set', 'Store a credential for a connected service in the engine.', 'admin', { name: str('Connector', { enum: ['github_app', 'telegram', 'gemini', 'groq', 'openrouter'] }), value: obj('Credential fields') }, ['name', 'value'], O),
-  t('connector_remove', 'Forget a stored credential.', 'admin', { name: str('Connector', { enum: ['github_app', 'telegram', 'gemini', 'groq', 'openrouter'] }) }, ['name'], O),
+  t('connector_set', 'Store a credential for a connected service in the engine.', 'admin', { name: str('Connector', { enum: ['github_app', 'telegram', 'gemini', 'groq', 'openrouter', 'freellmapi', 'omniroute', 'custom'] }), value: obj('Credential fields') }, ['name', 'value'], O),
+  t('connector_remove', 'Forget a stored credential.', 'admin', { name: str('Connector', { enum: ['github_app', 'telegram', 'gemini', 'groq', 'openrouter', 'freellmapi', 'omniroute', 'custom'] }) }, ['name'], O),
 ];
 
 export const ROLES = {

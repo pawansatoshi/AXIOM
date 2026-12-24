@@ -1,12 +1,12 @@
 import { AppError, type Env, type Json, type Principal } from "./types";
-import { audit, getSecret, getSetting, hex, json, now, parse, putSecret, random, rateLimit, readBody, readJson, safeEqual, setSetting, sha256, utf8 } from "./util";
+import { audit, b64url, getSecret, getSetting, hex, json, now, parse, putSecret, random, rateLimit, readBody, readJson, safeEqual, setSetting, sha256, utf8 } from "./util";
 import { outbound } from "./policy";
 import { runModel } from "./ai";
 import engineBuild from "../../dist/engine.json";
 
 // Signed channel to the Google Apps Script engine. Apps Script cannot read request headers,
 // so requests to it carry the signature inside the body.
-async function hmac(key: string, parts: string[]): Promise<string> {
+export async function hmac(key: string, parts: string[]): Promise<string> {
   const k = await crypto.subtle.importKey("raw", utf8(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   return hex(await crypto.subtle.sign("HMAC", k, utf8(parts.join("\n"))));
 }
@@ -30,10 +30,17 @@ export async function engine<T = any>(env: Env, body: Json, timeoutMs = 60000): 
   if (!answer.ok) throw new AppError(STATUS[answer.error] ?? 502, answer.error, answer.message, answer.data);
   return answer.result as T;
 }
+/** Creates, lists and removes the keys of the second way in. The engine keeps them, so they work without this gateway. */
+export async function recovery(env: Env, action: "create" | "list" | "remove", b: Json = {}): Promise<Json> {
+  const r = await engine(env, { op: "recovery", action, ...b });
+  if (action !== "create") return r;
+  const { key, ...view } = r;
+  return { ...view, token: `axr1_${b64url(utf8(JSON.stringify({ u: (await link(env)).url, i: r.id, k: key, r: r.role })))}` };
+}
 export const callTool = (env: Env, who: Principal, tool: string, args: Json) => engine(env, { op: "call", tool, args, who });
 
 /** Google's web app addresses: script.google.com/macros/s/<id>/exec, with /a/macros/<domain> for Workspace accounts. */
-const EXEC = /^https:\/\/script\.google\.com\/(a\/macros\/[\w.-]+|macros)\/s\/[\w-]{20,}\/exec$/;
+export const EXEC = /^https:\/\/script\.google\.com\/(a\/macros\/[\w.-]+|macros)\/s\/[\w-]{20,}\/exec$/;
 
 export async function checkPairingCode(env: Env, code: unknown): Promise<void> {
   const c = parse<any>(await getSetting(env, "pair"), null);

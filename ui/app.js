@@ -88,7 +88,7 @@ const rights = (p) => PERMISSIONS.filter(([k]) => p[k]).map(([, n]) => t(n)).joi
 let roles = null;
 /** Role list from the engine. It changes only with a new version, so it is read once. */
 const roleList = async () => roles || (roles = Object.fromEntries((await tool('capabilities')).roles.map((r) => [r.id, r])));
-const menu = (l) => h('ul', { class: 'list' }, l.map(([k, n]) => h('li', {}, h('a', { href: '#' + k }, h('b', {}, t(n)), h('span', { class: 'badge', 'aria-hidden': 'true' }, '›')))));
+const menu = (l) => h('ul', { class: 'list' }, l.map(([k, n]) => h('li', {}, h('a', { href: (k[0] === '/' ? '' : '#') + k }, h('b', {}, t(n)), h('span', { class: 'badge', 'aria-hidden': 'true' }, '›')))));
 const LIVE = ['queued', 'running', 'paused', 'waiting_approval'];
 const PART = { done: 'Done', working: 'Working', next: 'Next' };
 /** A role counts as working only while its task really runs. */
@@ -250,7 +250,7 @@ const PAGES = {
     tongue.value = lang;
     const out = (everywhere) => async () => { await api('/api/auth/logout', everywhere ? { everywhere } : {}); saved.clear(); delete localStorage.known; chat = null; location.hash = ''; body = null; start(); };
     return [h('h1', {}, t('More')), card(field(t('Appearance'), theme), field(t('Language'), tongue)),
-      menu([['providers', 'Free AI and limits'], ['connect', 'Connect AI apps'], ['services', 'GitHub, Telegram and Google Cloud'], ['check', 'System test'], ['reconnect', 'Reconnect Google'], ['log', 'Activity log'], ['security', 'Security log']]),
+      menu([['providers', 'Free AI and limits'], ['connect', 'Connect AI apps'], ['services', 'GitHub, Telegram and Google Cloud'], ['check', 'System test'], ['reconnect', 'Reconnect Google'], ['/connect/recovery', 'Emergency access'], ['log', 'Activity log'], ['security', 'Security log']]),
       installer && act(t('Put AXIOM on the home screen'), async () => { installer.prompt(); await installer.userChoice; installer = null; refresh(); }),
       h('p', { class: 'soft' }, t('Signing out also removes the chat copies from this phone. The originals stay in your Drive.')),
       h('div', { class: 'row' }, act(t('Sign out'), out(false), 'quiet'), careful(t('Sign out everywhere'), out(true)))];
@@ -271,13 +271,16 @@ const PAGES = {
   async providers() {
     const r = await tool('provider_list');
     return [back('work', t('Work')), h('h1', {}, t('AI providers')), h('p', {}, t('Only free quota is used. When it runs out, work pauses and continues after the reset.')), ...r.providers.map((p) => {
-      const key = input({ type: 'password', autocomplete: 'off' }), ok = h('input', { type: 'checkbox' });
+      const key = input({ type: 'password', autocomplete: 'off' }), ok = h('input', { type: 'checkbox' }), mine = h('input', { type: 'checkbox' }), url = input({ type: 'url', inputmode: 'url', placeholder: 'https://…/v1' }), model = input({});
       return card(h('h2', {}, p.label), h('p', {}, p.free_terms + ' ', h('a', { href: p.source, target: '_blank', rel: 'noopener' }, t('Source'))), h('p', {}, t(p.confidential ? 'Approved for confidential work' : 'Only for public questions') + '. ' + p.privacy + ' ', h('a', { href: p.privacy_terms, target: '_blank', rel: 'noopener' }, t('Source'))), fact(t('Today'), p.used_today.requests + ' / ' + p.daily_requests), p.last_error && h('p', { class: 'err' }, p.last_error),
-        p.connected ? act(p.enabled ? t('Turn off') : t('Turn on'), async () => { await tool('provider_set', { id: p.id, enabled: !p.enabled }); refresh(); }, 'quiet')
-          : h('details', {}, h('summary', {}, t('Add a key')), field(t('API key'), key), h('label', { class: 'pick' }, ok, h('span', {}, t('This key belongs to an account without billing, so it can never cost money.'))), act(t('Save'), async () => {
-            if (!ok.checked) throw new Error(t('Please confirm that no billing is linked.'));
-            await tool('connector_set', { name: p.id, value: { key: key.value.trim() } }); await tool('provider_set', { id: p.id, enabled: true, no_billing_confirmed: true }); refresh();
-          })));
+        p.connected ? h('div', { class: 'row' }, act(p.enabled ? t('Turn off') : t('Turn on'), async () => { await tool('provider_set', { id: p.id, enabled: !p.enabled }); refresh(); }, 'quiet'),
+          p.may_be_private && act(p.confidential ? t('Stop private work here') : t('Allow private work here'), async () => { await tool('provider_set', { id: p.id, private_work: !p.confidential }); refresh(); }, 'quiet'))
+          : h('details', {}, h('summary', {}, t(p.own_endpoint ? 'Connect' : 'Add a key')), p.own_endpoint && field(t('Address'), url), field(t('API key'), key), p.own_endpoint && field(t('Model'), model), h('label', { class: 'pick' }, ok, h('span', {}, t('This key belongs to an account without billing, so it can never cost money.'))),
+            p.may_be_private && h('label', { class: 'pick' }, mine, h('span', {}, t('Also use it for private work, such as my code and files.'))), act(t('Save'), async () => {
+              if (!ok.checked) throw new Error(t('Please confirm that no billing is linked.'));
+              await tool('connector_set', { name: p.id, value: Object.assign({ key: key.value.trim() }, p.own_endpoint ? { url: url.value.trim(), model: model.value.trim() } : {}) });
+              await tool('provider_set', Object.assign({ id: p.id, enabled: true, no_billing_confirmed: true }, p.may_be_private ? { private_work: mine.checked } : {})); refresh();
+            })));
     }), ...Object.entries(r.never_available).map(([k, why]) => card(h('h2', {}, k === 'openai' ? 'OpenAI API' : 'Anthropic API'), h('p', {}, why)))];
   },
   async connect() {
@@ -524,6 +527,11 @@ const HI = {
   "Questions marked public may go to free providers that keep or train on them.": "सार्वजनिक बताए गए सवाल ऐसे मुफ़्त प्रोवाइडर को जा सकते हैं जो उन्हें रखते हैं या उनसे ट्रेनिंग करते हैं।",
   "Approved for confidential work": "गोपनीय काम के लिए मंज़ूर",
   "Only for public questions": "सिर्फ़ सार्वजनिक सवालों के लिए",
+  "Stop private work here": "यहाँ निजी काम रोकें",
+  "Allow private work here": "यहाँ निजी काम की अनुमति दें",
+  "Also use it for private work, such as my code and files.": "इसे निजी काम के लिए भी इस्तेमाल करें, जैसे मेरा कोड और फ़ाइलें।",
+  "Address": "पता",
+  "Model": "मॉडल",
   "Manage providers": "प्रोवाइडर सँभालें",
   "The last check of the Google engine failed": "Google इंजन की पिछली जाँच असफल रही",
   "Emergency stop": "आपातकालीन रोक",

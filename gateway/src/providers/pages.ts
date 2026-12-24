@@ -9,10 +9,10 @@ import type { Provider } from "./types";
 
 // Plain server pages: they work on any phone, and also before the Google engine is installed.
 const go = (to: string) => new Response(null, { status: 303, headers: { location: to, "cache-control": "no-store" } });
-const signIn = (path: string) => go(`/login?next=${encodeURIComponent(path)}`);
-const csrfField = (s: Session) => `<input type="hidden" name="csrf" value="${esc(s.csrf)}">`;
-const when = (t: number) => new Date(t).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" });
-async function formOf(req: Request, s: Session): Promise<URLSearchParams> {
+export const signIn = (path: string) => go(`/login?next=${encodeURIComponent(path)}`);
+export const csrfField = (s: Session) => `<input type="hidden" name="csrf" value="${esc(s.csrf)}">`;
+export const when = (t: number) => new Date(t).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" });
+export async function formOf(req: Request, s: Session): Promise<URLSearchParams> {
   const f = new URLSearchParams(await readBody(req, 10_000));
   if (!(await safeEqual(f.get("csrf") ?? "", s.csrf))) throw new AppError(403, "csrf", "Security check failed. Reload the page.");
   return f;

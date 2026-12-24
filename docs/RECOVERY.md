@@ -2,6 +2,18 @@
 
 More, "System test" checks Drive, backup and restore at any time. The steps marked "live: no" are covered by automated tests or written from the code, and have not been carried out on the real installation yet.
 
+## The main address is down, but Google works (live: no)
+
+The relay in `fallback/` is a second way in on another host. It talks to the Google engine directly, so it needs neither Cloudflare nor its database.
+
+Before you need it: open `/connect/recovery` on the main address, create a key and keep it in a password manager, and save the second address shown there. During an outage, open the second address and enter the key. You can see and start tasks, approve, stop and resume. MCP apps that accept a fixed header (Claude Code, Gemini CLI and others) can use `<second address>/mcp` with `Authorization: Bearer axr1_...`.
+
+Not there: YouTube and Gmail (their sign-in lives in the main gateway), settings, credentials, and the claude.ai and ChatGPT connectors (they need OAuth). Background work does not need either address, because Google starts it. Work that uses the free Cloudflare AI pauses while Cloudflare is down.
+
+A key is shown once, is valid for 30 to 365 days and can be removed at once on the same page. Every use is written to the engine's log. The relay stores nothing.
+
+To run your own copy on any computer with Node 22: `npm ci --ignore-scripts && npm run build && node fallback/server.mjs`. To put it on Vercel, deploy `fallback/vercel/` with `RELAY_URL` set to the address of the relay file of a live build: `/relay/<SHA-256 of dist/relay.js>.mjs`. The build checks the hash.
+
 ## Google connection lost, or the engine does not answer (live: no)
 
 The gateway checks the engine every 10 minutes, restores a missing schedule and runs waiting work if Google is late. If the dashboard still cannot load:

@@ -311,7 +311,11 @@ const TOOL = {
       if (a.no_billing_confirmed !== undefined) c.confirmed = a.no_billing_confirmed ? iso() : null;
       if (a.daily_requests !== undefined) c.requests = a.daily_requests;
       if (a.enabled !== undefined) c.enabled = a.enabled;
+      if (a.private_work && !PROVIDERS[a.id].mayBePrivate) throw new AppError('forbidden', PROVIDERS[a.id].confidential ? 'This provider is already approved for private work' : 'The terms of this provider do not protect private work');
+      if (a.private_work !== undefined) c.private_ok = a.private_work ? iso() : null;
       if (c.enabled && PROVIDERS[a.id].needsKey && !c.confirmed) throw new AppError('zero_cost_policy', 'Confirm first that the account behind this key has no billing');
+      // Work that waits for free AI tries again at once, now that there may be one more provider.
+      if (a.enabled || a.private_work) Object.values(s.tasks).forEach((t) => { if (t.status === 'paused') t.after = Math.min(t.after, now()); });
       return providerState(s, a.id);
     });
   },
@@ -320,10 +324,11 @@ const TOOL = {
   notify(a, ctx) { if (!connected('telegram')) throw new AppError('not_connected', 'Telegram is not connected yet'); return { sent: tell(ctx.who.name + ': ' + a.text) }; },
   connector_set(a) {
     const v = a.value;
-    const need = { github_app: ['id', 'pem', 'slug'], telegram: ['token'], gemini: ['key'], groq: ['key'], openrouter: ['key'] }[a.name];
+    const need = { github_app: ['id', 'pem', 'slug'], telegram: ['token'], gemini: ['key'], groq: ['key'], openrouter: ['key'] }[a.name] || ['url', 'key', 'model'];
     need.forEach((k) => { if (!v[k] || typeof v[k] !== 'string') throw new AppError('invalid_arguments', a.name + ' needs ' + need.join(', ')); });
     const old = props().getProperty('cred:' + a.name);
     const put = {};
+    if (PROVIDERS[a.name] && PROVIDERS[a.name].own) Object.assign(v, ownEndpoint(v));
     need.concat(a.name === 'telegram' ? ['chat', 'pair'] : []).forEach((k) => { if (v[k]) put[k] = v[k]; });
     props().setProperty('cred:' + a.name, JSON.stringify(put));
     try {
@@ -334,6 +339,9 @@ const TOOL = {
         return { connected: true, app };
       }
       if (a.name === 'gemini' && http('GET', 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', { headers: { 'x-goog-api-key': v.key } }).status !== 200) throw new AppError('invalid_arguments', 'Google did not accept this Gemini key');
+      if (a.name === 'groq' && http('GET', 'https://api.groq.com/openai/v1/models', { headers: { Authorization: 'Bearer ' + v.key } }).status !== 200) throw new AppError('invalid_arguments', 'Groq did not accept this key');
+      // A new key or address starts without the old errors, and without the old permission for private work.
+      if (PROVIDERS[a.name]) tx((s) => { const c = s.providers[a.name]; if (c) { delete c.blocked; delete c.error; delete c.private_ok; } });
       return { connected: true };
     } catch (e) { if (old) props().setProperty('cred:' + a.name, old); else props().deleteProperty('cred:' + a.name); throw e; }
   },
