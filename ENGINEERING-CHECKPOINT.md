@@ -1,10 +1,22 @@
 # Engineering checkpoint
 
-Last update: 2026-12-23
+Last update: 2026-12-24
 
 ## Position
 
 Everything is live. The engine runs in the owner's Google account since 2026-12-23, 17:18 IST: it stores its data in the real Drive, and Google starts it every five minutes without any device. The owner's 67 repositories, 12 of them private, are imported read-only.
+
+## Release candidate of 24 December 2026
+
+Branch `claude/project-thread-a3sd6z`, not in production yet. State of every phase P0 to P10, with evidence and what is open: [docs/sovereign-completion.json](docs/sovereign-completion.json).
+
+- The app is now a chat with history, research, coding and team goals, plus a code editor with pull requests. It starts without network. [docs/design/DESIGN.md](docs/design/DESIGN.md)
+- Calculations, conversions, chemistry and definitions are answered without AI (`shared/knowledge.js`).
+- More free AI: Groq, FreeLLMAPI, OmniRoute and any endpoint of your own, all optional. [docs/AI-PROVIDERS.md](docs/AI-PROVIDERS.md)
+- A second address for when Cloudflare is down. [docs/RECOVERY.md](docs/RECOVERY.md)
+- All of AXIOM in one file for any computer. [docs/PORTABLE.md](docs/PORTABLE.md)
+
+Not proven yet: Wikipedia, Crossref and arXiv from the real engine, the app on the owner's phone, and the expert team's second attempt. The preview Worker has no Google engine of its own, so it shows the app and sign-in but cannot answer in the chat.
 
 ## Working without Claude (deadline 30 December 2026)
 
@@ -48,7 +60,7 @@ Optional for the owner: one more read-only Google permission would show whether 
 | Handover between agents | **Proven live** between two claims of one identity | [run 51331051951](https://github.com/pawansatoshi/AXIOM/actions/runs/51331051951): checkpoint kept, old claim refused |
 | Quota enforcement | Partly | Real use is counted: an idle run takes about 0.15 seconds of the 90 minutes a day. The AI limit was reached on 2026-12-23 and work paused. |
 | No spending | Proven for Cloudflare | Free plan confirmed, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Google's billing status cannot be read. The engine has read-only access to Google Cloud, so it cannot cause costs there. |
-| Mobile dashboard, English and Hindi | Opened in Chromium at 360 px with a stand-in engine | not tried on the owner's phone |
+| Mobile app, English and Hindi | Opened in Chromium at 360 px with a stand-in engine | not tried on the owner's phone |
 | Security and regression tests | Passing | "Test and publish build" workflow |
 | Setup and recovery documents | Written | recovery steps not carried out for real |
 

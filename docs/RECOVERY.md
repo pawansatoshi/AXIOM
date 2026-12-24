@@ -14,6 +14,10 @@ A key is shown once, is valid for 30 to 365 days and can be removed at once on t
 
 To run your own copy on any computer with Node 22: `npm ci --ignore-scripts && npm run build && node fallback/server.mjs`. To put it on Vercel, deploy `fallback/vercel/` with `RELAY_URL` set to the address of the relay file of a live build: `/relay/<SHA-256 of dist/relay.js>.mjs`. The build checks the hash.
 
+## Google and Cloudflare are both gone (tested on another computer, not with the owner's data)
+
+Make a portable copy now and then: Vault, "Portable copy". It is one encrypted file, and any computer can continue from it. See [PORTABLE.md](PORTABLE.md).
+
 ## Google connection lost, or the engine does not answer (live: no)
 
 The gateway checks the engine every 10 minutes, restores a missing schedule and runs waiting work if Google is late. If the dashboard still cannot load:

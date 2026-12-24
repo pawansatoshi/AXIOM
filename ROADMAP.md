@@ -17,6 +17,7 @@
 | 7. Schedules, retries, recovery | yes | yes, a restore over the live state no |
 | 8. Dashboard and Telegram | yes | dashboard used by the owner, Telegram not connected |
 | 8b. Expert team of 31 roles, project memory files, timer for GitHub workflows | yes | not yet |
+| 8c. Chat, code editor, offline app, answers without AI, portable copy, second address | yes | in the release candidate, not live |
 | 9. Zero-cost deployment | yes | yes |
 | 10. End-to-end verification | partly | partly |
 
