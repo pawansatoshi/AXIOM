@@ -4,26 +4,43 @@
 // this can start nothing the owner has not already allowed to run on a schedule.
 const HOME_REPO = 'pawansatoshi/AXIOM';
 /** True when a five-field cron expression names this minute (UTC). Understands *, lists, ranges and steps. */
-function cronMatches(cron, ms) {
-  const d = new Date(ms);
-  const at = [d.getUTCMinutes(), d.getUTCHours(), d.getUTCDate(), d.getUTCMonth() + 1, d.getUTCDay()], top = [59, 23, 31, 12, 6];
+function compileCron(cron) {
+  if (typeof cron !== 'string') return null;
+  const low = [0, 0, 1, 1, 0], high = [59, 23, 31, 12, 7];
   const fields = cron.trim().split(/\s+/);
-  if (fields.length !== 5) return false;
-  const hit = fields.map((f, i) => f.split(',').some((part) => {
-    const m = /^(?:\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(part);
-    if (!m) return false;
-    const from = m[1] === undefined ? (i === 2 || i === 3 ? 1 : 0) : Number(m[1]);
-    const to = m[2] !== undefined ? Number(m[2]) : m[1] === undefined || m[3] ? top[i] : from;
-    const v = i === 4 && at[4] === 0 && from === 7 ? 7 : at[i];
-    return v >= from && v <= to && (v - from) % Number(m[3] || 1) === 0;
-  }));
-  // Cron's own rule: with both a day of the month and a weekday, either is enough.
-  const days = fields[2] !== '*' && fields[4] !== '*' ? hit[2] || hit[4] : hit[2] && hit[4];
-  return hit[0] && hit[1] && hit[3] && days;
+  if (fields.length !== 5) return null;
+  const sets = [];
+  for (let i = 0; i < 5; i++) {
+    const set = new Set();
+    for (const part of fields[i].split(',')) {
+      const m = /^(?:\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(part);
+      if (!m) return null;
+      const from = m[1] === undefined ? low[i] : Number(m[1]);
+      const to = m[2] !== undefined ? Number(m[2]) : m[1] === undefined || m[3] ? high[i] : from;
+      const step = Number(m[3] || 1);
+      if (![from, to, step].every(Number.isSafeInteger) || from < low[i] || to > high[i] || from > to || step < 1) return null;
+      for (let v = from; v <= to; v += step) set.add(i === 4 && v === 7 ? 0 : v);
+    }
+    sets.push(set);
+  }
+  return { sets, eitherDay: fields[2] !== '*' && fields[4] !== '*' };
+}
+function compiledCronMatches(c, ms) {
+  if (!c || !Number.isFinite(ms)) return false;
+  const d = new Date(ms);
+  if (!Number.isFinite(d.getTime())) return false;
+  const at = [d.getUTCMinutes(), d.getUTCHours(), d.getUTCDate(), d.getUTCMonth() + 1, d.getUTCDay()];
+  const hit = c.sets.map((s, i) => s.has(at[i]));
+  return hit[0] && hit[1] && hit[3] && (c.eitherDay ? hit[2] || hit[4] : hit[2] && hit[4]);
+}
+function cronMatches(cron, ms) {
+  return compiledCronMatches(compileCron(cron), ms);
 }
 /** The newest of the workflow's times that lies after `from` and up to `to`. Looks back one day at most. */
 function cronDue(crons, from, to) {
-  for (let t = Math.floor(to / 60000) * 60000; t > Math.max(from, to - 864e5); t -= 60000) if (crons.some((c) => cronMatches(c, t))) return t;
+  const compiled = crons.map(compileCron).filter(Boolean);
+  if (!compiled.length) return null;
+  for (let t = Math.floor(to / 60000) * 60000; t > Math.max(from, to - 864e5); t -= 60000) if (compiled.some((c) => compiledCronMatches(c, t))) return t;
   return null;
 }
 KINDS.repo_schedules = function () {
