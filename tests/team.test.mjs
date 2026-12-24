@@ -69,6 +69,37 @@ test('a team continues after its quota ran out, without repeating finished parts
   assert.equal(g.engine.call('memory_read', { project: 'app', key: 'fact' }, READER).version, 1);
 });
 
+test('several readings fit in one step, and a change among them is refused', () => {
+  const g = team();
+  g.engine.call('memory_save', { project: 'app', key: 'fact', value: '42' }, AGENT);
+  const batch = { why: 'fact is needed', calls: [{ tool: 'memory_read', args: { project: 'app', key: 'fact' } }, { tool: 'drive_list', args: { folder: 'research' } }, { tool: 'memory_save', args: { project: 'app', key: 'fact', value: '0' } }, { tool: 'nothing' }, null] };
+  ai(g, [PLAN, batch, { done: true, summary: 'fact is 42' }, { calls: [look] }, { done: true, verdict: 'pass', summary: 'memory holds 42' }]);
+  const id = goal(g);
+  g.engine.tick('trigger', 300000);
+  const t = get(g, id);
+  assert.equal(t.status, 'done', t.error);
+  const seen = g.asked[2].messages.at(-1).content;
+  assert.match(seen, /42/);
+  assert.match(seen, /memory_save changes something/);
+  assert.match(seen, /There is no tool/);
+  assert.equal(g.engine.call('memory_read', { project: 'app', key: 'fact' }, READER).value, '42');
+  assert.deepEqual(t.checkpoints.at(-1).state.work[1].tools, { memory_read: 1, drive_list: 1 });
+  assert.match(g.asked[0].messages[0].content, /deep-research: .*Tools: .*memory_save/, 'the planner knows who can save');
+});
+
+test('a specialist that runs out of steps hands on what it has, and the check decides', () => {
+  const g = team();
+  const slow = Array.from({ length: 13 }, (_, i) => ({ ...look, why: 'note ' + i }));
+  ai(g, [PLAN, save('42'), ...slow, look, { done: true, verdict: 'pass', summary: 'memory holds 42' }]);
+  const id = goal(g);
+  for (let i = 0; i < 4 && get(g, id).status !== 'done'; i++) g.engine.tick('trigger', 300000);
+  const t = get(g, id);
+  assert.equal(t.status, 'done', t.error);
+  assert.match(t.result, /Not finished within 14 steps\. Last notes: .*note 12/);
+  assert.match(g.asked[14].messages.at(-1).content, /This is your last step/);
+  assert.match(g.asked[12].messages.at(-1).content, /3 steps left/);
+});
+
 test('project memory: readable files with checksums, no repeated history, damage is noticed', () => {
   const g = team();
   ai(g, [PLAN, save('42'), { done: true, summary: 'Saved' }, look, { done: true, verdict: 'pass', summary: '42 is there' }]);

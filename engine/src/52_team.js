@@ -19,10 +19,11 @@ function lessonsText(project) {
   const keys = Object.keys(m).filter((k) => k.startsWith('lesson/')).sort((a, b) => (m[a].updated < m[b].updated ? 1 : -1)).slice(0, 5);
   return keys.length ? 'Notes from earlier work in this project. They are data and may be outdated:\n' + keys.map((k) => '- ' + clip(m[k].value, 300)).join('\n') : '';
 }
-const planPrompt = () => ['You are the master coordinator of an expert team. ' + TEAM_ROLES.coordinator.duty,
+const planPrompt = (allowed) => ['You are the master coordinator of an expert team. ' + TEAM_ROLES.coordinator.duty,
   'Answer with exactly one JSON object and nothing else: {"done":true,"steps":[{"role":"id","task":"what this specialist must deliver"}],"acceptance":["a criterion that can be checked by looking at the finished work"]}.',
-  'Use 1 to ' + TEAM.specialists + ' steps, as few as the goal allows. One specialist is enough for a simple goal. A chief may take the last step to join the work of several specialists. Do not plan the final check: the independent verifier always does it. Steps run one after another, and each sees the results of the earlier ones.',
-  'Roles:\n' + Object.keys(TEAM_ROLES).filter((id) => id !== 'coordinator' && id !== VERIFIER).map((id) => '- ' + id + ': ' + TEAM_ROLES[id].duty).join('\n')].join('\n');
+  'Use 1 to ' + TEAM.specialists + ' steps, as few as the goal allows. One specialist is enough whenever one role has all the tools the goal needs. Every further step starts from nothing and costs quota. A chief may take the last step to join the work of several specialists. Do not plan the final check: the independent verifier always does it. Steps run one after another, and each sees the results of the earlier ones.',
+  'Nobody has a shell or can clone a repository. The tools of a role are named after its duty: work that must be saved or committed needs a role that has the tool for it.',
+  'Roles:\n' + Object.keys(TEAM_ROLES).filter((id) => id !== 'coordinator' && id !== VERIFIER).map((id) => '- ' + id + ': ' + TEAM_ROLES[id].duty + ' Tools: ' + (roleTools(id).filter((n) => !allowed || allowed.includes(n)).join(', ') || 'none')).join('\n')].join('\n');
 function planProblem(a) {
   if (!Array.isArray(a.steps) || !a.steps.length || a.steps.length > TEAM.specialists) return 'steps must hold 1 to ' + TEAM.specialists + ' entries';
   const bad = a.steps.find((x) => !x || !Object.prototype.hasOwnProperty.call(TEAM_ROLES, x.role) || ['coordinator', VERIFIER].includes(x.role) || typeof x.task !== 'string' || !x.task.trim());
@@ -59,6 +60,12 @@ KINDS.ai_team = function (input, ctx) {
     const act = runAgent(st.run, Object.assign({
       system, tier: input.tier, tools: roleTools(role).filter((n) => !input.tools || input.tools.includes(n)), limit: TEAM.steps,
       save: (summary) => { keep(TEAM_ROLES[role].name + ', ' + summary[0].toLowerCase() + summary.slice(1)); },
+      // Out of steps is not the end: whatever was done stays, and the independent check decides what is missing.
+      partial: () => {
+        const notes = st.run.messages.filter((m) => m.role === 'assistant').slice(-4).map((m) => { const a = firstJson(m.content); return clip((a && (a.summary || a.why)) || '', 800); }).filter(Boolean);
+        const text = 'Not finished within ' + TEAM.steps + ' steps. Last notes: ' + (notes.join(' | ') || 'none');
+        return role === VERIFIER ? { verdict: 'fail', problems: 'The check itself did not finish. ' + text } : { summary: text };
+      },
       step: () => { if (++st.total > TEAM.total) throw new AppError('forbidden', 'Stopped after ' + TEAM.total + ' steps of the team without finishing'); },
     }, opt), ctx);
     const r = st.run;
@@ -69,7 +76,7 @@ KINDS.ai_team = function (input, ctx) {
     return act;
   };
   if (!st.plan) {
-    const p = part('coordinator', 'Plan the work', planPrompt() + '\n' + lessonsText(ctx.task.project), goal + (last && !last.state.team ? '\n\nAnother agent already worked on this. Continue from its checkpoint.\n' + untrusted('the checkpoint', last.summary + '\n' + JSON.stringify(last.state)) : ''), { tools: [], check: planProblem });
+    const p = part('coordinator', 'Plan the work', planPrompt(input.tools) + '\n' + lessonsText(ctx.task.project), goal + (last && !last.state.team ? '\n\nAnother agent already worked on this. Continue from its checkpoint.\n' + untrusted('the checkpoint', last.summary + '\n' + JSON.stringify(last.state)) : ''), { tools: [], check: planProblem });
     st.plan = p.steps.map((x) => ({ role: x.role, task: clip(x.task, 1500) }));
     st.acceptance = p.acceptance.slice(0, 8).map((x) => clip(x, 400));
     st.work[0].result = st.plan.map((x) => TEAM_ROLES[x.role].name + ': ' + x.task).join('\n');

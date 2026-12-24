@@ -384,7 +384,7 @@ test('a repository backup goes to Drive without leaking the token, and restores 
   g.route('GET', /git\/ref\/heads\/restore/, () => [404, {}]);
   g.route('GET', /git\/commits\//, () => ({ tree: { sha: 't' } }));
   g.route('POST', /git\/blobs/, () => ({ sha: 'b' }));
-  g.route('POST', /git\/trees/, (_u, r) => { sent = JSON.parse(r.payload).tree; return { sha: 't2' }; });
+  g.route('POST', /git\/trees/, (_u, r) => { sent = JSON.parse(r.payload).tree; return sent.length ? { sha: 't2' } : [422, { message: 'Invalid tree info' }]; });
   g.route('POST', /git\/commits/, () => ({ sha: 'c2' }));
   g.route('POST', /git\/refs/, (_u, r) => { branch = JSON.parse(r.payload).ref; return {}; });
   const out = g.engine.call('backup_restore', { id: b.id }, OWNER);
@@ -393,8 +393,9 @@ test('a repository backup goes to Drive without leaking the token, and restores 
   assert.equal(out.skipped.length, 1);
   assert.deepEqual(sent, [{ path: 'a.txt', mode: '100755', type: 'blob', sha: 'b' }, { path: 'tool.sh', mode: '100644', type: 'blob', sha: null }]);
   g.route('GET', /git\/trees\/main/, () => ({ tree: [{ path: 'a.txt', type: 'blob', sha: '8c7e5a667f1b771847fe88c01c3de34413a1b220', mode: '100644' }] }));
+  sent = null;
   g.engine.call('backup_restore', { id: b.id }, OWNER);
-  assert.deepEqual(sent, [], 'a file with the same Git name is not sent again');
+  assert.equal(sent, null, 'a file with the same Git name is not sent again, and GitHub refuses an empty list');
 });
 
 test('an idle run does not touch Drive, and new work ends the idling', () => {
@@ -429,7 +430,7 @@ test('the system test uses Drive and GitHub, notices damage, and leaves nothing 
   at('GET', '\\/git\\/trees\\/', (u) => { const r = u.pathname.split('/').pop(), f = commits[refs[r] || r].files; return { tree: Object.entries(f).map(([path, v]) => ({ path, type: 'blob', mode: '100644', sha: crypto.createHash('sha1').update('blob ' + v.length + '\0' + v).digest('hex') })) }; });
   at('GET', '\\/git\\/commits\\/', (u) => ({ tree: { sha: treeOf(commits[u.pathname.split('/').pop()].files) } }));
   at('POST', '\\/git\\/blobs$', (_u, r) => { const id = 'b' + ++n; blobs[id] = Buffer.from(JSON.parse(r.payload).content, 'base64').toString(); return { sha: id }; });
-  at('POST', '\\/git\\/trees$', (_u, r) => { const b = JSON.parse(r.payload); const f = { ...trees[b.base_tree] }; b.tree.forEach((e) => { f[e.path] = e.content ?? blobs[e.sha]; }); return { sha: treeOf(f) }; });
+  at('POST', '\\/git\\/trees$', (_u, r) => { const b = JSON.parse(r.payload); if (!b.tree.length) return [422, { message: 'Invalid tree info' }]; const f = { ...trees[b.base_tree] }; b.tree.forEach((e) => { f[e.path] = e.content ?? blobs[e.sha]; }); return { sha: treeOf(f) }; });
   at('POST', '\\/git\\/commits$', (_u, r) => { const id = 'c' + ++n; commits[id] = { files: trees[JSON.parse(r.payload).tree] }; return { sha: id }; });
   at('POST', '\\/git\\/refs$', (_u, r) => { const b = JSON.parse(r.payload); refs[b.ref.slice(11)] = b.sha; return {}; });
   at('PATCH', '\\/git\\/refs\\/heads\\/', (u, r) => { refs[u.pathname.split('/heads/')[1]] = JSON.parse(r.payload).sha; return {}; });

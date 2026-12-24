@@ -104,7 +104,8 @@ function commitFiles(repo, branch, message, entries) {
     else item.content = f.content || '';
     return item;
   });
-  const newTree = gh('POST', repo, '/git/trees', { json: { base_tree: base, tree } }).json.sha;
+  // GitHub refuses an empty list, which a restore without any difference has.
+  const newTree = tree.length ? gh('POST', repo, '/git/trees', { json: { base_tree: base, tree } }).json.sha : base;
   const commit = gh('POST', repo, '/git/commits', { json: { message, tree: newTree, parents: [parent] } }).json;
   if (isNew) gh('POST', repo, '/git/refs', { json: { ref: 'refs/heads/' + branch, sha: commit.sha } });
   else gh('PATCH', repo, '/git/refs/heads/' + ghPath(branch), { json: { sha: commit.sha, force: false } });
