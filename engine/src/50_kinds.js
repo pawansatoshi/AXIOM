@@ -1,3 +1,13 @@
+// Deterministic, private arithmetic on Apps Script. No eval, network or model calls.
+function localTaskAnswer(prompt) {
+  const m = String(prompt).trim().match(/^(-?\d{1,12}(?:\.\d{1,8})?)\s*([+*/-])\s*(-?\d{1,12}(?:\.\d{1,8})?)\s*\??$/);
+  if (!m) return null;
+  const a = Number(m[1]), b = Number(m[3]);
+  if (m[2] === '/' && b === 0) return 'Division by zero is undefined.';
+  const n = m[2] === '+' ? a+b : m[2] === '-' ? a-b : m[2] === '*' ? a*b : a/b;
+  if (!Number.isFinite(n) || Math.abs(n) > Number.MAX_SAFE_INTEGER) return null;
+  return String(n);
+}
 // What the engine can run by itself.
 /** The background agent acts with the rights of whoever created the task, and never as the owner. */
 const actorOf = (task) => ({ id: 'engine-agent', name: 'Workspace agent', role: task.role === 'owner' ? 'agent' : task.role, repos: task.repos });
@@ -124,6 +134,10 @@ const given = (args) => Object.fromEntries(Object.entries(args && typeof args ==
 const KINDS = {
   // Always confidential, because the agent can read private repositories, files and memory.
   ai_agent(input, ctx) {
+    if (!ctx.last() && !input.preflight && !input.save_as && !(input.tools && input.tools.length) && !ctx.task.project) {
+      const local = localTaskAnswer(input.prompt);
+      if (local !== null) { ctx.save('Deterministic Apps Script arithmetic; no external AI'); return local; }
+    }
     if (!input.prompt) throw new AppError('invalid_arguments', 'ai_agent needs input.prompt');
     // Explicit public jobs are isolated from agent tools, lessons, project memory and checkpoints.
     // Never downgrade a confidential job automatically or reuse its accumulated context.
@@ -162,6 +176,10 @@ const KINDS = {
     return summary;
   },
   ai_prompt(input, ctx) {
+    if (!ctx.last() && !input.preflight && !input.save_as && !(input.tools && input.tools.length) && !ctx.task.project) {
+      const local = localTaskAnswer(input.prompt);
+      if (local !== null) { ctx.save('Deterministic Apps Script arithmetic; no external AI'); return local; }
+    }
     if (!input.prompt) throw new AppError('invalid_arguments', 'ai_prompt needs input.prompt');
     const privacy = promptPrivacy(input.privacy, ctx.task.project);
     const r = askAI([{ role: 'user', content: input.prompt }], { tier: input.tier, cache: true, privacy, maxTokens: Math.min(4000, Math.max(16, Number(input.max_tokens) || 1500)) });
