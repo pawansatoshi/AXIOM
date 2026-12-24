@@ -1,0 +1,371 @@
+{
+ "key": "e91d4f8b77cd622d",
+ "kaggle": "COMPLETE",
+ "collected": "2026-12-24T08:45:07+00:00",
+ "shorter_programs": 4,
+ "online": {
+  "baseline": "baseline",
+  "candidate": "evolved",
+  "tasks": 40,
+  "candidate_better": 12,
+  "candidate_worse": 23,
+  "ties": 5,
+  "mean_gain": -1.8974358974358974,
+  "total_gain": -74,
+  "ci95": [
+   -3.41025641025641,
+   -0.5384615384615384
+  ],
+  "sign_p": 0.0895310789346695,
+  "arms": {
+   "baseline": {
+    "valid": 40,
+    "tasks": 40,
+    "cost": 7260.31,
+    "seconds_p50": 180.97,
+    "seconds_p95": 184.28
+   },
+   "evolved": {
+    "valid": 39,
+    "tasks": 40,
+    "cost": 7239.0,
+    "seconds_p50": 180.08,
+    "seconds_p95": 184.44
+   }
+  }
+ },
+ "held_out": {
+  "baseline": "baseline",
+  "candidate": "evolved",
+  "tasks": 20,
+  "candidate_better": 4,
+  "candidate_worse": 12,
+  "ties": 4,
+  "mean_gain": -4.4,
+  "total_gain": -88,
+  "ci95": [
+   -7.8,
+   -1.65
+  ],
+  "sign_p": 0.076812744140625,
+  "arms": {
+   "baseline": {
+    "valid": 20,
+    "tasks": 20,
+    "cost": 3625.71,
+    "seconds_p50": 181.37,
+    "seconds_p95": 183.5
+   },
+   "evolved": {
+    "valid": 20,
+    "tasks": 20,
+    "cost": 3622.28,
+    "seconds_p50": 181.23,
+    "seconds_p95": 183.56
+   }
+  }
+ },
+ "seed": 7,
+ "cpus": 4,
+ "seconds_per_puzzle": 180.0,
+ "evaluations": 2182,
+ "wall_seconds": 5441,
+ "learned": {
+  "t0-b1-h1": {
+   "genome": {
+    "BC": 6,
+    "BK": "8,4,2,1",
+    "E5": true,
+    "E5D": 1,
+    "HH": true,
+    "HHD": 2,
+    "HHMIN": 2.78,
+    "HUB": true,
+    "KA": 1.84,
+    "KB": 0.119,
+    "KH": true,
+    "KHP": true,
+    "KT": false,
+    "NOQ": false,
+    "NZ": 1.5,
+    "QMIN": 64,
+    "SCAP": 128,
+    "SD": 0
+   },
+   "mean": [
+    1.0,
+    0.07093515349703718
+   ],
+   "n": 1
+  },
+  "t0-b2-h0": {
+   "genome": {
+    "BC": 20,
+    "BK": "8,4,2,1",
+    "E5": true,
+    "E5D": 0,
+    "HH": false,
+    "HHD": 3,
+    "HHMIN": 3.31,
+    "HUB": true,
+    "KA": 1.26,
+    "KB": 0.447,
+    "KH": true,
+    "KHP": false,
+    "KT": false,
+    "NOQ": false,
+    "NZ": 0.3,
+    "QMIN": 16,
+    "SCAP": 64,
+    "SD": 0
+   },
+   "mean": [
+    0.9954128440366973,
+    0.7336118455164888
+   ],
+   "n": 2
+  },
+  "t1-b2-h0": {
+   "genome": {
+    "BC": 0,
+    "BK": "24,8,3,1",
+    "E5": true,
+    "E5D": 1,
+    "HH": true,
+    "HHD": 0,
+    "HHMIN": 2.85,
+    "HUB": true,
+    "KA": 2.41,
+    "KB": 0.432,
+    "KH": false,
+    "KHP": false,
+    "KT": false,
+    "NOQ": false,
+    "NZ": 0.3,
+    "QMIN": 256,
+    "SCAP": 32,
+    "SD": 20
+   },
+   "mean": [
+    0.9447852760736196,
+    0.8739375194583414
+   ],
+   "n": 1
+  },
+  "t1-b2-h1": {
+   "genome": {
+    "BC": 20,
+    "BK": "16,6,3,1",
+    "E5": false,
+    "E5D": 2,
+    "HH": true,
+    "HHD": 3,
+    "HHMIN": 4.95,
+    "HUB": false,
+    "KA": 1.82,
+    "KB": 0.344,
+    "KH": false,
+    "KHP": true,
+    "KT": false,
+    "NOQ": false,
+    "NZ": 0.6,
+    "QMIN": 256,
+    "SCAP": 64,
+    "SD": 8
+   },
+   "mean": [
+    0.9665305421280795,
+    0.5909075809720988
+   ],
+   "n": 6
+  },
+  "t1-b3-h0": {
+   "genome": {
+    "BC": 14,
+    "BK": "24,8,3,1",
+    "E5": false,
+    "E5D": 1,
+    "HH": true,
+    "HHD": 2,
+    "HHMIN": 5.17,
+    "HUB": true,
+    "KA": 2.57,
+    "KB": 0.262,
+    "KH": true,
+    "KHP": false,
+    "KT": false,
+    "NOQ": false,
+    "NZ": 0,
+    "QMIN": 16,
+    "SCAP": 128,
+    "SD": 0
+   },
+   "mean": [
+    0.9626695010790093,
+    0.9695326052684279
+   ],
+   "n": 3
+  },
+  "t1-b3-h1": {
+   "genome": {
+    "BC": 17,
+    "BK": "16,6,3,1",
+    "E5": false,
+    "E5D": 1,
+    "HH": false,
+    "HHD": 2,
+    "HHMIN": 5.69,
+    "HUB": true,
+    "KA": 3.93,
+    "KB": 0.304,
+    "KH": true,
+    "KHP": false,
+    "KT": false,
+    "NOQ": false,
+    "NZ": 0,
+    "QMIN": 256,
+    "SCAP": 128,
+    "SD": 16
+   },
+   "mean": [
+    0.943502824858757,
+    0.5877325165928978
+   ],
+   "n": 1
+  },
+  "t2-b2-h0": {
+   "genome": {
+    "BC": 14,
+    "BK": "12,5,2,1",
+    "E5": false,
+    "E5D": 2,
+    "HH": true,
+    "HHD": 2,
+    "HHMIN": 3.06,
+    "HUB": true,
+    "KA": 2.12,
+    "KB": 0.168,
+    "KH": false,
+    "KHP": false,
+    "KT": false,
+    "NOQ": false,
+    "NZ": 1.5,
+    "QMIN": 256,
+    "SCAP": 64,
+    "SD": 16
+   },
+   "mean": [
+    0.9758972210585114,
+    0.8831539207209002
+   ],
+   "n": 5
+  },
+  "t2-b2-h1": {
+   "genome": {
+    "BC": 20,
+    "BK": "24,8,3,1",
+    "E5": false,
+    "E5D": 1,
+    "HH": true,
+    "HHD": 1,
+    "HHMIN": 3.64,
+    "HUB": true,
+    "KA": 1.26,
+    "KB": 0.132,
+    "KH": false,
+    "KHP": false,
+    "KT": false,
+    "NOQ": false,
+    "NZ": 0.6,
+    "QMIN": 16,
+    "SCAP": 32,
+    "SD": 20
+   },
+   "mean": [
+    0.9654990540122614,
+    1.096374369860417
+   ],
+   "n": 4
+  },
+  "t2-b3-h0": {
+   "genome": {
+    "BC": 10,
+    "BK": "8,4,2,1",
+    "E5": false,
+    "E5D": 0,
+    "HH": true,
+    "HHD": 1,
+    "HHMIN": 5.02,
+    "HUB": true,
+    "KA": 3.84,
+    "KB": 0.102,
+    "KH": false,
+    "KHP": true,
+    "KT": false,
+    "NOQ": false,
+    "NZ": 1.0,
+    "QMIN": 256,
+    "SCAP": 128,
+    "SD": 8
+   },
+   "mean": [
+    0.8238636363636364,
+    1.1606330189437521
+   ],
+   "n": 1
+  },
+  "t2-b3-h1": {
+   "genome": {
+    "BC": 20,
+    "BK": "12,5,2,1",
+    "E5": false,
+    "E5D": 1,
+    "HH": true,
+    "HHD": 1,
+    "HHMIN": 4.509,
+    "HUB": true,
+    "KA": 1.98,
+    "KB": 0.109,
+    "KH": false,
+    "KHP": true,
+    "KT": false,
+    "NOQ": false,
+    "NZ": 1.0,
+    "QMIN": 16,
+    "SCAP": 64,
+    "SD": 16
+   },
+   "mean": [
+    0.9266666666666666,
+    0.5548179255335123
+   ],
+   "n": 1
+  }
+ },
+ "beat_reference": {
+  "scored_0209": {
+   "arm": "baseline",
+   "phase": "online",
+   "length": 267,
+   "reference": 272
+  },
+  "scored_0350": {
+   "arm": "baseline",
+   "phase": "held_out",
+   "length": 59,
+   "reference": 61
+  },
+  "scored_0398": {
+   "arm": "baseline",
+   "phase": "online",
+   "length": 251,
+   "reference": 255
+  },
+  "scored_0466": {
+   "arm": "baseline",
+   "phase": "online",
+   "length": 228,
+   "reference": 229
+  }
+ }
+}
