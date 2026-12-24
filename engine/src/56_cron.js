@@ -5,19 +5,28 @@
 const HOME_REPO = 'pawansatoshi/AXIOM';
 /** True when a five-field cron expression names this minute (UTC). Understands *, lists, ranges and steps. */
 function cronMatches(cron, ms) {
+  if (typeof cron !== 'string' || !Number.isFinite(ms)) return false;
   const d = new Date(ms);
-  const at = [d.getUTCMinutes(), d.getUTCHours(), d.getUTCDate(), d.getUTCMonth() + 1, d.getUTCDay()], top = [59, 23, 31, 12, 6];
+  if (!Number.isFinite(d.getTime())) return false;
+  const at = [d.getUTCMinutes(), d.getUTCHours(), d.getUTCDate(), d.getUTCMonth() + 1, d.getUTCDay()];
+  const low = [0, 0, 1, 1, 0], high = [59, 23, 31, 12, 7];
   const fields = cron.trim().split(/\s+/);
   if (fields.length !== 5) return false;
-  const hit = fields.map((f, i) => f.split(',').some((part) => {
-    const m = /^(?:\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(part);
-    if (!m) return false;
-    const from = m[1] === undefined ? (i === 2 || i === 3 ? 1 : 0) : Number(m[1]);
-    const to = m[2] !== undefined ? Number(m[2]) : m[1] === undefined || m[3] ? top[i] : from;
-    const v = i === 4 && at[4] === 0 && from === 7 ? 7 : at[i];
-    return v >= from && v <= to && (v - from) % Number(m[3] || 1) === 0;
-  }));
-  // Cron's own rule: with both a day of the month and a weekday, either is enough.
+  const hit = [];
+  for (let i = 0; i < 5; i++) {
+    let matched = false;
+    for (const part of fields[i].split(',')) {
+      const m = /^(?:\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(part);
+      if (!m) return false;
+      const from = m[1] === undefined ? low[i] : Number(m[1]);
+      const to = m[2] !== undefined ? Number(m[2]) : m[1] === undefined || m[3] ? high[i] : from;
+      const step = Number(m[3] || 1);
+      if (![from, to, step].every(Number.isSafeInteger) || from < low[i] || to > high[i] || from > to || step < 1) return false;
+      const values = i === 4 && at[i] === 0 ? [0, 7] : [at[i]];
+      if (values.some(v => v >= from && v <= to && (v - from) % step === 0)) matched = true;
+    }
+    hit.push(matched);
+  }
   const days = fields[2] !== '*' && fields[4] !== '*' ? hit[2] || hit[4] : hit[2] && hit[4];
   return hit[0] && hit[1] && hit[3] && days;
 }
