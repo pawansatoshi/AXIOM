@@ -1,5 +1,6 @@
 """Persistent task queue. States: queued, running, done, failed. A job is claimed once until its lease lapses."""
 import time
+import math
 
 from .store import now, read_json, write_json
 
@@ -22,6 +23,8 @@ class Queue:
 
     def add(self, key, kind, value=1.0, cost=1.0, **params):
         """Adding the same key twice is a no-op, so planners can rerun safely."""
+        if not math.isfinite(value) or not math.isfinite(cost) or cost <= 0:
+            raise ValueError('job value must be finite and cost must be finite and positive')
         def fn(jobs):
             if key in jobs:
                 return False
@@ -35,7 +38,7 @@ class Queue:
         def fn(jobs):
             t = time.time()
             for j in jobs.values():
-                if j["state"] == "running" and j["lease_until"] < t:
+                if j["state"] == "running" and j["lease_until"] <= t:
                     j["state"] = "queued" if j["attempts"] < MAX_ATTEMPTS else "failed"
                     j["note"] = "worker stopped sending heartbeats"
             ready = [(j["value"] / j["cost"], k) for k, j in jobs.items()
