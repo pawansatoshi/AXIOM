@@ -3,18 +3,17 @@
 Both main workers solve the relaxation over a growing part of the columns. One then solves whole-number models over the
 columns with the smallest reduced costs: a column whose reduced cost exceeds the gap can never help, which proves
 optimality early. The other dives through the relaxation to a first solution and improves it by re-solving a few flight
-legs at a time. CP-SAT joins on small instances.
+legs at a time. Where the relaxation is weak, a tree search and a local search in compiled code find far better plans, and pass
+them on.
 """
 import time
 
 import numpy as np
+from numba import njit
 from scipy.sparse import csc_matrix, csr_matrix, vstack
 
-from intmodel import INF, Mip, cpsat
-from optkit import main, spare
-
-SCALE = 10000
-
+from intmodel import INF
+from optkit import main
 
 def clean(d):
     """Keep what the checker reads: the first num_cols columns, the first num_rows legs, every leg once per column."""
@@ -36,30 +35,6 @@ def rules(d):
     return list(zip(b["D_matrix"]["rows"][:n], b["lower_bounds_d1"][:n], b["upper_bounds_d2"][:n]))
 
 
-def model(scale):
-    def build(d):
-        cost, cols, side = d["cost_vector"], d["constraint_matrix_A"]["columns"], rules(d)
-        cheapest = {}
-        for j, c in enumerate(cols):  # of rotations that are alike in everything but cost, only the cheapest can matter
-            key = tuple(sorted(c)), tuple(r[0][j] for r in side)
-            if key not in cheapest or cost[j] < cost[cheapest[key]]:
-                cheapest[key] = j
-        keep = sorted(cheapest.values())
-        m, cover = Mip(), [[] for _ in range(d["dimensions"]["num_rows"])]
-        for v, j in enumerate(keep):
-            m.var(0, 1, cost[j], True)
-            for i in cols[j]:
-                cover[i].append((v, 1))
-        for c in cover:
-            m.row(c, 1, 1)
-        for w, lo, hi in side:
-            slack = len(cover) if scale > 1 else 0  # rounding of the scaled weights; decode() checks the exact limits
-            m.row([(v, round(w[j] * scale) if scale > 1 else w[j]) for v, j in enumerate(keep) if w[j]],
-                  lo * scale - slack, hi * scale + slack)
-        return m, keep
-    return build
-
-
 class Columns:
     """The instance as a sparse matrix, its relaxation and the reduced costs of all columns."""
 
@@ -76,6 +51,8 @@ class Columns:
             self.A = vstack([self.cover, csr_matrix(np.array([w for w, _, _ in self.side], float))], format="csc")
         self.lo = np.r_[np.ones(self.rows), [a for _, a, _ in self.side]]
         self.hi = np.r_[np.ones(self.rows), [b for _, _, b in self.side]]
+        self.limits = (np.array([w for w, _, _ in self.side], float).reshape(len(self.side), self.n),  # weights, least, most
+                       *(np.array([x[k] for x in self.side], float) for k in (1, 2)))
         self.whole = bool(np.all(self.cost == np.round(self.cost)))
 
     def highs(self, A, cost, up, lo, hi, integer):
@@ -281,6 +258,251 @@ def rows_at_a_time(d, report, deadline):
             take(np.r_[keep, inside[np.array(h.getSolution().col_value) > 0.5]])
 
 
+@njit(cache=False)
+def swap(seed, steps, cp, ci, rp, ri, side, lo, hi, red, cost, weight, own, inside, best, chosen, heat, grow, decay):
+    """Local search over plans in which some legs are open: put in a column for an open leg, take out what it hits.
+
+    A plan costs its reduced costs plus a weight for every open leg. Weights grow while a leg stays open and shrink
+    with every full plan, so the search swings between full plans and cheap ones. Returns the best cost.
+    """
+    np.random.seed(seed)
+    m, n = len(own), len(red)
+    todo, where, k = np.zeros(m, np.int64), np.full(m, -1), 0  # the open legs, and the place of each in that list
+    for i in range(m):
+        if own[i] < 0:
+            todo[k], where[i] = i, k
+            k += 1
+    tabu, seen, sides = np.zeros(n, np.int64), np.full(n, -1), len(lo)
+    total_side, change = np.zeros(sides), np.zeros(sides)
+    for j in range(n):
+        if inside[j]:
+            total_side += side[:, j]
+    unit = heat * 1000 / np.maximum(1e-9, np.abs(hi))  # what breaking a side limit costs
+    for it in range(steps):
+        if k == 0:
+            break
+        i = todo[np.random.randint(k)]
+        many, pick, low = rp[i + 1] - rp[i], -1, np.inf
+        if many == 0:
+            break
+        first = np.random.randint(many)
+        for q in range(min(many, 300)):
+            j = ri[rp[i] + (first + q) % many]
+            v = red[j] - heat * np.log(1.0 - np.random.random())
+            for z in range(sides):
+                change[z] = side[z, j]
+            for a in range(cp[j], cp[j + 1]):
+                o = own[ci[a]]
+                v -= weight[ci[a]]
+                if o >= 0 and seen[o] != j:
+                    seen[o] = j
+                    v -= red[o]
+                    for z in range(cp[o], cp[o + 1]):
+                        v += weight[ci[z]]
+                    for z in range(sides):
+                        change[z] -= side[z, o]
+            for a in range(cp[j], cp[j + 1]):
+                if own[ci[a]] >= 0:
+                    seen[own[ci[a]]] = -1
+            for z in range(sides):
+                x = total_side[z] + change[z]
+                v += unit[z] * (max(0.0, x - hi[z]) + max(0.0, lo[z] - x))
+            if tabu[j] > it:
+                v += 1e9
+            if v < low:
+                low, pick = v, j
+        for a in range(cp[pick], cp[pick + 1]):
+            o = own[ci[a]]
+            if o >= 0:
+                inside[o], tabu[o] = 0, it + 10 + np.random.randint(10)
+                for z in range(sides):
+                    total_side[z] -= side[z, o]
+                for z in range(cp[o], cp[o + 1]):
+                    r = ci[z]
+                    own[r], todo[k], where[r] = -1, r, k
+                    k += 1
+        for a in range(cp[pick], cp[pick + 1]):
+            r = ci[a]
+            own[r] = pick
+            k -= 1
+            last = todo[k]
+            todo[where[r]], where[last] = last, where[r]
+            where[r] = -1
+        inside[pick] = 1
+        for z in range(sides):
+            total_side[z] += side[z, pick]
+        for q in range(k):
+            weight[todo[q]] += grow
+        if k == 0:
+            total = 0.0
+            for j in range(n):
+                if inside[j]:
+                    total += cost[j]
+            if total < best and np.all(total_side >= lo - 1e-7) and np.all(total_side <= hi + 1e-7):
+                best = total
+                chosen[:] = inside
+            weight *= decay
+            for _ in range(3):
+                o = own[np.random.randint(m)]
+                if o >= 0:
+                    inside[o], tabu[o] = 0, it + 20
+                    for z in range(sides):
+                        total_side[z] -= side[z, o]
+                    for z in range(cp[o], cp[o + 1]):
+                        r = ci[z]
+                        own[r], todo[k], where[r] = -1, r, k
+                        k += 1
+    return best
+
+
+@njit(cache=False)
+def tree(bits, side, lo, hi, load, red, cp, ci, m, best, cand, many, branch, wide, at, cover, used, size, path, out, level, nodes):
+    """Depth first search for exact covers: take the open leg with the fewest columns left and try each of them.
+
+    All arrays with a row per level keep the state, so a search can be continued. A plan costs its reduced costs, which
+    differ from the true cost by the lower bound. Returns the best, the length of a new plan in out, and the state.
+    """
+    count, found, words = np.zeros(m, np.int64), 0, bits.shape[1]
+    while level >= 0 and nodes > 0:
+        if at[level] >= wide[level]:
+            level -= 1
+            continue
+        j = branch[level, at[level]]
+        at[level] += 1
+        value, new = used[level] + red[j], level + 1
+        if value >= best - 1e-9:
+            continue
+        nodes -= 1
+        path[level] = j
+        full, good = size[level] + cp[j + 1] - cp[j], True
+        for z in range(len(lo)):  # weights are never negative, so a plan that has too much stays that way
+            load[new, z] = load[level, z] + side[z, j]
+            good &= load[new, z] <= hi[z] + 1e-7 and (full < m or load[new, z] >= lo[z] - 1e-7)
+        if not good:
+            continue
+        if full == m:
+            best, found = value, new
+            out[:new] = path[:new]
+            continue
+        if new >= len(cand):
+            continue
+        count[:] = 0
+        k = 0
+        for q in range(many[level]):
+            i = cand[level, q]
+            if value + red[i] >= best:
+                continue
+            hit = False
+            for w in range(words):
+                if bits[i, w] & bits[j, w]:
+                    hit = True
+                    break
+            if hit:
+                continue
+            cand[new, k] = i
+            k += 1
+            for a in range(cp[i], cp[i + 1]):
+                count[ci[a]] += 1
+        for w in range(words):
+            cover[new, w] = cover[level, w] | bits[j, w]
+        leg, few = -1, 1 << 60
+        for i in range(m):
+            if count[i] < few and not (cover[new, i // 64] >> np.uint64(i % 64)) & np.uint64(1):
+                leg, few = i, count[i]
+        if few == 0:
+            continue
+        t = 0
+        for q in range(k):
+            i = cand[new, q]
+            if (bits[i, leg // 64] >> np.uint64(leg % 64)) & np.uint64(1):
+                branch[new, t] = i
+                t += 1
+        many[new], wide[new], at[new], used[new], size[new] = k, t, 0, value, full
+        level = new
+    return best, found, level, nodes
+
+
+class Tree:
+    """State of one tree search over the columns in a given order."""
+
+    def __init__(self, c, bits, order):
+        deep, words = min(c.rows, 80) + 1, bits.shape[1]
+        self.cand, self.branch = (np.zeros((deep, len(order)), np.int32) for _ in range(2))
+        self.many, self.wide, self.at, self.size = (np.zeros(deep, np.int64) for _ in range(4))
+        self.used, self.cover, self.path = np.zeros(deep), np.zeros((deep, words), np.uint64), np.zeros(deep + 1, np.int64)
+        self.load = np.zeros((deep + 1, len(c.side)))
+        legs = np.bincount(np.concatenate([c.cover.indices[c.cover.indptr[j]:c.cover.indptr[j + 1]] for j in order]), minlength=c.rows)
+        leg = int(np.argmin(legs))
+        self.has = (bits[:, leg // 64] >> np.uint64(leg % 64)) & np.uint64(1)
+        self.start(order)
+
+    def start(self, order):
+        first = order[self.has[order] > 0]
+        self.cand[0], self.many[0], self.branch[0, :len(first)], self.wide[0], self.at[0], self.level = order, len(order), first, len(first), 0, 0
+
+    def go(self, c, bits, columns, best, nodes):
+        out = np.zeros(len(self.path), np.int64)
+        got, found, self.level, _ = tree(bits, *c.limits, self.load, c.base, *columns, c.rows, best, self.cand, self.many, self.branch, self.wide, self.at,
+                                         self.cover, self.used, self.size, self.path, out, self.level, nodes)
+        return got, out[:found]
+
+
+def guess(d, report, deadline):
+    """Tree search and local search in turn. Leaves the processor to the others once they are close to the bound."""
+    c, rng = Columns(d, 3, deadline), np.random.default_rng(3)
+    bound = c.relax()
+    parts = [x.astype(np.int64) for a in (c.cover, c.cover.tocsr()) for x in (a.indptr, a.indices)]
+    mean, best, chosen = float(np.mean(np.abs(c.cost))), np.inf, np.zeros(c.n, np.int64)
+    own, inside, weight = np.full(c.rows, -1), np.zeros(c.n, np.int64), np.full(c.rows, mean * 0.2)
+
+    def take(columns):
+        nonlocal best
+        x = np.zeros(c.n)
+        x[columns] = 1
+        got = decode(d, x, range(c.n))
+        if got and got[0] < best:
+            best = got[0]
+            report(*got, state=np.array(columns))
+    bits = np.zeros((c.n, (c.rows + 63) // 64), np.uint64)
+    names = np.repeat(np.arange(c.n), c.size)
+    np.bitwise_or.at(bits, (names, c.cover.indices // 64), np.uint64(1) << (c.cover.indices % 64).astype(np.uint64))
+    order = np.argsort(c.base, kind="stable")
+    order = order[c.size[order] > 0]
+    every, order = len(order) <= 50000 and np.all(c.limits[0] >= 0), order[:50000]
+    whole, short = Tree(c, bits, order), Tree(c, bits, order)
+    turn, steps, nodes, per = 0, 1000, 1000, np.maximum(c.size, 1)
+    while time.time() < deadline - 0.5:
+        other = report.news()
+        if other and other[0] < best:
+            best = other[0]
+            if best < bound + 0.05 * abs(bound):
+                return
+        t, kind = time.time(), turn % 4
+        gap = best - bound + 1e-6 if best < np.inf else np.inf  # what a plan's reduced costs must stay below
+        if whole.level < 0 and every:
+            return  # every plan was tried
+        if kind < 2 and whole.level >= 0:
+            new = whole.go(c, bits, parts[:2], gap, nodes)[1]
+        elif kind < 3:
+            key = c.base / per ** rng.choice([0.0, 0.5, 1.0]) * np.exp(rng.choice([0.3, 1.0]) * rng.standard_normal(c.n))
+            short.start(order[np.argsort(key[order], kind="stable")])
+            new = short.go(c, bits, parts[:2], gap, nodes)[1]
+        else:
+            if turn % 8 == 3:
+                heat, grow, decay = mean * rng.choice([0.01, 0.02, 0.05]), mean * rng.choice([0.0002, 0.0005, 0.002]), rng.choice([0.5, 0.7, 0.9])
+                weight *= decay
+            swap(int(rng.integers(1 << 30)), steps, *parts, *c.limits, c.base, c.cost, weight, own, inside, best, chosen, heat, grow, decay)
+            new = np.flatnonzero(chosen)
+        if len(new):
+            take(new)
+        spent = max(time.time() - t, 0.01)
+        if turn > 3 and kind == 3:
+            steps = int(np.clip(steps * 0.7 / spent, 1000, 1000000))
+        elif turn > 3:
+            nodes = int(np.clip(nodes * 0.7 / spent, 1000, 5000000))
+        turn += 1
+
+
 def decode(d, x, keep):
     chosen = [j for v, j in enumerate(keep) if x[v] > 0.5]
     seen = np.zeros(d["dimensions"]["num_rows"], int)
@@ -296,10 +518,5 @@ def decode(d, x, keep):
                    "variable_values": {str(j): float(j in on) for j in range(len(d["cost_vector"]))}}
 
 
-def small_only(d, report, deadline):
-    if len(d["cost_vector"]) <= 40000:
-        cpsat(model(SCALE), decode)(d, report, deadline)
-
-
 if __name__ == "__main__":
-    main([core, rows_at_a_time, spare(small_only)], "min", margin=4.0, prepare=clean)
+    main([core, rows_at_a_time, guess], "min", margin=4.0, prepare=clean)
