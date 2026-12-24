@@ -4,6 +4,7 @@ import hmac
 import json
 import os
 import re
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from .jobs import Queue
 from .store import Project
@@ -28,6 +29,17 @@ def handler(queue, token):
             self.reply(401, {"error":"unauthorized"})
             return False
         def do_GET(self):
+            if self.path == '/':
+                body = Path(__file__).with_name('local_studio.html').read_bytes()
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html; charset=utf-8')
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                self.send_header('X-Frame-Options', 'DENY')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if not self.authorized():
                 return
             if self.path == "/health":
