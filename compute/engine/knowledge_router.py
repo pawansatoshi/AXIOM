@@ -18,6 +18,19 @@ def solve(kind,inputs):
 
 def try_question(prompt):
     import re
+    if isinstance(prompt,str) and len(prompt)<=500:
+        m=re.fullmatch(r"(?:convert\s+)?([+-]?\d+(?:\.\d+)?)\s+([A-Za-z/]+)\s+(?:to|in)\s+([A-Za-z/]+)",prompt.strip(),re.IGNORECASE)
+        if m:
+            try:
+                return convert(*m.groups())
+            except ValueError:
+                pass
+        m=re.fullmatch(r"(?:mean|median|mode|statistics)\s+(?:of\s+)?([0-9.,+\-\s]+)",prompt.strip(),re.IGNORECASE)
+        if m:
+            try:
+                return describe([x for x in re.split(r"[,\s]+",m.group(1).strip()) if x])
+            except ValueError:
+                pass
     if isinstance(prompt,str) and re.fullmatch(r"[0-9+*/×÷()\s-]{1,256}",prompt) and prompt.strip():
         try:
             return solve("math",{"expression":prompt.strip()})
