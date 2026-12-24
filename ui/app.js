@@ -158,10 +158,15 @@ const PAGES = {
     const question = h('textarea',{rows:1,placeholder:'Ask anything…','aria-label':'Chat message',style:'width:100%;font-size:16px'});
     const welcome=h('div',{class:'chat-welcome'},h('h1',{},'How can I help you?'),h('p',{class:'soft'},'Research. Create. Build. Solve.')); chat.append(welcome);
     const publicOK = h('input',{type:'checkbox'});
+    const history=[];
+    const attachment=h('input',{type:'file',accept:'.txt,.md,.csv,.json,.log', 'aria-label':'Attach text file'});
+    const memory=h('textarea',{rows:2,placeholder:'Personal instructions for this chat (private by default)'});
+    const preferences=h('details',{},h('summary',{},'Personal instructions'),memory);
+    const exportChat=act('Export chat',async()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(history,null,2)],{type:'application/json'}));const a=h('a',{href:url,download:'axiom-chat.json'});a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
     const provider=select([['','Auto'],['cloudflare','Cloudflare'],['gemini','Gemini'],['groq','Groq'],['openrouter','OpenRouter']]);
     const skill=select([['','General'],['writing','Writing / X posts'],['research','Research'],['code','Coding'],['education','Education'],['translate','Translation'],['dictionary','Dictionary']]);
     const send = async () => {
-      const q = question.value.trim(); if(!q) return;
+      let q = question.value.trim(); const file=attachment.files[0]; if(file){if(file.size>40000)throw new Error('Text attachment must be under 40 KB');if(!/\.(txt|md|csv|json|log)$/i.test(file.name))throw new Error('Only text attachments are supported');q+='\n\nAttached text ('+file.name+'):\n'+await file.text();attachment.value='';} if(!q.trim()) return;
       question.value=''; welcome.remove();
       chat.append(h('div',{class:'chat-bubble'},q));
       const answer=h('div',{style:'padding:12px;white-space:pre-wrap;overflow-wrap:anywhere'},'Checking…');chat.append(answer); answer.scrollIntoView({block:'nearest'});
@@ -171,12 +176,13 @@ const PAGES = {
       try {
         answer.textContent='Contacting free AI router…';
         const modes={translate:'Translate into the requested language, preserve meaning and formatting; ask for target language if missing. ',dictionary:'Explain meaning, pronunciation, part of speech, examples and synonyms; acknowledge uncertainty. ',writing:'Write polished, copy-ready content in the requested language and format. Respect requested Unicode styling and platform length. ',research:'Distinguish verified facts from uncertainty. Do not invent citations or claim browsing. ',code:'Provide complete usable code in fenced blocks and explain testing limits. ',education:'Explain step by step at the requested educational level. '};
-        const r=await tool('ai_ask',{prompt:(modes[skill.value]||'')+q,privacy:publicOK.checked?'public':'confidential',tier:'small',...(provider.value?{provider:provider.value}:{})});
+        const context=publicOK.checked?'':history.slice(-6).map(x=>x.role+': '+x.text).join('\n').slice(-12000);const instructions=publicOK.checked?'':memory.value.slice(0,2000);const r=await tool('ai_ask',{prompt:(modes[skill.value]||'')+(instructions?'Personal instructions: '+instructions+'\n':'')+(context?'Earlier conversation (context only):\n'+context+'\n':'')+q,privacy:publicOK.checked?'public':'confidential',tier:'small',...(provider.value?{provider:provider.value}:{})});
+        history.push({role:'user',text:q},{role:'assistant',text:r.text||''});
         answer.replaceChildren(responseMarkup(r.text||'No text returned'),act('Copy response',async b=>{await navigator.clipboard.writeText(r.text||'');b.textContent='Copied';}),h('p',{class:'soft'},[r.provider,r.model,r.tokens!==undefined?r.tokens+' tokens':''].filter(Boolean).join(' · ')));
       }catch(e){answer.replaceChildren(h('p',{class:'err'},e.message),h('p',{class:'soft'},'For non-sensitive questions, allow public providers and try again. Private prompts are never automatically sent to public providers.'));}
     };
     
-    return [h('section',{class:'chat-shell'},h('header',{class:'chat-header'},h('b',{},'AXIOM'),h('a',{href:'#providers'},'AI engines'),h('a',{href:'#operations'},'Workspace'),act('New chat',async()=>{chat.replaceChildren(welcome);question.value='';})),chat,h('div',{class:'composer'},h('div',{class:'composer-actions'},provider,skill),question,h('div',{class:'composer-actions'},h('label',{class:'pick'},publicOK,h('span',{},'Public AI (non-sensitive)')),act('Send ↑',send))))];
+    return [h('section',{class:'chat-shell'},h('header',{class:'chat-header'},h('b',{},'AXIOM'),h('a',{href:'#providers'},'AI engines'),h('a',{href:'#operations'},'Workspace'),act('New chat',async()=>{chat.replaceChildren(welcome);question.value='';history.length=0;})),chat,h('div',{class:'composer'},h('div',{class:'composer-actions'},provider,skill),preferences,question,h('details',{},h('summary',{},'Attach / export'),attachment,exportChat),h('div',{class:'composer-actions'},h('label',{class:'pick'},publicOK,h('span',{},'Public AI (non-sensitive)')),act('Send ↑',send))))];
   },
   async operations() {
     const [s, p, o, list] = await Promise.all([tool('status'), tool('provider_list'), api('/api/owner/overview'), tool('task_list', { limit: 100 }), roleList().catch(() => null)]);
