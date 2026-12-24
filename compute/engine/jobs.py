@@ -50,7 +50,7 @@ class Queue:
 
     def _owned(self, jobs, key, worker):
         j = jobs[key]
-        if j["state"] != "running" or j["worker"] != worker:
+        if j["state"] != "running" or j["worker"] != worker or j["lease_until"] <= time.time():
             raise RuntimeError(f"{worker} no longer owns {key}")
         return j
 
