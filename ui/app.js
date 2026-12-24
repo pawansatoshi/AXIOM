@@ -100,7 +100,7 @@ const PAGES = {
     const [s, p, o, list] = await Promise.all([tool('status'), tool('provider_list'), api('/api/owner/overview'), tool('task_list', { limit: 100 }), roleList().catch(() => null)]);
     const live = list.tasks.filter((x) => LIVE.includes(x.status) && x.kind !== 'external');
     overview = o;
-    const who = select([['ai_team', t('Expert team, checked')], ['ai_agent', t('One agent, uses less quota')]]);
+    const who = select([['ai_agent', t('One agent, uses less quota')], ['ai_team', t('Expert team, checked')]]);
     const goal = h('textarea', { rows: 3, 'aria-label': t('Give the AI a task'), placeholder: t('For example: research free hosting options and save a report') });
     const w = o.watchdog;
     return [
@@ -144,7 +144,7 @@ const PAGES = {
     const r = await tool('task_list', Object.assign({ limit: 100 }, status ? { status } : {}));
     return [h('h1', {}, t('Tasks')),
       select([['', t('All')]].concat(Object.keys(STATUS).map((k) => [k, t(STATUS[k])])), { 'aria-label': t('Status'), onchange: (e) => { location.hash = 'tasks/' + e.target.value; } }),
-      h('ul', { class: 'list' }, r.tasks.map((x) => h('li', {}, h('a', { href: '#task/' + x.id }, h('b', {}, x.title), h('span', { class: 'soft' }, x.kind + ' · ' + when(x.updated)), badge(x.status))))),
+      h('ul', { class: 'list' }, r.tasks.map((x) => h('li', {}, h('a', { href: '#task/' + x.id }, h('b', {}, x.title), h('span', { class: 'soft' }, x.kind + ' · ' + when(x.updated)), x.status === 'paused' && h('span', { class: 'soft' }, (x.error || 'Paused') + ' · ' + when(x.next_run)), badge(x.status))))),
       !r.tasks.length && empty(t('No tasks here yet.')), h('p', {}, h('a', { href: '#schedules' }, t('Recurring work')))];
   },
   async task(id) {
