@@ -63,7 +63,8 @@ KINDS.ai_team = function (input, ctx) {
       // Out of steps is not the end: whatever was done stays, and the independent check decides what is missing.
       partial: () => {
         const notes = st.run.messages.filter((m) => m.role === 'assistant').slice(-4).map((m) => { const a = firstJson(m.content); return clip((a && (a.summary || a.why)) || '', 800); }).filter(Boolean);
-        const text = 'Not finished within ' + TEAM.steps + ' steps. Last notes: ' + (notes.join(' | ') || 'none');
+        const reason = (st.run.tokens || 0) >= 24000 ? 'the role token budget' : TEAM.steps + ' steps';
+        const text = 'Not finished within ' + reason + '. Last notes: ' + (notes.join(' | ') || 'none');
         return role === VERIFIER ? { verdict: 'fail', problems: 'The check itself did not finish. ' + text } : { summary: text };
       },
       step: () => { if (++st.total > TEAM.total) throw new AppError('forbidden', 'Stopped after ' + TEAM.total + ' steps of the team without finishing'); },
