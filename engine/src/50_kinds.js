@@ -139,6 +139,18 @@ const KINDS = {
       if (local !== null) { ctx.save('Deterministic Apps Script arithmetic; no external AI'); return local; }
     }
     if (!input.prompt) throw new AppError('invalid_arguments', 'ai_agent needs input.prompt');
+    // Owner-authorized project research fallback: explicit opt-in, fresh prompt only.
+    // Do not send accumulated agent context, personal memory or tool results to external providers.
+    if (input.project_fallback === true) {
+      if (ctx.last() || ctx.task.project || input.preflight || input.save_as || (input.tools && input.tools.length))
+        throw new AppError('invalid_arguments', 'Project fallback requires a fresh isolated prompt without tools or memory');
+      const prompt = String(input.prompt);
+      if (/-----BEGIN [^-]*PRIVATE KEY-----|(?:password|secret|api[_ -]?key|access[_ -]?token|authorization)\s*[:=]|\b(?:gh[pousr]_[A-Za-z0-9]+|sk-[A-Za-z0-9_-]+|AIza[A-Za-z0-9_-]{20,})\b/i.test(prompt))
+        throw new AppError('invalid_arguments', 'Potential credential in project fallback prompt');
+      const r = askAI([{role:'user',content:prompt}], {tier:input.tier,privacy:'public',cache:false,maxTokens:4000});
+      ctx.save('Owner-authorized isolated project reasoning by ' + r.provider + ' (' + r.model + ')');
+      return r.text;
+    }
     // Explicit public jobs are isolated from agent tools, lessons, project memory and checkpoints.
     // Never downgrade a confidential job automatically or reuse its accumulated context.
     if (input.privacy === 'public' && input.isolated_public === true && !ctx.task.project) {
