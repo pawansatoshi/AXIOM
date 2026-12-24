@@ -14,6 +14,31 @@ function h(tag, attrs, ...kids) {
   e.append(...kids.flat().filter((x) => x != null && x !== false));
   return e;
 }
+
+/** Render untrusted model text as DOM nodes, never HTML. */
+function responseMarkup(raw) {
+  const out=h('div',{class:'response-markup'});
+  const inline=s=>s.split(/(\*\*[^*]+\*\*|\x60[^\x60]+\x60)/g).map(x=>x.startsWith('**')&&x.endsWith('**')?h('strong',{},x.slice(2,-2)):x.startsWith('\x60')&&x.endsWith('\x60')?h('code',{},x.slice(1,-1)):x);
+  const parts=String(raw).split(/\x60\x60\x60/);
+  parts.forEach((part,i)=>{
+    if(i%2){const n=part.indexOf('\n'),lang=n<0?'':part.slice(0,n),code=n<0?part:part.slice(n+1);out.append(h('div',{class:'code-panel'},h('div',{class:'code-bar'},h('span',{},lang||'Code'),act('Copy code',async b=>{await navigator.clipboard.writeText(code);b.textContent='Copied';})),h('pre',{},h('code',{},code))));return;}
+    let list=null;
+    for(const line of part.split('\n')){
+      const m=line.match(/^(#{1,6})\s+(.*)$/),li=line.match(/^\s*[-*]\s+(.*)$/);
+      if(li){if(!list){list=h('ul',{});out.append(list);}list.append(h('li',{},...inline(li[1])));continue;}
+      list=null;if(m)out.append(h('h'+Math.min(4,m[1].length+1),{},...inline(m[2])));else if(line.trim())out.append(h('p',{},...inline(line)));
+    }
+  });return out;
+}
+function localAnswer(q){
+  const u=q.match(/^\s*(-?\d+(?:\.\d+)?)\s*(km|m|cm|mm|kg|g|mg|h|min|s)\s+(?:to|in)\s+(km|m|cm|mm|kg|g|mg|h|min|s)\s*\??$/i);
+  const units={km:[0,1000],m:[0,1],cm:[0,.01],mm:[0,.001],kg:[1,1000],g:[1,1],mg:[1,.001],h:[2,3600],min:[2,60],s:[2,1]};
+  if(u){const a=units[u[2].toLowerCase()],b=units[u[3].toLowerCase()];if(a[0]===b[0])return Number((Number(u[1])*a[1]/b[1]).toPrecision(12))+' '+u[3];}
+  const p=q.match(/^\s*(-?\d+(?:\.\d+)?)\s*%\s+of\s+(-?\d+(?:\.\d+)?)\s*\??$/i);if(p)return String(Number(p[1])*Number(p[2])/100);
+  const b=q.match(/^\s*unicode bold:\s*(.+)$/i);if(b)return Array.from(b[1],x=>/[A-Z]/.test(x)?String.fromCodePoint(0x1d400+x.charCodeAt(0)-65):/[a-z]/.test(x)?String.fromCodePoint(0x1d41a+x.charCodeAt(0)-97):/[0-9]/.test(x)?String.fromCodePoint(0x1d7ce+x.charCodeAt(0)-48):x).join('');
+  return null;
+}
+
 async function api(path, body) {
   const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf': csrf }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({ message: 'The server answered with HTTP ' + r.status }));
@@ -125,7 +150,7 @@ const PAGES = {
   },
   async home() {
     const chat = h('div',{'aria-live':'polite',class:'conversation'});
-    const question = h('textarea',{rows:2,placeholder:'Ask anything…','aria-label':'Chat message',style:'width:100%;font-size:16px'});
+    const question = h('textarea',{rows:1,placeholder:'Ask anything…','aria-label':'Chat message',style:'width:100%;font-size:16px'});
     const welcome=h('div',{class:'chat-welcome'},h('h1',{},'How can I help you?'),h('p',{class:'soft'},'Research. Create. Build. Solve.')); chat.append(welcome);
     const publicOK = h('input',{type:'checkbox'});
     const send = async () => {
@@ -133,16 +158,17 @@ const PAGES = {
       question.value=''; welcome.remove();
       chat.append(h('div',{class:'chat-bubble'},q));
       const answer=h('div',{style:'padding:12px;white-space:pre-wrap;overflow-wrap:anywhere'},'Checking…');chat.append(answer); answer.scrollIntoView({block:'nearest'});
+      const local=localAnswer(q);if(local!==null){answer.replaceChildren(responseMarkup(local),h('p',{class:'soft'},'Built-in tool · no AI quota'),act('Copy',async()=>navigator.clipboard.writeText(local)));return;}
       const m=q.match(/^\s*(-?\d+(?:\.\d+)?)\s*([+*/×÷-])\s*(-?\d+(?:\.\d+)?)\s*\??\s*$/);
       if(m){const a=Number(m[1]),b=Number(m[3]),op=m[2];const n=op==='+'?a+b:op==='-'?a-b:op==='*'||op==='×'?a*b:a/b;answer.textContent=Number.isFinite(n)?String(n)+'\nBuilt-in calculator · no AI quota used':'Cannot calculate a finite result.';return;}
       try {
         answer.textContent='Contacting free AI router…';
         const r=await tool('ai_ask',{prompt:q,privacy:publicOK.checked?'public':'confidential',tier:'small'});
-        answer.replaceChildren(h('div',{class:'text'},r.text||'No text returned'),h('p',{class:'soft'},[r.provider,r.model,r.tokens!==undefined?r.tokens+' tokens':''].filter(Boolean).join(' · ')));
+        answer.replaceChildren(responseMarkup(r.text||'No text returned'),act('Copy response',async b=>{await navigator.clipboard.writeText(r.text||'');b.textContent='Copied';}),h('p',{class:'soft'},[r.provider,r.model,r.tokens!==undefined?r.tokens+' tokens':''].filter(Boolean).join(' · ')));
       }catch(e){answer.replaceChildren(h('p',{class:'err'},e.message),h('p',{class:'soft'},'For non-sensitive questions, allow public providers and try again. Private prompts are never automatically sent to public providers.'));}
     };
     
-    return [h('section',{class:'chat-shell'},h('header',{class:'chat-header'},h('b',{},'AXIOM'),h('a',{href:'#operations'},'Workspace'),act('New chat',async()=>{chat.replaceChildren(welcome);question.value='';})),chat,h('div',{class:'composer'},question,h('div',{class:'composer-actions'},h('label',{class:'pick'},publicOK,h('span',{},'Public AI (non-sensitive)')),act('Send ↑',send))))];
+    return [h('section',{class:'chat-shell'},h('header',{class:'chat-header'},h('b',{},'AXIOM'),h('a',{href:'#providers'},'AI engines'),h('a',{href:'#operations'},'Workspace'),act('New chat',async()=>{chat.replaceChildren(welcome);question.value='';})),chat,h('div',{class:'composer'},question,h('div',{class:'composer-actions'},h('label',{class:'pick'},publicOK,h('span',{},'Public AI (non-sensitive)')),act('Send ↑',send))))];
   },
   async operations() {
     const [s, p, o, list] = await Promise.all([tool('status'), tool('provider_list'), api('/api/owner/overview'), tool('task_list', { limit: 100 }), roleList().catch(() => null)]);
