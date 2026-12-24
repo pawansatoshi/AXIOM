@@ -4,11 +4,12 @@ import swJs from "../../ui/sw.txt";
 import icon from "../../ui/icon.txt";
 import manifest from "../../ui/manifest.txt";
 import hash from "../../ui/hash.txt";
+import portable from "../../ui/portable.txt";
 import { shell } from "../../ui/shell.mjs";
 import { CSS } from "./html";
 
 const SHELL = shell(hash);
-const TYPES: Record<string, [string, string]> = { "/app.js": [appJs, "text/javascript"], "/know.js": [knowJs, "text/javascript"], "/sw.js": [swJs, "text/javascript"], "/app.css": [CSS, "text/css"], "/icon.svg": [icon, "image/svg+xml"], "/manifest.webmanifest": [manifest, "application/manifest+json"] };
+const TYPES: Record<string, [string, string]> = { "/app.js": [appJs, "text/javascript"], "/know.js": [knowJs, "text/javascript"], "/sw.js": [swJs, "text/javascript"], "/app.css": [CSS, "text/css"], "/icon.svg": [icon, "image/svg+xml"], "/axiom.mjs": [portable, "text/javascript"], "/manifest.webmanifest": [manifest, "application/manifest+json"] };
 
 export function asset(path: string, req: Request, head = ""): Response | null {
   const a = TYPES[path];

@@ -29,7 +29,7 @@ if (!isMainThread && workerData && workerData.axiom) {
     return { ...r, body: Buffer.from(r.body) };
   };
   const engine = runEngine(ENGINE, store, {
-    lock: workerData.lock, fetchSync: (method, url, headers, body, follow) => ask({ kind: 'fetch', method, url, headers, body, follow }),
+    lock: workerData.lock, me: workerData.me, fetchSync: (method, url, headers, body, follow) => ask({ kind: 'fetch', method, url, headers, body, follow }),
     local: (path, body) => { if (path !== '/engine/ai') return [404, { error: 'not_found', message: 'Not part of the portable AXIOM' }]; const r = ask({ kind: 'model', body }); return [r.status, r.body]; },
   });
   parentPort.on('message', ({ id, op, args }) => {
@@ -39,7 +39,7 @@ if (!isMainThread && workerData && workerData.axiom) {
       parentPort.postMessage({ id, result: JSON.stringify(out ?? null) });
     } catch (e) { parentPort.postMessage({ id, error: e.code || 'internal', message: e.code ? e.message : 'Internal engine error: ' + e.message }); }
   });
-  const key = store.one("SELECT v FROM props WHERE k='key'"); if (!key) store.run("INSERT INTO props VALUES('key',?)", crypto.randomBytes(32).toString('hex'));
+  store.run("INSERT OR IGNORE INTO props VALUES('key',?)", crypto.randomBytes(32).toString('hex'));
 }
 
 /** Opens the encrypted file. The code is checked before anything is decrypted. */
@@ -79,18 +79,18 @@ export async function host({ data, port = 8787, model, modelUrl = 'http://127.0.
     } catch (e) { answer(m, { error: 'Not reachable: ' + new URL(m.url || modelUrl).hostname + ' (' + e.message + ')' }); }
   }
   /** Two engines share the storage: one serves the app, the other does the background work. */
-  const engine = () => {
+  const engine = (me) => {
     const wait = new Map(); let n = 0, w, dead = false;
     const boot = () => {
-      w = new Worker(typeof worker === 'string' && worker.startsWith('file:') ? new URL(worker) : worker, { workerData: { axiom: true, db, lock } });
+      w = new Worker(typeof worker === 'string' && worker.startsWith('file:') ? new URL(worker) : worker, { workerData: { axiom: true, db, lock, me } });
       w.on('message', (m) => { if (m.kind) return outside(m); const p = wait.get(m.id); wait.delete(m.id); if (p) m.error ? p[1](Object.assign(new Error(m.message), { code: m.error })) : p[0](JSON.parse(m.result)); });
-      const gone = (e) => { wait.forEach((p) => p[1](Object.assign(new Error('The engine stopped: ' + (e && e.message || 'unknown')), { code: 'engine_stopped' }))); wait.clear(); if (!dead) { Atomics.store(lock, 0, 0); setTimeout(boot, 1000); } };
+      const gone = (e) => { wait.forEach((p) => p[1](Object.assign(new Error('The engine stopped: ' + (e && e.message || 'unknown')), { code: 'engine_stopped' }))); wait.clear(); if (!dead) { if (Atomics.compareExchange(lock, 0, me, 0) === me) Atomics.notify(lock, 0); setTimeout(boot, 1000); } };
       w.once('error', gone); w.once('exit', () => { if (wait.size) gone(); });
     };
     boot();
     return { ask: (op, args) => new Promise((yes, no) => { const id = ++n; wait.set(id, [yes, no]); w.postMessage({ id, op, args }); }), stop: () => { dead = true; return w.terminate(); } };
   };
-  const front = engine(), behind = engine();
+  const front = engine(1), behind = engine(2);
   await front.ask('setup');
   const imported = copy ? await front.ask('import', copy) : null;
 

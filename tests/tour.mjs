@@ -56,6 +56,32 @@ export default async ({ page, google, O }) => {
   }
   await go('chat', 'What are you working on?'); await shot('17-desktop'); await page.setViewportSize({ width: 360, height: 740 }); ok('every page fits from 320 to 1440 pixels');
 
+  // A small GitHub: one file, branches, a pull request whose first test run fails.
+  const files = { main: 'export const water = 1;\n' }; let pull = null, green = false;
+  const { privateKey } = (await import('node:crypto')).default.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  google.engine.call('project_save', { id: 'garden', can_branch: true, can_pr: true }, OWNER);
+  const gh = (m, re, fn) => google.route(m, new RegExp('^https://api\\.github\\.com' + re), fn), R = '/repos/me/garden', body = (r) => JSON.parse(r.payload || '{}');
+  const shaOf = (x) => (x.length + '').padStart(40, '0'); let next = '';
+  gh('GET', '/app$', () => ({ slug: 'ws' }));
+  google.engine.call('connector_set', { name: 'github_app', value: { id: '1', slug: 'ws', pem: privateKey.export({ type: 'pkcs1', format: 'pem' }) } }, OWNER);
+  gh('GET', R + '$', () => ({ default_branch: 'main' })); gh('GET', R + '/installation', () => ({ id: 5 })); gh('POST', '/app/installations/5/access_tokens', () => ({ token: 't' }));
+  gh('GET', R + '/contents/', (u) => { const b = u.searchParams.get('ref') || 'main'; if (u.pathname.endsWith('/contents/')) return [{ path: 'water.js', type: 'file', size: 24 }]; return files[b] === undefined ? [404, { message: 'Not Found' }] : { path: 'water.js', sha: shaOf(files[b]), size: files[b].length, encoding: 'base64', content: Buffer.from(files[b]).toString('base64') }; });
+  gh('GET', R + '/git/ref/heads/', (u) => { const b = decodeURIComponent(u.pathname.split('/heads/')[1]); return files[b] === undefined ? [404, {}] : { object: { sha: 'c'.repeat(40) } }; });
+  gh('GET', R + '/git/commits/', () => ({ tree: { sha: 't'.repeat(40) } })); gh('POST', R + '/git/trees', (_u, r) => { next = body(r).tree[0].content; return { sha: 'n'.repeat(40) }; }); gh('POST', R + '/git/commits', () => ({ sha: 'abcdef1'.padEnd(40, '0') }));
+  gh('POST', R + '/git/refs', (_u, r) => { files[body(r).ref.slice(11)] = next; return {}; }); gh('PATCH', R + '/git/refs/heads/', (u) => { files[decodeURIComponent(u.pathname.split('/heads/')[1])] = next; return {}; });
+  gh('GET', R + '/pulls\\?', () => (pull ? [pull] : [])); gh('POST', R + '/pulls$', (_u, r) => { const b = body(r); return pull = { number: 7, title: b.title, body: b.body, state: 'open', head: { ref: b.head, sha: 'abcdef1'.padEnd(40, '0') }, base: { ref: 'main' }, html_url: 'https://github.com/me/garden/pull/7', user: { login: 'me' }, updated_at: new Date().toISOString(), merged: false }; });
+  gh('GET', R + '/pulls/7$', () => pull); gh('GET', R + '/pulls/7/files', () => [{ filename: 'water.js', status: 'modified', additions: 1, deletions: 1, patch: '-export const water = 1;\n+export const water = 2;' }]);
+  gh('GET', R + '/commits/\\w+/check-runs', () => ({ check_runs: [{ name: 'tests', status: 'completed', conclusion: green ? 'success' : 'failure' }] })); gh('GET', R + '/actions/runs\\?', () => ({ workflow_runs: [] }));
+  await go('repo/me/garden/water.js', 'export const water = 1;'); await page.getByRole('button', { name: 'Edit', exact: true }).click(); await page.fill('textarea.code', 'export const water = 2;\n'); await fits('editor'); await shot('18-edit');
+  await page.getByRole('button', { name: 'Save to the branch' }).click(); await page.getByRole('button', { name: 'Open a pull request' }).click(); await page.getByText('Tests failed.').waitFor(); assert.equal(files.main, 'export const water = 1;\n'); assert.ok(Object.entries(files).some(([b, x]) => b.startsWith('phone/') && x === 'export const water = 2;\n')); await fits('pull request'); await shot('19-pull');
+  green = true; await page.reload(); await page.getByText('All tests passed.').waitFor(); await page.getByRole('button', { name: 'Merge' }).waitFor(); ok('a file is changed on the phone, on a branch, with its pull request and test result');
+
+  await go('chat', 'What are you working on?'); const asked = google.requests.filter((r) => /engine\/ai/.test(r.url)).length;
+  for (const [q, a] of [['What is 18% of 2,450?', '441'], ['convert 5 miles to km', '8.04672 km'], ['molar mass of H2SO4', '98.072 g/mol']]) { await say(q); await page.locator('.big', { hasText: a }).waitFor(); } await shot('20-calculated');
+  google.route('GET', /en\.wikipedia\.org/, () => ({ query: { pages: [{ index: 1, title: 'Photosynthesis', extract: 'Photosynthesis is a system of biological processes.', canonicalurl: 'https://en.wikipedia.org/wiki/Photosynthesis' }] } }));
+  await say('What is photosynthesis?'); await page.getByText('Reference text, not written by AI').waitFor(); await fits('reference'); await shot('21-reference');
+  assert.equal(google.requests.filter((r) => /engine\/ai/.test(r.url)).length, asked); ok('calculations and definitions use no AI');
+
   await go('vault', 'Portable copy'); await page.fill('input[type=password]', 'a long test passphrase');
   const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download the copy' }).click()]); await file.saveAs(out + '/portable.json'); assert.equal(JSON.parse(readFileSync(out + '/portable.json')).format, 'axiom-portable-1'); ok('the portable copy is made on the phone');
 

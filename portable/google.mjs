@@ -110,9 +110,9 @@ export function drive(store, method, u, req) {
 /**
  * Runs the engine source in its own context.
  *   fetchSync(method, url, headers, body, follow) -> { status, headers, body: Buffer }
- *   lock: Int32Array on shared memory, so that a second thread waits as a second execution would at Google
+ *   lock: Int32Array on shared memory that holds the number (`me`) of the thread that has the lock, so that a second thread waits as a second execution would at Google
  */
-export function runEngine(source, store, { fetchSync, lock, local }) {
+export function runEngine(source, store, { fetchSync, lock, me, local }) {
   const blob = (b, type, name) => ({ getBytes: () => signed(b), getDataAsString: () => b.toString('utf8'), setContentType(x) { return blob(b, x, name); }, getContentType: () => type, getName: () => name, _b: b });
   const fetch = (url, req = {}) => {
     const method = (req.method || 'get').toUpperCase(), u = new URL(url);
@@ -138,7 +138,7 @@ export function runEngine(source, store, { fetchSync, lock, local }) {
   const context = vm.createContext({
     console, PropertiesService: { getScriptProperties: () => prop }, CacheService: { getScriptCache: () => cache },
     LockService: { getScriptLock: () => ({
-      tryLock: (ms) => { const end = Date.now() + ms; while (Atomics.compareExchange(lock, 0, 0, 1) !== 0) { if (Date.now() >= end) return false; Atomics.wait(lock, 0, 1, Math.min(200, end - Date.now())); } return true; },
+      tryLock: (ms) => { const end = Date.now() + ms; for (let held; (held = Atomics.compareExchange(lock, 0, 0, me)) !== 0;) { if (Date.now() >= end) return false; Atomics.wait(lock, 0, held, Math.min(200, Math.max(1, end - Date.now()))); } return true; },
       releaseLock: () => { Atomics.store(lock, 0, 0); Atomics.notify(lock, 0); } }) },
     ScriptApp: { getOAuthToken: () => 'local', getProjectTriggers: () => [{ getHandlerFunction: () => 'onSchedule' }], deleteTrigger() {}, newTrigger: () => ({ timeBased: () => ({ everyMinutes: () => ({ create() {} }) }) }) },
     Utilities: {
