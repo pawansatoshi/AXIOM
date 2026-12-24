@@ -2,6 +2,8 @@ import json
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
+from compute.engine.store import Busy
 import urllib.request
 import urllib.error
 from http.server import HTTPServer
@@ -32,6 +34,10 @@ class LocalApiTests(unittest.TestCase):
                         call("/tasks",auth=False)
                     self.assertEqual(e.exception.code,401)
                     self.assertEqual(call("/health")[0],200)
+                    with patch.object(q,"add",side_effect=Busy("held")):
+                        with self.assertRaises(urllib.error.HTTPError) as e:
+                            call("/tasks",{"id":"busy","prompt":"test"})
+                        self.assertEqual(e.exception.code,503)
                     self.assertEqual(call("/tasks",{"id":"one","prompt":"test"})[0],201)
                     with self.assertRaises(urllib.error.HTTPError) as e:
                         call("/tasks",{"id":"one","prompt":"different"})
