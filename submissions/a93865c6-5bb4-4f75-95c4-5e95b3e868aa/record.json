@@ -1,0 +1,18 @@
+{
+ "id": "a93865c6-5bb4-4f75-95c4-5e95b3e868aa",
+ "at": "2026-12-24T05:19:48+00:00",
+ "note": "crew scheduling: base limits inside the searches",
+ "result": {
+  "id": "a93865c6-5bb4-4f75-95c4-5e95b3e868aa",
+  "status": "pending",
+  "score": null,
+  "error": null,
+  "progress": {
+   "ahead": 68,
+   "instances_done": null,
+   "instances_total": null,
+   "results_in_minutes": 433
+  },
+  "problems": []
+ }
+}

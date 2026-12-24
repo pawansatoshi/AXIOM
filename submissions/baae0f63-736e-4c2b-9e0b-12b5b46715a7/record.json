@@ -8,10 +8,10 @@
   "score": null,
   "error": null,
   "progress": {
-   "ahead": 62,
+   "ahead": 58,
    "instances_done": null,
    "instances_total": null,
-   "results_in_minutes": 458
+   "results_in_minutes": 348
   },
   "problems": []
  }
