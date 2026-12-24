@@ -185,7 +185,10 @@ function tick(source, budgetMs) {
     while (now() < deadline - Math.min(60000, budgetMs / 3) && now() - began < allowance && !props().getProperty('estop')) {
       const task = tx((s) => {
         if (Object.values(s.tasks).filter((t) => t.status === 'running' && t.lease.owner === 'engine').length >= MAX_RUNNING) return null;
-        const next = Object.values(s.tasks).filter((t) => ready(t) && INTERNAL_KINDS.includes(t.kind)).sort(byPriority)[0];
+        // Reconsider isolated public quota pauses when an eligible provider becomes available.
+        // Never reclassify confidential tasks or bypass an active lease.
+        const publicReady = Object.keys(PROVIDERS).some(id => providerState(s, id).available);
+        const next = Object.values(s.tasks).filter((t) => INTERNAL_KINDS.includes(t.kind) && (ready(t) || (publicReady && t.status === 'paused' && !t.lease && t.attempts < t.max && !t.project && t.kind === 'ai_agent' && t.input && t.input.privacy === 'public' && t.input.isolated_public === true && !t.input.preflight && !(t.input.tools && t.input.tools.length) && !t.seq && /^No free AI provider is available/.test(t.error || '') && now() - t.updated >= 300000))).sort(byPriority)[0];
         return next ? start(s, next, 'engine', 420) : null;
       });
       if (!task) break;
