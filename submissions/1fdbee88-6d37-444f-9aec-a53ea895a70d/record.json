@@ -1,0 +1,18 @@
+{
+ "id": "1fdbee88-6d37-444f-9aec-a53ea895a70d",
+ "at": "2026-12-24T04:07:48+00:00",
+ "note": "crew scheduling: ignore columns and legs beyond the stated size",
+ "result": {
+  "id": "1fdbee88-6d37-444f-9aec-a53ea895a70d",
+  "status": "pending",
+  "score": null,
+  "error": null,
+  "progress": {
+   "ahead": 34,
+   "instances_done": null,
+   "instances_total": null,
+   "results_in_minutes": 191
+  },
+  "problems": []
+ }
+}
