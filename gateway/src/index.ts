@@ -1,7 +1,7 @@
 import { GRANTS, TOOLS, allowed, check, inputSchema } from "../../shared/registry.js";
 import { AppError, type Env, type Principal, type Role } from "./types";
 import { audit, day, getSetting, json, parse, rateLimit, readJson, setSetting } from "./util";
-import { OWNER, authState, bearer, claim, createPrincipal, issueCode, login, logout, requireSession, session } from "./auth";
+import { OWNER, authState, bearer, claim, createPrincipal, issueCode, login, logout, requireSession, session, recoveryCreate, recoveryReset } from "./auth";
 import { authorize, register, resourceMetadata, revoke, serverMetadata, token } from "./oauth";
 import { cleanup, engineAI, pair, watchdog } from "./engine";
 import { cleanupApprovals, dispatch, drill, openApprovals } from "./providers/index";
@@ -75,7 +75,8 @@ async function authRoutes(req: Request, env: Env, p: string, ip: string): Promis
   if (req.method !== "POST" || !(req.headers.get("content-type") ?? "").startsWith("application/json") || (req.headers.get("origin") ?? env.PUBLIC_ORIGIN) !== env.PUBLIC_ORIGIN) throw new AppError(403, "forbidden", "Not allowed");
   if (p === "/api/auth/logout") { await requireSession(env, req); return json({ ok: true }, 200, { "set-cookie": await logout(env, req, !!(await readJson(req)).everywhere) }); }
   const b = await readJson(req, 2000);
-  const s = p === "/api/auth/claim" ? await claim(env, ip, b.code, b.key) : p === "/api/auth/login" ? await login(env, ip, b.key) : null;
+  if (p === '/api/auth/recovery-create') { await requireSession(env, req); return json(await recoveryCreate(env, ip, b.key)); }
+  const s = p === '/api/auth/recovery-reset' ? await recoveryReset(env, ip, b.code, b.key) : p === "/api/auth/claim" ? await claim(env, ip, b.code, b.key) : p === "/api/auth/login" ? await login(env, ip, b.key) : null;
   if (!s) throw new AppError(404, "not_found", "Not found");
   return json({ ok: true, csrf: s.csrf }, 200, { "set-cookie": s.cookie });
 }
