@@ -26,6 +26,7 @@ import worker  # noqa: E402
 POINTER = "parl-drive-backup"
 STATE_FILES = ("best.csv", "history.jsonl", "research.json")
 JOB_FILES = ("solve.cpp", "walk.cpp", "hubs.json")
+LAB_FILES = ("lab-research.json", "lab-promoted.json", "lab-scoreboard.json")
 LIMIT = 950_000  # the gateway accepts one million bytes per request
 
 
@@ -33,7 +34,7 @@ def pack(state):
     """The same files always give the same archive, so its hash shows whether anything changed."""
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode="w") as t:
-        for f in [state / n for n in STATE_FILES] + [HERE / "job" / n for n in JOB_FILES]:
+        for f in [state / n for n in STATE_FILES + LAB_FILES] + [HERE / "job" / n for n in JOB_FILES]:
             if f.exists():
                 data = f.read_bytes()
                 info = tarfile.TarInfo(f.name)
@@ -46,7 +47,7 @@ def unpack(data, folder):
     folder.mkdir(parents=True, exist_ok=True)
     with tarfile.open(fileobj=io.BytesIO(lzma.decompress(data))) as t:
         for m in t.getmembers():
-            if m.name not in STATE_FILES + JOB_FILES or not m.isfile():
+            if m.name not in STATE_FILES + JOB_FILES + LAB_FILES or not m.isfile():
                 raise ValueError("unexpected file in the backup")
             (folder / m.name).write_bytes(t.extractfile(m).read())
 
