@@ -27,5 +27,12 @@ async function refresh(){
 }
 async function run(fn){el('submit').disabled=true;el('refresh').disabled=true;el('status').textContent='Working…';try{await fn();el('status').textContent='Updated'}catch(e){el('status').textContent=e.message}finally{el('submit').disabled=false;el('refresh').disabled=false}}
 el('refresh').onclick=()=>run(refresh);
-el('submit').onclick=()=>run(async()=>{if(!el('prompt').value.trim())throw Error('Enter a prompt');await call('/tasks',{id:crypto.randomUUID(),prompt:el('prompt').value});el('prompt').value='';await refresh()});
+let pending=null;
+el('submit').onclick=()=>run(async()=>{
+ const prompt=el('prompt').value;
+ if(!prompt.trim())throw Error('Enter a prompt');
+ if(!pending||pending.prompt!==prompt)pending={id:crypto.randomUUID(),prompt};
+ try{await call('/tasks',pending)}catch(e){if(e.message!=='HTTP 409')throw e}
+ pending=null;el('prompt').value='';await refresh();
+});
 </script></html>
