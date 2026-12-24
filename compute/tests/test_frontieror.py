@@ -270,6 +270,21 @@ class Ledger(unittest.TestCase):
                 self.assertEqual((tmp / "out" / slug / "solve.py").read_text(), f"version {n}")
 
 
+class Clean(unittest.TestCase):
+    def test_extra_columns_and_legs_are_ignored(self):
+        text = (Path(bench.__file__).parent / "solvers/hoffman1993/solve.py").read_text()
+        body = "def clean" + text.split("def clean", 1)[1].split("\n\n\n", 1)[0]
+        space = {}
+        exec(body, space)
+        d = {"dimensions": {"num_rows": 2, "num_cols": 2}, "cost_vector": [1, 2, 3], "has_base_constraints": True,
+             "constraint_matrix_A": {"columns": [[0, 5], [1, 1], [0, 1]]},
+             "base_constraints": {"D_matrix": {"rows": [[1, 1, 1]]}}}
+        d = space["clean"](d)
+        self.assertEqual(d["constraint_matrix_A"]["columns"], [[0], [1]])
+        self.assertEqual(d["cost_vector"], [1, 2])
+        self.assertEqual(d["base_constraints"]["D_matrix"]["rows"], [[1, 1]])
+
+
 class Backup(unittest.TestCase):
     def test_what_is_saved_comes_back(self):
         memory, tasks = {}, {}
