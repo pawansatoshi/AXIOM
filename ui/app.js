@@ -178,7 +178,21 @@ const PAGES = {
     const x = await tool('task_get', { id });
     if (x.team) await roleList();
     const live = LIVE.includes(x.status), last = x.checkpoints[x.checkpoints.length - 1], work = (last && last.state && last.state.work) || [];
-    return [back('tasks', t('Tasks')), h('h1', {}, x.title), badge(x.status),
+    const activity = h('div', {'aria-live':'polite'}, h('p',{class:'soft'},'Checking live scheduler…'));
+    const started = Date.parse(x.created);
+    const updateActivity = async () => {
+      if (!activity.isConnected) return;
+      try {
+        const [fresh, s] = await Promise.all([tool('task_get',{id}),tool('status')]);
+        if (!activity.isConnected) return;
+        const age = Math.max(0,Math.floor((Date.now()-started)/1000));
+        activity.replaceChildren(fact('Live status',fresh.status),fact('Elapsed',Math.floor(age/60)+'m '+age%60+'s'),fact('Last scheduler run',when(s.scheduler.last_run)),fact('Scheduler runtime',s.scheduler.runtime_today_min+' / '+s.scheduler.runtime_limit_min+' min'),fact('Last checked',new Date().toLocaleTimeString()),h('p',{class:'soft'},fresh.status==='queued'?'Waiting for scheduler; AI has not started.':fresh.status==='running'?'Worker is executing.':'Current state: '+fresh.status),...(fresh.checkpoints||[]).slice(-3).map(c=>h('p',{class:'text'},when(c.ts)+' · '+c.summary)),fresh.error&&h('p',{class:'err'},fresh.error));
+        if(fresh.status!==x.status || fresh.updated!==x.updated) { refresh(); return; }
+      } catch(e) { if(activity.isConnected) activity.replaceChildren(h('p',{class:'err'},'Live check failed: '+e.message)); }
+      if(activity.isConnected && live) setTimeout(updateActivity,15000);
+    };
+    setTimeout(updateActivity,1000);
+    return [back('tasks', t('Tasks')), h('h1', {}, x.title), badge(x.status),card(h('h2',{},'Live activity'),activity),
       card(fact(t('Created by'), x.created_by), fact(t('Updated'), when(x.updated)), fact(t('Attempts'), x.attempts + ' / ' + x.max_attempts), live && x.next_run && x.status !== 'running' && fact(t('Next run'), when(x.next_run)), x.worker && fact(t('Worker'), x.worker), x.ai_tokens > 0 && fact(t('AI tokens used'), x.ai_tokens.toLocaleString('en-IN'))),
       x.team && card(h('h2', {}, t('Team')), h('ol', { class: 'parts' }, x.team.map((p, i) => { const w = p.state === 'done' && work[i]; return h('li', { class: p.state }, h('div', { class: 'fact' }, h('b', {}, roles[p.role] ? roles[p.role].name : p.role), h('span', { class: 'badge ' + (p.state === 'done' ? 'done' : p.state === 'working' ? x.status : '') }, t(partState(x, p)))), p.steps > 0 && h('p', { class: 'fine' }, steps(p.steps) + (w && Object.keys(w.tools || {}).length ? ': ' + Object.entries(w.tools).map(([k, n]) => k + ' ' + n).join(', ') : '')), w && h('details', {}, h('summary', {}, t('Task and result')), h('p', { class: 'soft text' }, w.task), h('p', { class: 'text' }, w.result))); }))),
       x.error && h('p', { class: x.status === 'failed' ? 'err' : 'soft' }, x.error), x.result && card(h('h2', {}, t('Result')), h('p', { class: 'text' }, x.result)),
