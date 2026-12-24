@@ -1,22 +1,26 @@
 """Unattended PARL optimizer. Runs the compiled solver with varied settings, keeps only verified improvements.
 
-Every valid program the solver finds for a puzzle joins that puzzle's pool. After a few new ones, recombine.py looks
-for a shorter program inside the pool. Without ortools that step is left out.
+Every program the solver finds is cleaned up and joins its puzzle's pool. After a few new ones, recombine.py looks for
+a shorter program inside the pool. In between, the programs are shortened in two ways: walk.cpp swaps helper values
+until one is no longer needed, and recombine.py adds other new values. Time goes to whatever saves most per second.
+Without ortools only the solver and the walk run.
 
 Checkpoints to OUT after every improvement batch, so a killed run resumes from its own files.
 Usage: worker.py --puzzles P.csv --solver ./solve --programs best.csv --out DIR --seconds N [--cpus C]
 """
 import argparse
 import csv
+import ctypes
 import importlib.util
 import json
 import lzma
+import multiprocessing
 import os
 import random
 import signal
 import subprocess
 import time
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
 from pathlib import Path
 
 import ideas
@@ -24,6 +28,8 @@ import recombine
 
 RUN_LIMIT = 600  # seconds for one puzzle under one setting
 POOL = 10  # programs kept per puzzle
+POLISH, MIDDLES = 3, 30  # seconds and new values for a clean-up of one program
+WALK, FIRST_WALK = 0.05, 0.02  # seconds per instruction for a walk from a kept program, and from a new one
 FRESH = 2  # new programs before a pool is worth recombining
 
 
@@ -94,11 +100,17 @@ def setting(rng):
             "SEED0": str(rng.randrange(1 << 30)), "NZ": f"{rng.choice([0, 0, 0.3, 0.6, 1.0]):.1f}"}
 
 
+def end_with_parent():
+    """Helper processes must not outlive a worker that is killed. Linux only."""
+    ctypes.CDLL(None).prctl(1, signal.SIGKILL)
+
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("--puzzles", required=True)
     a.add_argument("--solver", required=True)
     a.add_argument("--programs", required=True, help="the best program of every puzzle, as a submission file")
+    a.add_argument("--walk", help="the compiled walk.cpp")
     a.add_argument("--hubs", help="JSON of puzzle id to alternative lists of helper values to build first")
     a.add_argument("--ideas", type=Path, help="JSON list of research ideas to measure and use, see ideas.py")
     a.add_argument("--panel", type=int, default=40, help="puzzles in the trial of each idea")
@@ -136,6 +148,8 @@ def main():
              for i, p in P.items()}
 
     hubs = json.loads(Path(a.hubs).read_text()) if a.hubs else {}
+    at = {}  # where the last walk of a puzzle ended, a program as short as its best
+    records = {}  # (kind, puzzle) -> [instructions saved, fading with every try, seconds]
     authors, measured = {}, {}  # which ideas proposed a helper list, and how each idea did
 
     def text_of(i, h):
@@ -157,18 +171,50 @@ def main():
         try:
             r = subprocess.run([a.solver, "1"], input=text, capture_output=True, text=True,
                                timeout=RUN_LIMIT, env={**os.environ, **env})
-            return i, env, r.stdout, time.time() - t, h
+            return i, env, polished(i, r.stdout), time.time() - t, h
         except subprocess.TimeoutExpired:
             return i, env, None, time.time() - t, h
 
-    def combine(i, programs, seed):
+    def think(*args, **kwargs):
+        """Recombination is mostly Python, so it runs in its own processes to use every core."""
+        return brain.submit(recombine.recombine, *args, **kwargs).result()
+
+    def walk(i, prog, seed, rate):
+        """A program that is at most as long as prog, or None. It is replayed like any other before it counts."""
+        p, values = P[i], [s[3] for s in recombine.trace(P[i], prog)]
+        text = " ".join(map(str, [i, p["limit"], p["registers"], len(prog), len(p["start"]), *p["start"],
+                                  len(p["targets"]), *p["targets"], len(values), *values])) + "\n"
+        out = subprocess.run([a.walk, str(max(0.5, rate * len(prog))), str(seed)], input=text, capture_output=True,
+                             text=True, timeout=RUN_LIMIT).stdout
+        return json.loads(out.split("\t", 1)[1]) if out else None
+
+    def wander(i, prog, seed):
         t = time.time()
         try:
-            prog = recombine.recombine(P[i], programs, a.recombine, seed=seed)
+            new = walk(i, prog, seed, WALK)
+        except Exception as e:
+            print(f"walking {i} failed: {e!r}", flush=True)
+            new = None
+        return i, "walk", new and f"{i}\t{json.dumps(new)}", time.time() - t, []
+
+    def polished(i, out):
+        """The solver's program after a short clean-up, or the original if that does not help."""
+        try:
+            prog = json.loads(out.strip().split("\t", 1)[1])
+            size = replay(P[i], prog)
+            new = walk(i, prog, 1, FIRST_WALK) if a.walk else think(P[i], [prog], POLISH) if recombining else None
+            return f"{i}\t{json.dumps(new)}" if new and replay(P[i], new) < size else out
+        except Exception:
+            return out  # take() judges it
+
+    def combine(i, programs, seed, kind="recombine", new=0):
+        t = time.time()
+        try:
+            prog = think(P[i], programs, a.recombine if kind == "recombine" else POLISH, seed=seed, new=new)
         except Exception as e:
             print(f"recombining {i} failed: {e!r}", flush=True)
             prog = None
-        return i, "recombine", prog and f"{i}\t{json.dumps(prog)}", time.time() - t, []
+        return i, kind, prog and f"{i}\t{json.dumps(prog)}", time.time() - t, []
 
     def take(result):
         """Book a finished run. Returns the length of its program, or None."""
@@ -177,6 +223,12 @@ def main():
         state["recombined"] += env == "recombine"
         state["tries"][i] = state["tries"].get(i, 0) + 1
         state["cpu"][i] = round(state["cpu"].get(i, 0) + sec, 2)
+        kind = env if type(env) is str else "solver"
+        book = state.setdefault("kinds", {}).setdefault(kind, [0, 0, 0])  # runs, seconds, instructions saved
+        book[0] += 1
+        book[1] = round(book[1] + sec, 2)
+        record = records.setdefault((kind, i), [0, 0])
+        record[0], record[1] = record[0] * 0.7, record[1] + sec
         if out is None:
             state["timeouts"] += type(env) is dict
             return None
@@ -189,11 +241,15 @@ def main():
         except Exception:
             state["bad"] += 1
             return None
+        if env == "walk" and n <= best[i]:
+            at[i] = prog
         if prog not in pools[i]:
             pools[i] = sorted([*pools[i], prog], key=len)[:POOL]
             fresh[i] += type(env) is dict
         if n < best[i]:
             gain = best[i] - n
+            book[2] += gain
+            record[0] += gain
             if env == "recombine":
                 state["recombine_saved"] += gain
             for name in authors.get((i, tuple(h)), ()):
@@ -249,12 +305,30 @@ def main():
             saved += everywhere([i for i in P if i not in chosen])[1]
         return {**ideas.judge(base, mine), "error": error, "covers": len(mine), "saved": saved}
 
+    def share(kinds):
+        """Draw the next kind of work, in proportion to what each saved per second in this run; each keeps a chance."""
+        books = [state.get("kinds", {}).get(k, [0, 0, 0]) for k in kinds]
+        rates = [(saved + 1) / (seconds + 20) for _, seconds, saved in books]
+        return rng.choices(kinds, [max(r, 0.05 * max(rates)) for r in rates])[0]
+
+    def promise(kind, i):
+        """Instructions a clean-up of this puzzle may save per second, from its own record. Untried puzzles look alike."""
+        gain, sec = records.get((kind, i), (0, 0))
+        return (gain + best[i] * 0.004) / (sec + best[i] * WALK) * rng.uniform(0.5, 1)
+
     def next_job():
         ready = [x for x in P if fresh[x] >= FRESH and x not in busy] if recombining else []
-        if ready:
+        kind = share(["solver", *["walk"] * bool(a.walk), *["polish"] * recombining, *["recombine"] * bool(ready)])
+        if kind == "recombine":
             i = max(ready, key=best.get)
             fresh[i] = 0
             return i, pool.submit(combine, i, list(pools[i]), state["runs"])
+        if kind in ("polish", "walk"):
+            i = max((x for x in P if x not in busy), key=lambda x: promise(kind, x))
+            if kind == "walk":  # mostly from where the last walk ended, else from another program of the pool
+                prog = at.get(i) if i in at and rng.random() < 0.7 else rng.choice(pools[i][:5])
+                return i, pool.submit(wander, i, prog, rng.randrange(1, 10**9))
+            return i, pool.submit(combine, i, [found.get(i) or given[i]], rng.randrange(10**6), kind, MIDDLES)
         i = max((x for x in P if x not in busy), key=priority)
         return i, pool.submit(run, i, pick(i), setting(rng))
 
@@ -267,7 +341,8 @@ def main():
                                         "seed": a.seed, "elapsed": round(time.time() - begun)})
 
     last, busy, pending = 0, set(), set()
-    with ThreadPoolExecutor(a.cpus) as pool:
+    with ProcessPoolExecutor(a.cpus, multiprocessing.get_context("spawn"), end_with_parent) as brain, \
+            ThreadPoolExecutor(a.cpus) as pool:
         if a.ideas and state["resumes"] == 0:
             trial(json.loads(a.ideas.read_text()))
         while pending or not (stop or time.time() - begun > a.seconds):
@@ -288,7 +363,8 @@ def main():
                       flush=True)
     checkpoint()
     print(f"finished runs {state['runs']} total {state['total']} improved {len(found)} bad {state['bad']} "
-          f"recombined {state['recombined']} saving {state['recombine_saved']}", flush=True)
+          f"recombined {state['recombined']} saving {state['recombine_saved']} "
+          f"by kind {state.get('kinds')}", flush=True)
 
 
 if __name__ == "__main__":

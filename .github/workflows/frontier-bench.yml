@@ -12,8 +12,11 @@ on:
         type: boolean
         default: false
   push:
+    branches: [main]  # a branch that merges main must not start or collect runs with its own code
     paths: [compute/frontier/requests/bench.txt]
   schedule:
+    # GitHub's schedule was unreliable here (the first schedule run ever came on 2026-12-23 at 21:32 UTC), so
+    # the Google engine also dispatches this workflow at these times.
     - cron: '41 */4 * * *'
 permissions:
   contents: write

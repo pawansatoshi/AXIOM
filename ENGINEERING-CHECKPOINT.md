@@ -6,7 +6,27 @@ Last update: 2026-12-23
 
 Everything is live. The engine runs in the owner's Google account since 2026-12-23, 17:18 IST: it stores its data in the real Drive, and Google starts it every five minutes without any device. The owner's 67 repositories, 12 of them private, are imported read-only.
 
-Nothing is waiting for the owner. Optional: one more read-only Google permission would show whether billing is linked to the Cloud project. It means pasting the manifest again, and the owner asked on 2026-12-23 to leave the working Apps Script project alone, so do not ask for it. The engine cannot change anything in Google Cloud either way.
+## Working without Claude (deadline 30 December 2026)
+
+| What must work alone | State | Evidence |
+| --- | --- | --- |
+| Start by itself, phone off | **Proven live** | Google's timer, about every 5 minutes |
+| Plan and write code, branch, pull request | **Proven live** | The free model wrote [PR 27](https://github.com/pawansatoshi/AXIOM/pull/27) in task `task_ec660445ddb74c89ada7`, 23 December, 15:19 to 15:22 UTC, with no Claude session involved after the goal was given |
+| Read a failing test and repair it | **Proven live** | The first version failed [run 51367368140](https://github.com/pawansatoshi/AXIOM/actions/runs/51367368140). After the quota reset the agent committed `ff4f579` at 00:06 UTC on 24 December, and [run 51469794573](https://github.com/pawansatoshi/AXIOM/actions/runs/51469794573) passed. No Claude session took part in the repair. It changed no test |
+| Quality of that code | Good, with a gap | Checked separately: equal to an independent calculation for 1,500 random schedules. It still accepts some malformed input such as `1,,2` or `*/5/2`, so PR 27 is not ready to merge |
+| Pause at the quota, resume after the reset | **Proven live** | Paused 23 December 15:29 UTC, went on 24 December 00:05 UTC from its Drive checkpoint |
+| Take over from a dead worker | **Proven live** | [run 51357046434](https://github.com/pawansatoshi/AXIOM/actions/runs/51357046434) |
+| Back up | 66 of 67 repositories | Task `task_5a12ca603994499091d8`, 24 December 00:27 UTC. `MoneyPrinterTurbo-Extended` does not fit: Google fetches at most 50 MB at once, and two of its font files have 55.8 MB each |
+| Restore | State and Drive rehearsal **proven live**, repository restore failing | [run 51357046434](https://github.com/pawansatoshi/AXIOM/actions/runs/51357046434) restored a repository. On 24 December 00:22 UTC (`task_bd7fc6d49bb04d6bb71f`) it failed with "Invalid tree info", because nothing differed and GitHub refuses an empty change. Corrected, to be repeated live |
+| Scheduled research workflows | **Proven live** | All Claude sessions were stopped on 23 December from 18:36 to 23:02 UTC. The engine started [51417322602](https://github.com/pawansatoshi/AXIOM/actions/runs/51417322602) (19:19, failed on an error corrected since), [51434949973](https://github.com/pawansatoshi/AXIOM/actions/runs/51434949973) (20:49, benchmark collected, 25 shorter programs merged, next benchmark started), [51434954199](https://github.com/pawansatoshi/AXIOM/actions/runs/51434954199) (20:49, failed: download limit of the container registry) and [51440785582](https://github.com/pawansatoshi/AXIOM/actions/runs/51440785582) (21:20, passed). GitHub's own timer also works, but late and with gaps |
+| Project memory files | **Proven live** | Written at 18:44 and 21:49 UTC. The system test compared 16 files with their checksums |
+| Expert team | Runs live, first goal **failed** | `task_e1fcfb6f27fb448592cc`, 24 December 00:12 to 00:16 UTC: one role used all 14 steps and 61,936 tokens reading ten files one by one, some twice. Now a role reads up to six things in one step, knows how many steps are left, and hands on unfinished work. To be repeated live |
+
+Free AI is the tightest limit. Cloudflare refused further work on 24 December at 00:19 UTC after 5,134 of its 10,000 daily units, with no other use that day in its own statistics. The reason is not known. Since then the engine asks again every two hours instead of waiting for the next day.
+
+Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Dashboard: [docs/design/DESIGN.md](docs/design/DESIGN.md).
+
+Optional for the owner: one more read-only Google permission would show whether billing is linked to the Cloud project. It means pasting the manifest again, and the owner asked on 2026-12-23 to leave the working Apps Script project alone, so do not ask for it. The engine cannot change anything in Google Cloud either way.
 
 ## Acceptance
 
@@ -24,9 +44,9 @@ Nothing is waiting for the owner. Optional: one more read-only Google permission
 | Drive backup and restore | **Proven live**, except replacing the live state | [run 51331051951](https://github.com/pawansatoshi/AXIOM/actions/runs/51331051951): a state backup was verified and restored into spare files, and a repository was restored from Drive to a new branch with an identical result |
 | Real AI clients (Claude, ChatGPT) | **Proven live** | claude.ai connected on 2026-12-23 and read YouTube and Gmail, seen in the security log. The owner's ChatGPT signed in and called `youtube_overview` on 2026-12-23, seen in the security log. Claude Code 2.1.357 [connected on staging](https://github.com/pawansatoshi/AXIOM/actions/runs/51325571085) |
 | Scheduled background runs | **Proven live** | [run 51331051951](https://github.com/pawansatoshi/AXIOM/actions/runs/51331051951): Google's own trigger did the queued work |
-| Recovery after interruption | Partly | The engine updated itself live. A crashed worker and a paused quota have only been tested automatically. |
+| Recovery after interruption | **Proven live** for a lost worker | see above |
 | Handover between agents | **Proven live** between two claims of one identity | [run 51331051951](https://github.com/pawansatoshi/AXIOM/actions/runs/51331051951): checkpoint kept, old claim refused |
-| Quota enforcement | Partly | Real use is counted: an idle run takes about 0.15 seconds of the 90 minutes a day. Reaching a limit has only been tested automatically. |
+| Quota enforcement | Partly | Real use is counted: an idle run takes about 0.15 seconds of the 90 minutes a day. The AI limit was reached on 2026-12-23 and work paused. |
 | No spending | Proven for Cloudflare | Free plan confirmed, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Google's billing status cannot be read. The engine has read-only access to Google Cloud, so it cannot cause costs there. |
 | Mobile dashboard, English and Hindi | Opened in Chromium at 360 px with a stand-in engine | not tried on the owner's phone |
 | Security and regression tests | Passing | "Test and publish build" workflow |
@@ -47,4 +67,4 @@ Nothing is waiting for the owner. Optional: one more read-only Google permission
 
 YouTube and Gmail run in the gateway (`gateway/src/providers/`) with the owner's own OAuth client, see [docs/GOOGLE.md](docs/GOOGLE.md). To prove them, run the live checks after the owner connects: `connection_status` with `check` makes real requests and reports no private values.
 
-Known gaps: Calendar, Tasks and Contacts need extra permissions in `engine/appsscript.json`, which only the owner can grant. Slides and managing other Apps Script projects are not built.
+Known gaps: Calendar, Tasks and Contacts need extra permissions in `engine/appsscript.json`, which only the owner can grant. Managing other Apps Script projects is not built.

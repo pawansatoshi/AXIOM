@@ -82,30 +82,63 @@ const refresh = () => route();
 const PERMISSIONS = [['can_code', 'Autonomous coding', 'The background AI may use the permissions below by itself.'], ['can_branch', 'Branches and commits', 'Never on the default branch.'], ['can_pr', 'Pull requests', 'Open and review them.'], ['can_deploy', 'Deployments', 'Start GitHub workflows.']];
 const rights = (p) => PERMISSIONS.filter(([k]) => p[k]).map(([, n]) => t(n)).join(', ') || t('Read-only');
 
+// ---- the team ----
+let roles = null;
+/** Role list from the engine. It changes only with a new version, so it is read once. */
+const roleList = async () => roles || (roles = Object.fromEntries((await tool('capabilities')).roles.map((r) => [r.id, r])));
+const LIVE = ['queued', 'running', 'paused', 'waiting_approval'];
+const PART = { done: 'Done', working: 'Working', next: 'Next' };
+/** A role counts as working only while its task really runs. */
+const partState = (task, p) => (p.state !== 'working' || task.status === 'running' ? PART[p.state] || p.state : STATUS[task.status] || task.status);
+const steps = (n) => n + ' ' + t(n === 1 ? 'step' : 'steps');
+/** A provider can stop before its request limit, so a used-up one shows a full bar. */
+const meter = (label, used, max, unit, note) => h('div', { class: 'meter' }, h('div', { class: 'fact' }, h('span', {}, label), h('b', {}, used + ' / ' + max + (unit ? ' ' + unit : ''))), h('progress', { max: max || 1, value: note ? max : used, 'aria-label': label }), note && h('p', { class: 'soft' }, note));
+const liveList = (tasks) => h('ul', { class: 'list' }, tasks.map((x) => { const now = (x.team || []).find((p) => p.state === 'working'); return h('li', {}, h('a', { href: '#task/' + x.id }, h('b', {}, x.title), h('span', { class: 'soft' }, (now && roles && roles[now.role] ? roles[now.role].name + ' · ' : '') + (x.status === 'running' ? t('since') + ' ' + when(x.updated) : t('continues') + ' ' + when(x.next_run))), badge(x.status))); }));
+
 const PAGES = {
   async home() {
-    const [s, p, o] = await Promise.all([tool('status'), tool('provider_list'), api('/api/owner/overview')]);
+    const [s, p, o, list] = await Promise.all([tool('status'), tool('provider_list'), api('/api/owner/overview'), tool('task_list', { limit: 100 }), roleList().catch(() => null)]);
+    const live = list.tasks.filter((x) => LIVE.includes(x.status) && x.kind !== 'external');
     overview = o;
-    const goal = h('textarea', { rows: 3, placeholder: t('For example: research free hosting options and save a report') });
+    const who = select([['ai_team', t('Expert team, checked')], ['ai_agent', t('One agent, uses less quota')]]);
+    const goal = h('textarea', { rows: 3, 'aria-label': t('Give the AI a task'), placeholder: t('For example: research free hosting options and save a report') });
     const w = o.watchdog;
     return [
+      h('h1', {}, 'AXIOM'),
       s.emergency_stop ? card(h('h2', {}, t('Everything is stopped')), h('p', {}, when(s.emergency_stop.at) + ' · ' + s.emergency_stop.by), act(t('Resume work'), async () => { await tool('emergency_resume'); refresh(); }))
         : h('p', { class: 'state ' + (s.scheduler.healthy || s.scheduler.waiting_for_first_run ? 'good' : 'warn') }, s.scheduler.waiting_for_first_run ? t('Connected. Google starts the first run within 5 minutes.') : s.scheduler.healthy ? t('Running on Google, even when your phone is off') : t('Google has not run the schedule in the last 15 minutes')),
       ...o.services.filter((x) => x.problem || (x.connected && x.ends_at && x.ends_at < Date.now() + 3 * 864e5)).map((x) => h('p', { class: 'err' }, x.label + ': ' + (x.problem || t('access ends') + ' ' + when(x.ends_at)) + ' ', h('a', { href: x.page }, t('Open')))),
       o.gateway_approvals > 0 && h('a', { class: 'button wide', href: '/connect/approvals' }, t('Emails waiting for you') + ' (' + o.gateway_approvals + ')'),
       s.approvals_waiting > 0 && h('a', { class: 'button wide', href: '#approvals' }, t('Decide now') + ' (' + s.approvals_waiting + ')'),
-      card(h('h2', {}, t('Give the AI a task')), goal, act(t('Start'), async () => {
+      card(h('h2', {}, t('Give the AI a task')), goal, field(t('Who does it'), who), act(t('Start'), async () => {
         if (!goal.value.trim()) throw new Error(t('Write what should be done.'));
-        const r = await tool('task_create', { kind: 'ai_agent', title: goal.value.trim().split('\n')[0].slice(0, 100), input: { prompt: goal.value.trim() } });
+        const r = await tool('task_create', { kind: who.value, title: goal.value.trim().split('\n')[0].slice(0, 100), input: { prompt: goal.value.trim() } });
         location.hash = 'task/' + r.id;
       }), h('p', { class: 'soft' }, t('It starts within 5 minutes and uses only free AI quota.'))),
-      card(h('h2', {}, t('Now')), fact(t('Last scheduled run'), when(s.scheduler.last_trigger_run)), fact(t('Google run time today'), s.scheduler.runtime_today_min + ' / ' + s.scheduler.runtime_limit_min + ' min'),
-        fact(t('Last backup'), when(s.last_backup)), ...Object.entries(s.tasks).map(([k, v]) => fact(t(STATUS[k] || k), v))),
-      card(h('h2', {}, t('Free AI quota today')), ...p.providers.filter((x) => x.enabled).map((x) => h('div', {}, fact(x.label, x.used_today.requests + ' / ' + x.daily_requests), h('progress', { max: x.daily_requests || 1, value: x.used_today.requests, 'aria-label': x.label }), x.blocked_until && h('p', { class: 'soft' }, t('Returns') + ' ' + when(x.blocked_until)))),
+      card(h('h2', {}, t('Working now')), live.length ? liveList(live.slice(0, 6)) : empty(t('Nothing is running. Scheduled work starts by itself.')), live.length > 6 && h('a', { href: '#tasks' }, t('Show all') + ' (' + live.length + ')')),
+      card(h('h2', {}, t('Free limits today')), meter(t('Google run time'), s.scheduler.runtime_today_min, s.scheduler.runtime_limit_min, 'min'), ...p.providers.filter((x) => x.enabled).map((x) => meter(x.label, x.used_today.requests, x.daily_requests, t('requests'), x.blocked_until && t('Used up. Returns') + ' ' + when(x.blocked_until))),
         h('a', { href: '#providers' }, t('Manage providers'))),
+      card(h('h2', {}, t('Health')), fact(t('Last scheduled run'), when(s.scheduler.last_trigger_run)), fact(t('Last backup'), when(s.last_backup)), ...Object.entries(s.tasks).map(([k, v]) => fact(t(STATUS[k] || k), v))),
       w && w.ok === false && h('p', { class: 'err' }, t('The last check of the Google engine failed') + ': ' + w.error),
       !s.emergency_stop && careful(t('Emergency stop'), async () => { await tool('emergency_stop', { reason: 'dashboard' }); refresh(); }),
     ];
+  },
+  /** Every number here comes from tasks of the last 14 days. A role that never worked says so. */
+  async team() {
+    const [list, all] = await Promise.all([tool('task_list', { limit: 200 }), roleList()]);
+    const done = {}, live = {};
+    list.tasks.forEach((x) => (x.team || []).forEach((p) => {
+      if (p.state === 'done') { const d = done[p.role] = done[p.role] || { parts: 0, steps: 0, last: '' }; d.parts++; d.steps += p.steps; if (p.ended > d.last) d.last = p.ended; }
+      if (p.state === 'working' && LIVE.includes(x.status)) live[p.role] = live[p.role] || x;
+    }));
+    const row = (r) => { const d = done[r.id], x = live[r.id]; return h('li', { class: 'role' + (x ? ' on' : '') }, h('div', {}, h('b', {}, r.name), h('p', { class: 'soft' }, r.duty), h('p', { class: 'fine' }, d ? d.parts + ' ' + t(d.parts === 1 ? 'part finished' : 'parts finished') + ', ' + steps(d.steps) + ', ' + t('last') + ' ' + when(d.last) : t('Not used yet'))), x && h('a', { class: 'badge ' + x.status, href: '#task/' + x.id }, x.status === 'running' ? t('Working') : t(STATUS[x.status]))); };
+    const list_ = Object.values(all), chiefs = list_.filter((r) => r.chief === 'coordinator'), of = (c) => list_.filter((r) => r.chief === c.id);
+    const goals = list.tasks.filter((x) => x.kind === 'ai_team');
+    return [h('h1', {}, t('Team')), h('p', { class: 'lead' }, t('The coordinator picks only the roles a goal needs. Roles rest until then and cost nothing.')),
+      h('dl', { class: 'stats' }, [[list_.length, 'roles'], [Object.keys(done).length, 'have worked'], [Object.values(live).filter((x) => x.status === 'running').length, 'working now']].map(([n, l]) => h('div', {}, h('dd', {}, n), h('dt', {}, t(l))))),
+      h('ul', { class: 'roles top' }, row(all.coordinator)),
+      h('div', { class: 'grid' }, ...chiefs.map((c) => h('details', { class: 'card', open: innerWidth > 900 || [c].concat(of(c)).some((r) => live[r.id] || done[r.id]) }, h('summary', {}, t(c.id[0].toUpperCase() + c.id.slice(1))), h('ul', { class: 'roles' }, [c].concat(of(c)).map(row))))),
+      card(h('h2', {}, t('Goals of the team')), goals.length ? h('ul', { class: 'list' }, goals.slice(0, 15).map((x) => h('li', {}, h('a', { href: '#task/' + x.id }, h('b', {}, x.title), h('span', { class: 'soft' }, when(x.updated)), badge(x.status))))) : empty(t('The team has not had a goal yet. Give it one on the first page.')))];
   },
   async tasks(status) {
     const r = await tool('task_list', Object.assign({ limit: 100 }, status ? { status } : {}));
@@ -116,10 +149,12 @@ const PAGES = {
   },
   async task(id) {
     const x = await tool('task_get', { id });
-    const live = ['queued', 'running', 'paused', 'waiting_approval'].includes(x.status);
+    if (x.team) await roleList();
+    const live = LIVE.includes(x.status), last = x.checkpoints[x.checkpoints.length - 1], work = (last && last.state && last.state.work) || [];
     return [back('tasks', t('Tasks')), h('h1', {}, x.title), badge(x.status),
-      card(fact(t('Created by'), x.created_by), fact(t('Updated'), when(x.updated)), fact(t('Attempts'), x.attempts + ' / ' + x.max_attempts), live && x.next_run && x.status !== 'running' && fact(t('Next run'), when(x.next_run)), x.worker && fact(t('Worker'), x.worker)),
-      x.error && h('p', { class: 'err' }, x.error), x.result && card(h('h2', {}, t('Result')), h('p', { class: 'text' }, x.result)),
+      card(fact(t('Created by'), x.created_by), fact(t('Updated'), when(x.updated)), fact(t('Attempts'), x.attempts + ' / ' + x.max_attempts), live && x.next_run && x.status !== 'running' && fact(t('Next run'), when(x.next_run)), x.worker && fact(t('Worker'), x.worker), x.ai_tokens > 0 && fact(t('AI tokens used'), x.ai_tokens.toLocaleString('en-IN'))),
+      x.team && card(h('h2', {}, t('Team')), h('ol', { class: 'parts' }, x.team.map((p, i) => { const w = p.state === 'done' && work[i]; return h('li', { class: p.state }, h('div', { class: 'fact' }, h('b', {}, roles[p.role] ? roles[p.role].name : p.role), h('span', { class: 'badge ' + (p.state === 'done' ? 'done' : p.state === 'working' ? x.status : '') }, t(partState(x, p)))), p.steps > 0 && h('p', { class: 'fine' }, steps(p.steps) + (w && Object.keys(w.tools || {}).length ? ': ' + Object.entries(w.tools).map(([k, n]) => k + ' ' + n).join(', ') : '')), w && h('details', {}, h('summary', {}, t('Task and result')), h('p', { class: 'soft text' }, w.task), h('p', { class: 'text' }, w.result))); }))),
+      x.error && h('p', { class: x.status === 'failed' ? 'err' : 'soft' }, x.error), x.result && card(h('h2', {}, t('Result')), h('p', { class: 'text' }, x.result)),
       x.checkpoints.length > 0 && card(h('h2', {}, t('Checkpoints')), h('ol', { class: 'log' }, x.checkpoints.slice().reverse().map((c) => h('li', { value: c.seq }, h('span', { class: 'soft' }, when(c.ts) + ' · ' + c.actor), h('p', { class: 'text' }, c.summary))))),
       h('details', {}, h('summary', {}, t('Input')), code(JSON.stringify(x.input, null, 2))),
       h('div', { class: 'row' }, act(t('Refresh'), refresh, 'quiet'), live && careful(t('Cancel task'), async () => { await tool('task_cancel', { id }); refresh(); }), ['failed', 'cancelled'].includes(x.status) && act(t('Run again'), async () => { await tool('task_retry', { id }); refresh(); }))];
@@ -151,10 +186,12 @@ const PAGES = {
       list.replaceChildren(...rows.map((p) => h('li', { class: 'choose' }, h('input', { type: 'checkbox', checked: chosen.has(p.id), 'aria-label': p.name, onchange: (e) => { if (e.target.checked) chosen.add(p.id); else chosen.delete(p.id); draw(); } }),
         h('a', { href: '#project/' + p.id }, h('b', {}, p.name), h('span', { class: 'soft' }, [p.repo && t(p.private ? 'Private' : 'Public'), rights(p), p.backup && t('Backed up'), p.archived && t('Archived'), p.unreachable && t('No longer reachable')].filter(Boolean).join(' · '))))));
       bar.hidden = !chosen.size;
+      picked.textContent = t('This changes') + ': ' + projects.filter((p) => chosen.has(p.id)).slice(0, 3).map((p) => p.name).join(', ') + (chosen.size > 3 ? ' + ' + (chosen.size - 3) : '');
     };
     find.addEventListener('input', draw); view.addEventListener('change', () => { chosen.clear(); draw(); });
-    const change = select([['can_code:1', t('Allow') + ': ' + t('Autonomous coding')], ['can_branch:1', t('Allow') + ': ' + t('Branches and commits')], ['can_pr:1', t('Allow') + ': ' + t('Pull requests')], ['can_deploy:1', t('Allow') + ': ' + t('Deployments')], ['read', t('Make read-only')], ['backup:1', t('Back up to Drive every day')], ['backup:0', t('Stop backups')], ['hidden:1', t('Remove from workspace')], ['hidden:0', t('Add back')]], { 'aria-label': t('Change') });
-    bar.append(card(h('h2', {}, t('Change the selected repositories')), change, careful(t('Apply'), async () => {
+    const change = select([['can_code:1', t('Allow') + ': ' + t('Autonomous coding')], ['can_branch:1', t('Allow') + ': ' + t('Branches and commits')], ['can_pr:1', t('Allow') + ': ' + t('Pull requests')], ['can_deploy:1', t('Allow') + ': ' + t('Deployments')], ['can_code:0', t('Stop') + ': ' + t('Autonomous coding')], ['can_branch:0', t('Stop') + ': ' + t('Branches and commits')], ['can_pr:0', t('Stop') + ': ' + t('Pull requests')], ['can_deploy:0', t('Stop') + ': ' + t('Deployments')], ['read', t('Make read-only')], ['backup:1', t('Back up to Drive every day')], ['backup:0', t('Stop backups')], ['hidden:1', t('Remove from workspace')], ['hidden:0', t('Add back')]], { 'aria-label': t('Change') });
+    const picked = h('p', { class: 'soft' });
+    bar.append(card(h('h2', {}, t('Change the selected repositories')), picked, change, careful(t('Apply'), async () => {
       const [k, v] = change.value.split(':');
       await tool('project_bulk', Object.assign({ ids: [...chosen] }, k === 'read' ? Object.fromEntries(PERMISSIONS.map(([x]) => [x, false])) : { [k]: v === '1' })); refresh();
     })));
@@ -200,15 +237,17 @@ const PAGES = {
   },
   async file(id) { const f = await tool('drive_read', { id }); return [back('files/' + f.folder, f.folder), h('h1', {}, f.name), h('p', {}, h('a', { href: f.url, target: '_blank', rel: 'noopener' }, t('Open in Google Drive'))), code(f.content)]; },
   async more() {
-    const l = [['memory', 'Shared memory'], ['backups', 'Backups'], ['providers', 'AI providers'], ['connect', 'Connect AI apps'], ['services', 'GitHub, Telegram and Google Cloud'], ['check', 'System test'], ['reconnect', 'Reconnect Google'], ['log', 'Activity log'], ['security', 'Security log']];
+    const l = [['files', 'Files in Google Drive'], ['memory', 'Memory'], ['backups', 'Backups'], ['providers', 'AI providers'], ['connect', 'Connect AI apps'], ['services', 'GitHub, Telegram and Google Cloud'], ['check', 'System test'], ['reconnect', 'Reconnect Google'], ['log', 'Activity log'], ['security', 'Security log']];
     return [h('h1', {}, t('More')), h('ul', { class: 'list' }, l.map(([k, n]) => h('li', {}, h('a', { href: '#' + k }, h('b', {}, t(n)))))),
       h('div', { class: 'row' }, h('button', { class: 'quiet', type: 'button', onclick: () => { lang = lang === 'hi' ? 'en' : 'hi'; localStorage.lang = lang; frame(); route(); } }, lang === 'hi' ? 'English' : 'हिन्दी'),
         act(t('Sign out'), async () => { await api('/api/auth/logout', {}); location.hash = ''; start(); }, 'quiet'), careful(t('Sign out everywhere'), async () => { await api('/api/auth/logout', { everywhere: true }); location.hash = ''; start(); }))];
   },
   async memory(project) {
-    const r = await tool('memory_read', project ? { project } : {});
+    const [r, all] = await Promise.all([tool('memory_read', project ? { project } : {}), tool('project_list')]);
+    const pick = select([['', t('Shared by all projects')]].concat(all.projects.filter((p) => !p.hidden).map((p) => [p.id, p.name])), { 'aria-label': t('Project'), onchange: (e) => { location.hash = 'memory/' + e.target.value; } });
+    pick.value = project || '';
     const k = input({ maxlength: 120 }), v = h('textarea', { rows: 4 });
-    return [back('more', t('More')), h('h1', {}, t('Shared memory')), ...r.entries.map((e) => card(h('h2', {}, e.key), h('p', { class: 'text' }, e.value), h('p', { class: 'soft' }, e.author + ' · ' + when(e.updated)), careful(t('Delete'), async () => { await tool('memory_delete', Object.assign({ key: e.key }, project && { project })); refresh(); }))), !r.entries.length && empty(t('Nothing saved yet.')),
+    return [back('more', t('More')), h('h1', {}, t('Memory')), pick, ...r.entries.map((e) => card(h('h2', {}, e.key), h('p', { class: 'text' }, e.value), h('p', { class: 'soft' }, e.author + ' · ' + when(e.updated)), careful(t('Delete'), async () => { await tool('memory_delete', Object.assign({ key: e.key }, project && { project })); refresh(); }))), !r.entries.length && empty(t('Nothing saved yet.')),
       card(h('h2', {}, t('Add')), field(t('Name'), k), field(t('Text'), v), act(t('Save'), async () => { await tool('memory_save', Object.assign({ key: k.value.trim(), value: v.value }, project && { project })); refresh(); }))];
   },
   async backups() {
@@ -256,18 +295,24 @@ const PAGES = {
 };
 const logList = (rows) => h('ul', { class: 'list' }, rows.map(([ts, who, what, outcome, detail]) => h('li', { class: 'item' }, h('div', {}, h('b', {}, what), h('p', { class: 'soft' }, when(ts) + ' · ' + who + ' · ' + outcome), detail && h('p', { class: 'text soft' }, detail)))));
 
+const ICONS = { home: 'M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z', tasks: 'M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2', team: 'M12 8a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM12 8v4M5 16v-4h14v4M5 21a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM19 21a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z', approvals: 'M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6zM9 12l2 2 4-4', projects: 'M3 7a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z', more: 'M5 12h.01M12 12h.01M19 12h.01' };
+function icon(k) {
+  const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path');
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', ICONS[k]); s.append(p);
+  return s;
+}
 let body = null, visit = 0;
 function frame() {
   document.documentElement.lang = lang;
   body = h('div', { id: 'page', 'aria-live': 'polite' });
-  show(body, h('nav', {}, [['home', 'Home'], ['tasks', 'Tasks'], ['approvals', 'Approvals'], ['projects', 'Projects'], ['files', 'Files'], ['more', 'More']].map(([k, n]) => h('a', { href: '#' + k, 'data-k': k }, t(n)))));
+  show(body, h('nav', {}, [['home', 'Home'], ['tasks', 'Tasks'], ['team', 'Team'], ['approvals', 'Approvals'], ['projects', 'Projects'], ['more', 'More']].map(([k, n]) => h('a', { href: '#' + k, 'data-k': k }, icon(k), h('span', {}, t(n))))));
 }
 async function route() {
   if (!body || !body.isConnected) frame();
   const mine = ++visit;
   const [name, ...rest] = (location.hash.slice(1) || 'home').split('/').map(decodeURIComponent);
   const key = Object.hasOwn(PAGES, name) ? name : 'home';
-  const tab = { task: 'tasks', schedules: 'tasks', repo: 'projects', project: 'projects', file: 'files' }[key] || (['home', 'tasks', 'approvals', 'projects', 'files'].includes(key) ? key : 'more');
+  const tab = { task: 'tasks', schedules: 'tasks', repo: 'projects', project: 'projects' }[key] || (['home', 'tasks', 'team', 'approvals', 'projects'].includes(key) ? key : 'more');
   for (const a of root.querySelectorAll('nav a')) if (a.dataset.k === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   body.classList.add('busy');
   if (!body.firstChild) body.append(h('p', { class: 'soft' }, t('Loading from Google…')));
@@ -279,6 +324,7 @@ async function route() {
   // A slower answer for a page the owner already left is dropped.
   if (mine !== visit) return;
   body.classList.remove('busy');
+  body.classList.toggle('home', key === 'home');
   body.replaceChildren(...kids.flat(2).filter(Boolean));
   if (key === 'tasks') body.querySelector('select').value = rest[0] || '';
 }
@@ -321,6 +367,14 @@ async function start() {
 }
 
 const HI = {
+  "since": "शुरू", "continues": "फिर चलेगा", "step": "चरण", "steps": "चरण", "Next": "आगे", "Working": "काम जारी", "Team": "टीम",
+  "Expert team, checked": "विशेषज्ञ टीम, जाँच के साथ", "Research": "शोध", "Engineering": "इंजीनियरिंग", "Strategy": "रणनीति", "Optimization": "अनुकूलन", "Operations": "संचालन", "Quality": "गुणवत्ता", "One agent, uses less quota": "एक एजेंट, कम कोटा", "Who does it": "काम कौन करेगा",
+  "Working now": "अभी चल रहा काम", "Nothing is running. Scheduled work starts by itself.": "अभी कुछ नहीं चल रहा। तय काम अपने आप शुरू होता है।", "Show all": "सब देखें",
+  "Free limits today": "आज की मुफ़्त सीमाएँ", "Google run time": "Google पर चलने का समय", "requests": "अनुरोध", "Used up. Returns": "ख़त्म। वापस आएगा", "Health": "स्थिति",
+  "The coordinator picks only the roles a goal needs. Roles rest until then and cost nothing.": "समन्वयक केवल ज़रूरी भूमिकाएँ चुनता है। बाकी भूमिकाएँ तब तक रुकी रहती हैं और कुछ ख़र्च नहीं करतीं।",
+  "roles": "भूमिकाएँ", "have worked": "काम कर चुकीं", "working now": "अभी सक्रिय", "part finished": "हिस्सा पूरा", "parts finished": "हिस्से पूरे", "last": "आख़िरी", "Not used yet": "अभी इस्तेमाल नहीं हुई",
+  "Goals of the team": "टीम के लक्ष्य", "The team has not had a goal yet. Give it one on the first page.": "टीम को अभी कोई लक्ष्य नहीं मिला। पहले पेज पर दें।",
+  "AI tokens used": "AI टोकन", "Task and result": "काम और नतीजा", "Files in Google Drive": "Google Drive की फ़ाइलें", "Memory": "याददाश्त", "Shared by all projects": "सभी प्रोजेक्ट के लिए साझा",
   "Open": "खोलें",
   "access ends": "पहुँच समाप्त होगी",
   "Emails waiting for you": "आपकी मंज़ूरी का इंतज़ार करते ईमेल",
@@ -345,6 +399,8 @@ const HI = {
   "Branches and commits": "ब्रांच और कमिट",
   "Pull requests": "पुल रिक्वेस्ट",
   "Deployments": "डिप्लॉयमेंट",
+  "Stop": "बंद करें",
+  "This changes": "यह बदलेगा",
   "Make read-only": "सिर्फ़ पढ़ने योग्य बनाएँ",
   "Stop backups": "बैकअप बंद करें",
   "Remove from workspace": "वर्कस्पेस से हटाएँ",

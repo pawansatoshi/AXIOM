@@ -25,7 +25,7 @@ import worker  # noqa: E402
 
 POINTER = "parl-drive-backup"
 STATE_FILES = ("best.csv", "history.jsonl", "research.json")
-JOB_FILES = ("solve.cpp", "hubs.json")
+JOB_FILES = ("solve.cpp", "walk.cpp", "hubs.json")
 LIMIT = 950_000  # the gateway accepts one million bytes per request
 
 
@@ -71,7 +71,13 @@ def backup(state):
         raise SystemExit(f"the backup has {len(text)} bytes, more than the gateway accepts")
     at = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     task = gateway.tool("task_create", repeat=True, kind="external", title=f"PARL backup {at[:16]}",
-                        idempotency_key=f"parl-backup-{sha}", max_attempts=10)["id"]
+                        idempotency_key=f"parl-backup-{sha}", max_attempts=10)
+    if task.get("status") == "done":  # the state is back at one that was saved before
+        if fetch(task["id"], sha) != data:
+            raise SystemExit("Drive returned something else than was saved")
+        gateway.tool("memory_save", repeat=True, key=POINTER, value=json.dumps({"task": task["id"], "sha256": sha, "at": at}))
+        return f"saved earlier and read back again, sha256 {sha}"
+    task = task["id"]
     lease = gateway.tool("task_claim", id=task, lease_seconds=300)["lease"]
     gateway.tool("task_checkpoint", id=task, lease=lease, summary=f"PARL state, sha256 {sha}",
                  state={"sha256": sha, "archive": text})

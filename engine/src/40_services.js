@@ -98,13 +98,14 @@ function commitFiles(repo, branch, message, entries) {
   const base = gh('GET', repo, '/git/commits/' + parent).json.tree.sha;
   const tree = entries.map((f) => {
     if (/(^|\/)\.\.?(\/|$)|^\/|^\.git(\/|$)/.test(f.path)) throw new AppError('invalid_arguments', 'Unsafe path ' + clip(f.path, 80));
-    const item = { path: f.path, mode: '100644', type: 'blob' };
+    const item = { path: f.path, mode: f.mode || '100644', type: 'blob' };
     if (f.delete) item.sha = null;
     else if (f.base64 !== undefined) item.sha = gh('POST', repo, '/git/blobs', { json: { content: f.base64, encoding: 'base64' } }).json.sha;
     else item.content = f.content || '';
     return item;
   });
-  const newTree = gh('POST', repo, '/git/trees', { json: { base_tree: base, tree } }).json.sha;
+  // GitHub refuses an empty list, which a restore without any difference has.
+  const newTree = tree.length ? gh('POST', repo, '/git/trees', { json: { base_tree: base, tree } }).json.sha : base;
   const commit = gh('POST', repo, '/git/commits', { json: { message, tree: newTree, parents: [parent] } }).json;
   if (isNew) gh('POST', repo, '/git/refs', { json: { ref: 'refs/heads/' + branch, sha: commit.sha } });
   else gh('PATCH', repo, '/git/refs/heads/' + ghPath(branch), { json: { sha: commit.sha, force: false } });
@@ -239,7 +240,7 @@ function askAI(messages, opt) {
   const cacheKey = opt.cache && 'ai:' + sha256(tier + JSON.stringify(messagesSafe));
   const cache = CacheService.getScriptCache();
   const hit = cacheKey && cache.get(cacheKey);
-  if (hit) return Object.assign(JSON.parse(hit), { cached: true });
+  if (hit) return Object.assign(JSON.parse(hit), { cached: true, tokens: 0 });
   const errors = [];
   let empty = false;
   const ids = Object.keys(PROVIDERS).filter((id) => opt.privacy === 'public' || PROVIDERS[id].confidential);
@@ -259,7 +260,7 @@ function askAI(messages, opt) {
       const r = callProvider(p.id, messagesSafe, tier, opt.maxTokens || 1500, opt.json);
       if (!r.text || !r.text.trim()) throw new AppError('empty_answer', 'The model returned no text');
       tx((s) => { const u = s.usage[today()] && s.usage[today()][p.id]; if (u) { u.tokens_in += r.tokens_in; u.tokens_out += r.tokens_out; } if (s.providers[p.id]) delete s.providers[p.id].error; });
-      const out = { text: r.text, provider: p.id, model: r.model };
+      const out = { text: r.text, provider: p.id, model: r.model, tokens: r.tokens_in + r.tokens_out };
       if (cacheKey && JSON.stringify(out).length < 90000) cache.put(cacheKey, JSON.stringify(out), 21600);
       return out;
     } catch (e) {

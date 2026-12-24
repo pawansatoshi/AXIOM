@@ -13,6 +13,14 @@ This makes a new signing key. Tasks, memory and backups stay.
 
 If the old Apps Script project is gone, the files are still in your Drive under "AI Autonomous Workspace". Install a new engine, then ask an agent that can reach your Drive to copy across what you need.
 
+## Continue a project without this program (live: no)
+
+Each project with work has a folder in Drive under "AI Autonomous Workspace", projects. Give its files to any AI: PROJECT_CONTEXT.md says what it is about, CURRENT_STATE.json and TASK_QUEUE.json what is open, LESSONS_LEARNED.md what failed before. RECOVERY_MANIFEST.json lists the SHA-256 of every file and the newest backups.
+
+## When Claude Pro ends
+
+Nothing has to be done. Give goals on the first page of the dashboard, or from any other connected app. Agents use only the free model and pause when its daily quota ends.
+
 ## A bad engine version (live: no)
 
 The engine keeps its previous version and starts it if the new one does not load. The gateway does not offer the failed version again.

@@ -11,6 +11,8 @@ export interface Env {
   GOOGLE_CLOUD_PROJECT?: string;
   /** "staging" enables the CI-only test hooks. Anything else is production. */
   ENVIRONMENT?: string;
+  /** Commit of this build, set when it is deployed. */
+  BUILD?: string;
 }
 export type Role = "owner" | "agent" | "ci" | "reader";
 export interface Principal { id: string; name: string; role: Role; repos: string[]; /** Scopes of connected services the owner gave this app. */ grants: string[] }

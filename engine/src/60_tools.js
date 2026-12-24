@@ -4,7 +4,7 @@ TOOLS.forEach((t) => { if (!t.service && t.name !== 'connection_status') TOOL_IN
 
 const memKey = (project) => 'memory/' + (project || 'shared');
 const taskView = (t) => ({ id: t.id, kind: t.kind, title: t.title, project: t.project, status: t.status, priority: t.priority, created_by: t.by, attempts: t.attempts, max_attempts: t.max,
-  next_run: ACTIVE.includes(t.status) ? iso(t.after) : null, worker: t.lease ? t.lease.owner : null, lease_until: t.lease ? iso(t.lease.until) : null, checkpoint: t.seq, error: t.error, created: iso(t.created), updated: iso(t.updated) });
+  next_run: ACTIVE.includes(t.status) ? iso(t.after) : null, worker: t.lease ? t.lease.owner : null, lease_until: t.lease ? iso(t.lease.until) : null, checkpoint: t.seq, error: t.error, ai_tokens: t.tokens, team: t.team, created: iso(t.created), updated: iso(t.updated) });
 /** Only files inside the workspace folders are reachable, and state files are not writable through file tools. */
 function workspaceFile(id, folders) {
   const m = Drive_.meta(id);
@@ -50,7 +50,7 @@ const TOOL = {
   },
   capabilities() {
     const s = readState();
-    return { task_kinds: INTERNAL_KINDS.filter((k) => k !== 'tool_call').concat('external'), drive_folders: FOLDERS, providers: Object.keys(PROVIDERS).map((id) => providerState(s, id)), never_available: PAID_ONLY, connections: TOOL.status().connections };
+    return { roles: Object.keys(TEAM_ROLES).map((id) => ({ id, name: TEAM_ROLES[id].name, chief: TEAM_ROLES[id].chief, duty: TEAM_ROLES[id].duty })), task_kinds: INTERNAL_KINDS.filter((k) => k !== 'tool_call').concat('external'), drive_folders: FOLDERS, providers: Object.keys(PROVIDERS).map((id) => providerState(s, id)), never_available: PAID_ONLY, connections: TOOL.status().connections };
   },
   search(a) {
     const words = a.query.toLowerCase().split(/\s+/).filter(Boolean);
