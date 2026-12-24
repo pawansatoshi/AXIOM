@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { makeGoogle, OWNER, AGENT, AGENT2, READER } from './gas.mjs';
+import { build } from '../scripts/build.mjs';
 
 const code = (c) => (e) => { assert.equal(e.code, c, e.message); return true; };
 const ready = () => { const g = makeGoogle().install(); g.quiet(); g.engine.tick('trigger', 300000); return g; };
@@ -666,4 +667,16 @@ test('trigger runtime stops below Google\'s daily limit', () => {
   g.engine.call('task_create', { kind: 'ai_prompt', title: 'x', input: { prompt: 'x' } }, OWNER);
   g.engine.tick('trigger', 300000);
   assert.equal(g.asked.length, 0);
+});
+test('two packed engine versions fit into the script properties next to each other', () => {
+  const { code, sha } = build(), g = makeGoogle();
+  g.dl = { code, sha };
+  g.route('GET', /\/engine\/code/, () => g.dl); g.route('POST', /\/engine\/pair$/, (_u, r) => { g.key = JSON.parse(r.payload).key; return {}; });
+  const app = g.paste();
+  assert.match(app.open(), /connected and running/);
+  const newer = code + ' ', body = JSON.stringify({ op: 'update', code: newer, sha: crypto.createHash('sha256').update(newer).digest('hex') });
+  const ts = String(g.clock), sig = crypto.createHmac('sha256', g.key).update(['gateway', ts, 'n', body].join('\n')).digest('hex');
+  assert.equal(JSON.parse(app.post(JSON.stringify({ ts, nonce: 'n', sig, body }))).ok, true);
+  assert.equal([...g.props.keys()].filter((k) => k.endsWith(':parts')).length, 2);
+  assert.ok([...g.props].reduce((n, [k, v]) => n + k.length + v.length, 0) < 300000);
 });

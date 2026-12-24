@@ -2,7 +2,7 @@
 // GitHub behind UrlFetchApp. Used by tests only. Nothing here ships.
 import crypto from 'node:crypto';
 import vm from 'node:vm';
-import { crc32 } from 'node:zlib';
+import { crc32, gunzipSync } from 'node:zlib';
 import { readFileSync } from 'node:fs';
 import { engineSource } from '../scripts/build.mjs';
 
@@ -89,7 +89,7 @@ export function makeGoogle(opts = {}) {
   g.locks = 0;
   const globals = {
     console, URL: undefined,
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (g.props.has(k) ? g.props.get(k) : null), setProperty: (k, v) => { if (String(v).length > 9000) throw new Error('Property value too large'); g.props.set(k, String(v)); }, deleteProperty: (k) => g.props.delete(k), getKeys: () => [...g.props.keys()], getProperties: () => Object.fromEntries(g.props), setProperties: (o) => { for (const [k, v] of Object.entries(o)) { if (Buffer.byteLength(v) > 9000) throw new Error('Property value too large'); g.props.set(k, v); } } }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (g.props.has(k) ? g.props.get(k) : null), setProperty: (k, v) => { if (String(v).length > 9000) throw new Error('Property value too large'); g.props.set(k, String(v)); }, deleteProperty: (k) => g.props.delete(k), getKeys: () => [...g.props.keys()], getProperties: () => Object.fromEntries(g.props), setProperties: (o) => { for (const [k, v] of Object.entries(o)) { if (Buffer.byteLength(v) > 9000) throw new Error('Property value too large'); g.props.set(k, v); } if ([...g.props].reduce((n, [k, v]) => n + k.length + v.length, 0) > 500000) throw new Error('You have exceeded the property storage quota'); } }) },
     CacheService: { getScriptCache: () => ({ get: (k) => { const e = g.cache.get(k); return e && e.until > g.clock ? e.v : null; }, put: (k, v, s) => { if (v.length > 100000) throw new Error('Argument too large: value'); g.cache.set(k, { v, until: g.clock + s * 1000 }); } }) },
     // Not reentrant, like a second execution would see it. A nested lock in the engine is a bug.
     LockService: { getScriptLock: () => ({ tryLock: () => { if (locked) throw new Error('nested lock'); if (g.busy) return false; locked = true; g.locks++; return true; }, releaseLock: () => { locked = false; } }) },
@@ -105,7 +105,7 @@ export function makeGoogle(opts = {}) {
       computeRsaSha256Signature: (v, pem) => signed(crypto.sign('sha256', Buffer.from(v), pem)),
       base64Encode: (v) => bytes(v).toString('base64'), base64Decode: (s) => signed(Buffer.from(s, 'base64')),
       base64EncodeWebSafe: (v) => bytes(v).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
-      newBlob: (b, type, name) => Object.assign(blob(bytes(b), type), { name }), zip: (blobs) => blob(zip(blobs.map((b) => [b.name, b._b]))), unzip: () => g.zip.map((f) => ({ getName: () => f.name, getBytes: () => signed(Buffer.from(f.data)) })),
+      newBlob: (b, type, name) => Object.assign(blob(bytes(b), type), { name }), zip: (blobs) => blob(zip(blobs.map((b) => [b.name, b._b]))), ungzip: (b) => { if (b.getContentType() !== 'application/x-gzip') throw new Error('Invalid argument'); return blob(gunzipSync(b._b)); }, unzip: () => g.zip.map((f) => ({ getName: () => f.name, getBytes: () => signed(Buffer.from(f.data)) })),
     },
     UrlFetchApp: { fetch },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (t) => ({ text: t, setMimeType() { return this; } }) },
