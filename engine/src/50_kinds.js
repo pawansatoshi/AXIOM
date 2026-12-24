@@ -71,7 +71,7 @@ function runAgent(st, o, ctx) {
     // Reported usage includes prompt and completion tokens; one in-flight request can exceed this threshold.
     if ((st.tokens || 0) >= 24000 || (ctx.task.tokens || 0) >= 48000) {
       o.save('AI token budget reached; preserving checkpoint');
-      if (o.partial) return o.partial();
+      if ((ctx.task.tokens || 0) < 48000 && o.partial && !o.check) return o.partial();
       throw new AppError('token_budget', 'AI token budget reached; checkpoint preserved');
     }
     if (now() > ctx.deadline - 60000) throw new Yield();
