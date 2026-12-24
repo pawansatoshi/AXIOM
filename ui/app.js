@@ -15,6 +15,8 @@ function h(tag, attrs, ...kids) {
   return e;
 }
 async function api(path, body) {
+  // After a start from the phone's own copy, the first change fetches the token that protects changes.
+  if (body !== undefined && !csrf && !path.startsWith('/api/auth/')) await api('/api/auth/state');
   const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf': csrf }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({ message: 'The server answered with HTTP ' + r.status }));
   if (!r.ok) { const e = new Error(j.message || 'Request failed'); e.code = j.error; throw e; }
@@ -61,12 +63,21 @@ function passForm(state, code) {
 
 // ---- dashboard ----
 let overview = null;
+const here = () => !!(overview && overview.portable);
+const place = () => (here() ? 'Running on this computer' : 'Running on Google, even when your phone is off');
 const when = (v) => (v ? new Date(v).toLocaleString(lang === 'hi' ? 'hi-IN' : 'en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : t('never'));
 const STATUS = { queued: 'Queued', running: 'Running', paused: 'Paused', waiting_approval: 'Waiting for you', done: 'Done', failed: 'Failed', cancelled: 'Cancelled' };
 const badge = (s) => h('span', { class: 'badge ' + s }, t(STATUS[s] || s));
 const card = (...k) => h('section', { class: 'card' }, ...k);
 const fact = (k, v) => h('div', { class: 'fact' }, h('span', { class: 'soft' }, k), h('b', {}, v));
 const field = (label, el) => h('label', { class: 'field' }, h('span', {}, label), el);
+/** The portable program cannot create a GitHub app, because GitHub has to reach a public address for that. */
+function githubKey() {
+  const id = input({ inputmode: 'numeric' }), slug = input({ autocapitalize: 'off' }), file = h('input', { type: 'file', accept: '.pem' });
+  return card(h('h2', {}, 'GitHub'), h('p', {}, t('Open your GitHub app, copy its App ID and name from the address, and generate a new private key.')), h('p', {}, h('a', { href: 'https://github.com/settings/apps', target: '_blank', rel: 'noopener' }, t('Your GitHub apps'))),
+    field('App ID', id), field(t('Name in the address'), slug), field(t('Private key file'), file),
+    act(t('Connect'), async () => { if (!file.files[0]) throw new Error(t('Choose a file')); await tool('connector_set', { name: 'github_app', value: { id: id.value.trim(), slug: slug.value.trim(), pem: await file.files[0].text() } }); refresh(); }));
+}
 const input = (attrs) => h('input', Object.assign({ type: 'text' }, attrs));
 const select = (opts, attrs) => h('select', attrs, opts.map(([v, l]) => h('option', { value: v }, l)));
 const empty = (text) => h('p', { class: 'soft' }, text);
@@ -86,6 +97,7 @@ const rights = (p) => PERMISSIONS.filter(([k]) => p[k]).map(([, n]) => t(n)).joi
 let roles = null;
 /** Role list from the engine. It changes only with a new version, so it is read once. */
 const roleList = async () => roles || (roles = Object.fromEntries((await tool('capabilities')).roles.map((r) => [r.id, r])));
+const menu = (l) => h('ul', { class: 'list' }, l.map(([k, n]) => h('li', {}, h('a', { href: (k[0] === '/' ? '' : '#') + k }, h('b', {}, t(n)), h('span', { class: 'badge', 'aria-hidden': 'true' }, '›')))));
 const LIVE = ['queued', 'running', 'paused', 'waiting_approval'];
 const PART = { done: 'Done', working: 'Working', next: 'Next' };
 /** A role counts as working only while its task really runs. */
@@ -96,32 +108,37 @@ const meter = (label, used, max, unit, note) => h('div', { class: 'meter' }, h('
 const liveList = (tasks) => h('ul', { class: 'list' }, tasks.map((x) => { const now = (x.team || []).find((p) => p.state === 'working'); return h('li', {}, h('a', { href: '#task/' + x.id }, h('b', {}, x.title), h('span', { class: 'soft' }, (now && roles && roles[now.role] ? roles[now.role].name + ' · ' : '') + (x.status === 'running' ? t('since') + ' ' + when(x.updated) : t('continues') + ' ' + when(x.next_run))), badge(x.status))); }));
 
 const PAGES = {
-  async home() {
-    const [s, p, o, list] = await Promise.all([tool('status'), tool('provider_list'), api('/api/owner/overview'), tool('task_list', { limit: 100 }), roleList().catch(() => null)]);
-    const live = list.tasks.filter((x) => LIVE.includes(x.status) && x.kind !== 'external');
-    overview = o;
-    const who = select([['ai_team', t('Expert team, checked')], ['ai_agent', t('One agent, uses less quota')]]);
-    const goal = h('textarea', { rows: 3, 'aria-label': t('Give the AI a task'), placeholder: t('For example: research free hosting options and save a report') });
+  chat: (id) => chatPage(id),
+  /** Opens a new chat inside a project, or with a prepared question. */
+  ask: (project, draft) => { chat = null; return chatPage(null, project === '-' ? null : project, draft); },
+  async work() {
+    const [s, o, list] = await Promise.all([tool('status'), api('/api/owner/overview'), tool('task_list', { limit: 60 }), roleList().catch(() => null)]);
+    const live = list.tasks.filter((x) => LIVE.includes(x.status) && x.kind !== 'external'), ended = list.tasks.filter((x) => !LIVE.includes(x.status)).slice(0, 8);
+    overview = o; waiting = s.approvals_waiting + o.gateway_approvals; count();
     const w = o.watchdog;
-    return [
-      h('h1', {}, 'AXIOM'),
+    return [h('h1', {}, t('Work')),
       s.emergency_stop ? card(h('h2', {}, t('Everything is stopped')), h('p', {}, when(s.emergency_stop.at) + ' · ' + s.emergency_stop.by), act(t('Resume work'), async () => { await tool('emergency_resume'); refresh(); }))
-        : h('p', { class: 'state ' + (s.scheduler.healthy || s.scheduler.waiting_for_first_run ? 'good' : 'warn') }, s.scheduler.waiting_for_first_run ? t('Connected. Google starts the first run within 5 minutes.') : s.scheduler.healthy ? t('Running on Google, even when your phone is off') : t('Google has not run the schedule in the last 15 minutes')),
-      ...o.services.filter((x) => x.problem || (x.connected && x.ends_at && x.ends_at < Date.now() + 3 * 864e5)).map((x) => h('p', { class: 'err' }, x.label + ': ' + (x.problem || t('access ends') + ' ' + when(x.ends_at)) + ' ', h('a', { href: x.page }, t('Open')))),
-      o.gateway_approvals > 0 && h('a', { class: 'button wide', href: '/connect/approvals' }, t('Emails waiting for you') + ' (' + o.gateway_approvals + ')'),
-      s.approvals_waiting > 0 && h('a', { class: 'button wide', href: '#approvals' }, t('Decide now') + ' (' + s.approvals_waiting + ')'),
-      card(h('h2', {}, t('Give the AI a task')), goal, field(t('Who does it'), who), act(t('Start'), async () => {
-        if (!goal.value.trim()) throw new Error(t('Write what should be done.'));
-        const r = await tool('task_create', { kind: who.value, title: goal.value.trim().split('\n')[0].slice(0, 100), input: { prompt: goal.value.trim() } });
-        location.hash = 'task/' + r.id;
-      }), h('p', { class: 'soft' }, t('It starts within 5 minutes and uses only free AI quota.'))),
-      card(h('h2', {}, t('Working now')), live.length ? liveList(live.slice(0, 6)) : empty(t('Nothing is running. Scheduled work starts by itself.')), live.length > 6 && h('a', { href: '#tasks' }, t('Show all') + ' (' + live.length + ')')),
-      card(h('h2', {}, t('Free limits today')), meter(t('Google run time'), s.scheduler.runtime_today_min, s.scheduler.runtime_limit_min, 'min'), ...p.providers.filter((x) => x.enabled).map((x) => meter(x.label, x.used_today.requests, x.daily_requests, t('requests'), x.blocked_until && t('Used up. Returns') + ' ' + when(x.blocked_until))),
-        h('a', { href: '#providers' }, t('Manage providers'))),
-      card(h('h2', {}, t('Health')), fact(t('Last scheduled run'), when(s.scheduler.last_trigger_run)), fact(t('Last backup'), when(s.last_backup)), ...Object.entries(s.tasks).map(([k, v]) => fact(t(STATUS[k] || k), v))),
+        : h('p', { class: 'state ' + (s.scheduler.healthy || s.scheduler.waiting_for_first_run ? 'good' : 'warn') }, s.scheduler.waiting_for_first_run ? t('Connected. Google starts the first run within 5 minutes.') : s.scheduler.healthy ? t(place()) : t('Google has not run the schedule in the last 15 minutes')),
       w && w.ok === false && h('p', { class: 'err' }, t('The last check of the Google engine failed') + ': ' + w.error),
-      !s.emergency_stop && careful(t('Emergency stop'), async () => { await tool('emergency_stop', { reason: 'dashboard' }); refresh(); }),
-    ];
+      ...o.services.filter((x) => x.problem || (x.connected && x.ends_at && x.ends_at < Date.now() + 3 * 864e5)).map((x) => h('p', { class: 'err' }, x.label + ': ' + (x.problem || t('access ends') + ' ' + when(x.ends_at)) + ' ', h('a', { href: x.page }, t('Open')))),
+      waiting > 0 && h('a', { class: 'button wide', href: '#approvals' }, t('Decide now') + ' (' + waiting + ')'),
+      card(h('h2', {}, t('Working now')), live.length ? liveList(live.slice(0, 8)) : empty(t('Nothing is running. Scheduled work starts by itself.')), live.length > 8 && h('a', { href: '#tasks' }, t('Show all') + ' (' + live.length + ')')),
+      card(h('h2', {}, t('Finished')), ended.length ? h('ul', { class: 'list' }, ended.map((x) => h('li', {}, h('a', { href: '#task/' + x.id }, h('b', {}, x.title), h('span', { class: 'soft' }, when(x.updated)), badge(x.status))))) : empty(t('No tasks here yet.'))),
+      menu([['approvals', 'Approvals'], ['tasks', 'All tasks'], ['schedules', 'Recurring work'], ['team', 'Team of 31 roles'], ['providers', 'Free AI and limits']]),
+      !s.emergency_stop && careful(t('Emergency stop'), async () => { await tool('emergency_stop', { reason: 'dashboard' }); refresh(); })];
+  },
+  async vault() {
+    const [s, b] = await Promise.all([tool('status'), tool('backup_list')]);
+    const last = (k) => b.backups.find((x) => x.kind === k), line = (label, x) => fact(label, x ? when(x.created) + (x.verified ? ' ✓' : '') : t('never'));
+    const pass = input({ type: 'password', autocomplete: 'new-password', minlength: 12 }), note = h('p', { class: 'soft', role: 'status' });
+    return [h('h1', {}, t('Vault')), h('p', { class: 'lead' }, t(overview && overview.portable ? 'Everything AXIOM knows is stored on this computer.' : 'Everything AXIOM knows is stored in your own Google Drive.')),
+      menu([['files', here() ? 'Files' : 'Files in Google Drive'], ['memory', 'Memory'], ['backups', 'Backups and restore']]),
+      card(h('h2', {}, t('Safety')), line(t('Workspace backup'), last('state')), line(t('Chat backup'), last('chats')), fact(t('Repositories with a backup'), new Set(b.backups.filter((x) => x.kind === 'repo').map((x) => x.source)).size), fact(t('Last scheduled run'), when(s.scheduler.last_trigger_run))),
+      card(h('h2', {}, t('Portable copy')), h('p', { class: 'soft' }, t('Downloads tasks, schedules, projects, memory and chats as one encrypted file. It opens on any computer, without Google or Cloudflare. Only your passphrase opens it, and nobody can reset it.')),
+        field(t('Passphrase for this file, at least 12 characters'), pass), act(t('Download the copy'), async (btn) => {
+          if (pass.value.length < 12) throw new Error(t('Choose a passphrase of at least 12 characters.'));
+          await portable(pass.value, (x) => { note.textContent = x; }); pass.value = ''; btn.textContent = t('Downloaded');
+        }), note, !(overview && overview.portable) && [h('p', {}, h('a', { class: 'button quiet', href: '/axiom.mjs', download: 'axiom.mjs' }, t('Download the program'))), h('p', { class: 'soft' }, t('The program needs only Node.js 22 or newer. Start it with: node axiom.mjs --import (the copy)'))])];
   },
   /** Every number here comes from tasks of the last 14 days. A role that never worked says so. */
   async team() {
@@ -134,17 +151,17 @@ const PAGES = {
     const row = (r) => { const d = done[r.id], x = live[r.id]; return h('li', { class: 'role' + (x ? ' on' : '') }, h('div', {}, h('b', {}, r.name), h('p', { class: 'soft' }, r.duty), h('p', { class: 'fine' }, d ? d.parts + ' ' + t(d.parts === 1 ? 'part finished' : 'parts finished') + ', ' + steps(d.steps) + ', ' + t('last') + ' ' + when(d.last) : t('Not used yet'))), x && h('a', { class: 'badge ' + x.status, href: '#task/' + x.id }, x.status === 'running' ? t('Working') : t(STATUS[x.status]))); };
     const list_ = Object.values(all), chiefs = list_.filter((r) => r.chief === 'coordinator'), of = (c) => list_.filter((r) => r.chief === c.id);
     const goals = list.tasks.filter((x) => x.kind === 'ai_team');
-    return [h('h1', {}, t('Team')), h('p', { class: 'lead' }, t('The coordinator picks only the roles a goal needs. Roles rest until then and cost nothing.')),
+    return [back('work', t('Work')), h('h1', {}, t('Team')), h('p', { class: 'lead' }, t('The coordinator picks only the roles a goal needs. Roles rest until then and cost nothing.')),
       h('dl', { class: 'stats' }, [[list_.length, 'roles'], [Object.keys(done).length, 'have worked'], [Object.values(live).filter((x) => x.status === 'running').length, 'working now']].map(([n, l]) => h('div', {}, h('dd', {}, n), h('dt', {}, t(l))))),
       h('ul', { class: 'roles top' }, row(all.coordinator)),
       h('div', { class: 'grid' }, ...chiefs.map((c) => h('details', { class: 'card', open: innerWidth > 900 || [c].concat(of(c)).some((r) => live[r.id] || done[r.id]) }, h('summary', {}, t(c.id[0].toUpperCase() + c.id.slice(1))), h('ul', { class: 'roles' }, [c].concat(of(c)).map(row))))),
-      card(h('h2', {}, t('Goals of the team')), goals.length ? h('ul', { class: 'list' }, goals.slice(0, 15).map((x) => h('li', {}, h('a', { href: '#task/' + x.id }, h('b', {}, x.title), h('span', { class: 'soft' }, when(x.updated)), badge(x.status))))) : empty(t('The team has not had a goal yet. Give it one on the first page.')))];
+      card(h('h2', {}, t('Goals of the team')), goals.length ? h('ul', { class: 'list' }, goals.slice(0, 15).map((x) => h('li', {}, h('a', { href: '#task/' + x.id }, h('b', {}, x.title), h('span', { class: 'soft' }, when(x.updated)), badge(x.status))))) : empty(t('The team has not had a goal yet. Choose “Expert team” in a chat.')))];
   },
   async tasks(status) {
     const r = await tool('task_list', Object.assign({ limit: 100 }, status ? { status } : {}));
-    return [h('h1', {}, t('Tasks')),
+    return [back('work', t('Work')), h('h1', {}, t('Tasks')),
       select([['', t('All')]].concat(Object.keys(STATUS).map((k) => [k, t(STATUS[k])])), { 'aria-label': t('Status'), onchange: (e) => { location.hash = 'tasks/' + e.target.value; } }),
-      h('ul', { class: 'list' }, r.tasks.map((x) => h('li', {}, h('a', { href: '#task/' + x.id }, h('b', {}, x.title), h('span', { class: 'soft' }, x.kind + ' · ' + when(x.updated)), badge(x.status))))),
+      h('ul', { class: 'list' }, r.tasks.map((x) => h('li', {}, h('a', { href: '#task/' + x.id }, h('b', {}, x.title), h('span', { class: 'soft' }, x.kind + ' · ' + when(x.updated)), x.status === 'paused' && h('span', { class: 'soft' }, (x.error || 'Paused') + ' · ' + when(x.next_run)), badge(x.status))))),
       !r.tasks.length && empty(t('No tasks here yet.')), h('p', {}, h('a', { href: '#schedules' }, t('Recurring work')))];
   },
   async task(id) {
@@ -161,12 +178,12 @@ const PAGES = {
   },
   async schedules() {
     const r = await tool('schedule_list');
-    return [back('tasks', t('Tasks')), h('h1', {}, t('Recurring work')), ...r.schedules.map((x) => card(h('h2', {}, x.title), fact(t('Every'), x.every_minutes >= 60 ? x.every_minutes / 60 + ' h' : x.every_minutes + ' min'), fact(t('Last run'), when(x.last_run)), fact(t('Next run'), x.enabled ? when(x.next_run) : t('Off')),
+    return [back('work', t('Work')), h('h1', {}, t('Recurring work')), ...r.schedules.map((x) => card(h('h2', {}, x.title), fact(t('Every'), x.every_minutes >= 60 ? x.every_minutes / 60 + ' h' : x.every_minutes + ' min'), fact(t('Last run'), when(x.last_run)), fact(t('Next run'), x.enabled ? when(x.next_run) : t('Off')),
       act(x.enabled ? t('Turn off') : t('Turn on'), async () => { await tool('schedule_save', { id: x.id, enabled: !x.enabled }); refresh(); }, 'quiet')))];
   },
   async approvals() {
     const [r, o] = await Promise.all([tool('approval_list'), api('/api/owner/overview')]);
-    return [h('h1', {}, t('Approvals')), o.gateway_approvals > 0 && h('a', { class: 'button wide', href: '/connect/approvals' }, t('Emails waiting for you') + ' (' + o.gateway_approvals + ')'), !r.approvals.length && !o.gateway_approvals && empty(t('Nothing is waiting for you.')), ...r.approvals.map((a) => {
+    return [back('work', t('Work')), h('h1', {}, t('Approvals')), o.gateway_approvals > 0 && h('a', { class: 'button wide', href: '/connect/approvals' }, t('Emails waiting for you') + ' (' + o.gateway_approvals + ')'), !r.approvals.length && !o.gateway_approvals && empty(t('Nothing is waiting for you.')), ...r.approvals.map((a) => {
       const decide = (approve) => async () => { await tool('approval_decide', { id: a.id, approve }); refresh(); };
       return card(h('h2', {}, a.tool), h('p', {}, a.by + ' · ' + when(a.created)), ...Object.entries(a.args).map(([k, v]) => h('div', {}, h('span', { class: 'soft' }, k), h('p', { class: 'text' }, typeof v === 'string' ? v : JSON.stringify(v, null, 2)))),
         h('div', { class: 'row' }, act(t('Approve'), decide(true)), act(t('Deny'), decide(false), 'quiet')), h('p', { class: 'soft' }, t('Expires') + ' ' + when(a.expires)));
@@ -174,7 +191,7 @@ const PAGES = {
   },
   async projects() {
     const [{ projects }, s] = await Promise.all([tool('project_list'), tool('status')]);
-    if (!s.connections.github_app && !projects.length) return [h('h1', {}, t('Projects')), card(h('h2', {}, 'GitHub'), h('p', {}, t('GitHub creates a private app for you. You choose which repositories it sees.')), h('a', { class: 'button', href: '/connect/github' }, t('Connect GitHub')))];
+    if (!s.connections.github_app && !projects.length) return [h('h1', {}, t('Projects')), here() ? githubKey() : card(h('h2', {}, 'GitHub'), h('p', {}, t('GitHub creates a private app for you. You choose which repositories it sees.')), h('a', { class: 'button', href: '/connect/github' }, t('Connect GitHub')))];
     const chosen = new Set(), list = h('ul', { class: 'list' }), count = h('p', { class: 'soft', 'aria-live': 'polite' }), bar = h('div', {}), note = h('p', { 'aria-live': 'polite' });
     const find = input({ type: 'search', placeholder: t('Search repositories'), 'aria-label': t('Search repositories'), autocapitalize: 'off' });
     const views = { all: (p) => !p.hidden, private: (p) => !p.hidden && p.private, changeable: (p) => !p.hidden && PERMISSIONS.some(([k]) => p[k]), backup: (p) => !p.hidden && p.backup, unreachable: (p) => !p.hidden && p.unreachable, hidden: (p) => p.hidden };
@@ -210,7 +227,7 @@ const PAGES = {
     if (!p) return [back('projects', t('Projects')), empty(t('No projects yet.'))];
     const rules = h('textarea', { rows: 4, maxlength: 8000 }); rules.value = p.instructions;
     const boxes = PERMISSIONS.concat([['public_ai', 'Public AI questions', 'Questions marked public may go to free providers that keep or train on them.'], ['backup', 'Back up to Drive every day']]).map(([k, label, hint]) => { const i = h('input', { type: 'checkbox', checked: !!p[k] }); return [k, i, h('label', { class: 'pick' }, i, h('span', {}, t(label), hint && h('span', { class: 'soft' }, t(hint))))]; });
-    return [back('projects', t('Projects')), h('h1', {}, p.name), p.description && h('p', {}, p.description), p.unreachable && h('p', { class: 'err' }, t('GitHub no longer shows this repository to the workspace. It was deleted, or access was removed.')),
+    return [back('projects', t('Projects')), h('h1', {}, p.name), p.description && h('p', {}, p.description), !p.hidden && h('a', { class: 'button', href: '#ask/' + p.id }, t('Chat about this project')), p.unreachable && h('p', { class: 'err' }, t('GitHub no longer shows this repository to the workspace. It was deleted, or access was removed.')),
       p.repo && card(fact(t('Repository'), p.repo), fact(t('Visibility'), t(p.private ? 'Private' : 'Public')), p.language && fact(t('Language'), p.language), p.pushed && fact(t('Last change'), when(p.pushed)), !p.hidden && !p.unreachable && h('a', { class: 'button', href: '#repo/' + p.repo }, t('Open the repository'))),
       p.hidden ? act(t('Add back'), async () => { await tool('project_bulk', { ids: [id], hidden: false }); refresh(); })
         : [card(h('h2', {}, t('What agents may do')), h('p', { class: 'soft' }, t('Reading is always allowed. Merging and deployments also ask you each time.')), ...boxes.map((b) => b[2]), field(t('Rules for every agent'), rules), act(t('Save'), async (b) => { await tool('project_save', Object.assign({ id, instructions: rules.value }, Object.fromEntries(boxes.map(([k, i]) => [k, i.checked])))); b.textContent = t('Saved'); })),
@@ -221,50 +238,58 @@ const PAGES = {
     if (!dir) {
       const [prs, runs] = await Promise.all([tool('github_prs', { repo }), tool('github_runs', { repo })]);
       return [back('projects', t('Projects')), h('h1', {}, repo), h('a', { class: 'button', href: '#repo/' + repo + '/.' }, t('Browse files')),
-        card(h('h2', {}, t('Open pull requests')), h('ul', { class: 'list' }, prs.pull_requests.map((p) => h('li', {}, h('a', { href: p.url, rel: 'noopener', target: '_blank' }, h('b', {}, '#' + p.number + ' ' + p.title), h('span', { class: 'soft' }, p.author + ' · ' + when(p.updated)))))), !prs.pull_requests.length && empty(t('None'))),
+        card(h('h2', {}, t('Open pull requests')), h('ul', { class: 'list' }, prs.pull_requests.map((p) => h('li', {}, h('a', { href: '#pr/' + repo + '/' + p.number }, h('b', {}, '#' + p.number + ' ' + p.title), h('span', { class: 'soft' }, p.author + ' · ' + when(p.updated)))))), !prs.pull_requests.length && empty(t('None'))),
         card(h('h2', {}, 'GitHub Actions'), h('ul', { class: 'list' }, runs.runs.slice(0, 10).map((r) => h('li', {}, h('a', { href: r.url, rel: 'noopener', target: '_blank' }, h('b', {}, r.name), h('span', { class: 'soft' }, r.branch + ' · ' + when(r.created)), badge(r.conclusion === 'success' ? 'done' : r.conclusion === 'failure' ? 'failed' : r.status === 'completed' ? 'cancelled' : 'running'))))), !runs.runs.length && empty(t('None')))];
     }
-    const r = await tool('github_read', { repo, path: dir });
-    const up = dir === '.' ? repo : repo + '/' + (dir.includes('/') ? dir.slice(0, dir.lastIndexOf('/')) : '.');
-    return [back('repo/' + up, up), h('h1', {}, dir === '.' ? repo : dir), r.entries ? h('ul', { class: 'list' }, r.entries.sort((a, b) => (a.type < b.type ? -1 : 1)).map((e) => h('li', {}, h('a', { href: '#repo/' + repo + '/' + e.path }, h('b', {}, e.path.split('/').pop() + (e.type === 'dir' ? '/' : '')), e.type === 'file' && h('span', { class: 'soft' }, e.size + ' B'))))) : code(r.content)];
+    return repoPath(repo, dir);
   },
+  pr: (owner, name, number) => pullPage(owner, name, number),
   async files(folder) {
     folder = folder || 'reports';
     const r = await tool('drive_list', { folder });
     const pick = select(['reports', 'research', 'datasets', 'projects', 'archive', 'backups', 'memory', 'checkpoints', 'logs', 'state'].map((x) => [x, x]), { 'aria-label': t('Folder'), onchange: (e) => { location.hash = 'files/' + e.target.value; } });
     pick.value = folder;
-    return [h('h1', {}, 'Google Drive'), pick, h('ul', { class: 'list' }, r.files.map((x) => h('li', {}, h('a', { href: '#file/' + x.id }, h('b', {}, x.name), h('span', { class: 'soft' }, when(x.modifiedTime) + (x.size ? ' · ' + Math.ceil(x.size / 1024) + ' KB' : '')))))), !r.files.length && empty(t('This folder is empty.'))];
+    return [back('vault', t('Vault')), h('h1', {}, 'Google Drive'), pick, h('ul', { class: 'list' }, r.files.map((x) => h('li', {}, h('a', { href: '#file/' + x.id }, h('b', {}, x.name), h('span', { class: 'soft' }, when(x.modifiedTime) + (x.size ? ' · ' + Math.ceil(x.size / 1024) + ' KB' : '')))))), !r.files.length && empty(t('This folder is empty.'))];
   },
   async file(id) { const f = await tool('drive_read', { id }); return [back('files/' + f.folder, f.folder), h('h1', {}, f.name), h('p', {}, h('a', { href: f.url, target: '_blank', rel: 'noopener' }, t('Open in Google Drive'))), code(f.content)]; },
   async more() {
-    const l = [['files', 'Files in Google Drive'], ['memory', 'Memory'], ['backups', 'Backups'], ['providers', 'AI providers'], ['connect', 'Connect AI apps'], ['services', 'GitHub, Telegram and Google Cloud'], ['check', 'System test'], ['reconnect', 'Reconnect Google'], ['log', 'Activity log'], ['security', 'Security log']];
-    return [h('h1', {}, t('More')), h('ul', { class: 'list' }, l.map(([k, n]) => h('li', {}, h('a', { href: '#' + k }, h('b', {}, t(n)))))),
-      h('div', { class: 'row' }, h('button', { class: 'quiet', type: 'button', onclick: () => { lang = lang === 'hi' ? 'en' : 'hi'; localStorage.lang = lang; frame(); route(); } }, lang === 'hi' ? 'English' : 'हिन्दी'),
-        act(t('Sign out'), async () => { await api('/api/auth/logout', {}); location.hash = ''; start(); }, 'quiet'), careful(t('Sign out everywhere'), async () => { await api('/api/auth/logout', { everywhere: true }); location.hash = ''; start(); }))];
+    const theme = select([['', t('Same as the phone')], ['dark', t('Dark')], ['light', t('Light')]], { onchange: () => { if (theme.value) localStorage.theme = theme.value; else delete localStorage.theme; paint(); } });
+    theme.value = localStorage.theme || '';
+    const tongue = select([['en', 'English'], ['hi', 'हिन्दी']], { onchange: () => { lang = tongue.value; localStorage.lang = lang; frame(); route(); } });
+    tongue.value = lang;
+    const out = (everywhere) => async () => { await api('/api/auth/logout', everywhere ? { everywhere } : {}); saved.clear(); delete localStorage.known; chat = null; location.hash = ''; body = null; start(); };
+    return [h('h1', {}, t('More')), card(field(t('Appearance'), theme), field(t('Language'), tongue)),
+      menu([['providers', 'Free AI and limits'], !here() && ['connect', 'Connect AI apps'], ['services', here() ? 'GitHub' : 'GitHub, Telegram and Google Cloud'], ['check', 'System test'], !here() && ['reconnect', 'Reconnect Google'], !here() && ['/connect/recovery', 'Emergency access'], ['log', 'Activity log'], !here() && ['security', 'Security log']].filter(Boolean)),
+      installer && act(t('Put AXIOM on the home screen'), async () => { installer.prompt(); await installer.userChoice; installer = null; refresh(); }),
+      h('p', { class: 'soft' }, t('Signing out also removes the chat copies from this phone. The originals stay in your Drive.')),
+      h('div', { class: 'row' }, act(t('Sign out'), out(false), 'quiet'), careful(t('Sign out everywhere'), out(true)))];
   },
   async memory(project) {
     const [r, all] = await Promise.all([tool('memory_read', project ? { project } : {}), tool('project_list')]);
     const pick = select([['', t('Shared by all projects')]].concat(all.projects.filter((p) => !p.hidden).map((p) => [p.id, p.name])), { 'aria-label': t('Project'), onchange: (e) => { location.hash = 'memory/' + e.target.value; } });
     pick.value = project || '';
     const k = input({ maxlength: 120 }), v = h('textarea', { rows: 4 });
-    return [back('more', t('More')), h('h1', {}, t('Memory')), pick, ...r.entries.map((e) => card(h('h2', {}, e.key), h('p', { class: 'text' }, e.value), h('p', { class: 'soft' }, e.author + ' · ' + when(e.updated)), careful(t('Delete'), async () => { await tool('memory_delete', Object.assign({ key: e.key }, project && { project })); refresh(); }))), !r.entries.length && empty(t('Nothing saved yet.')),
+    return [back('vault', t('Vault')), h('h1', {}, t('Memory')), pick, ...r.entries.map((e) => card(h('h2', {}, e.key), h('p', { class: 'text' }, e.value), h('p', { class: 'soft' }, e.author + ' · ' + when(e.updated)), careful(t('Delete'), async () => { await tool('memory_delete', Object.assign({ key: e.key }, project && { project })); refresh(); }))), !r.entries.length && empty(t('Nothing saved yet.')),
       card(h('h2', {}, t('Add')), field(t('Name'), k), field(t('Text'), v), act(t('Save'), async () => { await tool('memory_save', Object.assign({ key: k.value.trim(), value: v.value }, project && { project })); refresh(); }))];
   },
   async backups() {
     const r = await tool('backup_list');
-    return [back('more', t('More')), h('h1', {}, t('Backups')), act(t('Back up now'), async (b) => { await tool('task_create', { kind: 'state_backup', title: 'Manual backup' }); b.textContent = t('Queued'); }), ...r.backups.map((x) => card(h('h2', {}, x.kind === 'state' ? t('Workspace') : x.source), fact(t('Created'), when(x.created)), fact(t('Checked'), x.verified ? when(x.verified) : t('not yet')), fact(t('Size'), Math.ceil(x.size / 1024) + ' KB'),
+    return [back('vault', t('Vault')), h('h1', {}, t('Backups')), act(t('Back up now'), async (b) => { await tool('task_create', { kind: 'state_backup', title: 'Manual backup' }); b.textContent = t('Queued'); }), ...r.backups.map((x) => card(h('h2', {}, x.kind === 'state' ? t('Workspace') : x.kind === 'chats' ? t('Chats') : x.source), fact(t('Created'), when(x.created)), fact(t('Checked'), x.verified ? when(x.verified) : t('not yet')), fact(t('Size'), Math.ceil(x.size / 1024) + ' KB'),
       h('div', { class: 'row' }, act(t('Check'), async () => { await tool('backup_verify', { id: x.id }); refresh(); }, 'quiet'), careful(t('Restore'), async (b) => { const d = await tool('backup_restore', { id: x.id }); b.textContent = d.url ? t('Restored to a new branch') : t('Restored'); })))), !r.backups.length && empty(t('No backups yet. The first one runs with the schedule.'))];
   },
   async providers() {
     const r = await tool('provider_list');
-    return [back('more', t('More')), h('h1', {}, t('AI providers')), h('p', {}, t('Only free quota is used. When it runs out, work pauses and continues after the reset.')), ...r.providers.map((p) => {
-      const key = input({ type: 'password', autocomplete: 'off' }), ok = h('input', { type: 'checkbox' });
+    return [back('work', t('Work')), h('h1', {}, t('AI providers')), h('p', {}, t('Only free quota is used. When it runs out, work pauses and continues after the reset.')), ...r.providers.map((p) => {
+      const key = input({ type: 'password', autocomplete: 'off' }), ok = h('input', { type: 'checkbox' }), mine = h('input', { type: 'checkbox' }), url = input({ type: 'url', inputmode: 'url', placeholder: 'https://…/v1' }), model = input({});
       return card(h('h2', {}, p.label), h('p', {}, p.free_terms + ' ', h('a', { href: p.source, target: '_blank', rel: 'noopener' }, t('Source'))), h('p', {}, t(p.confidential ? 'Approved for confidential work' : 'Only for public questions') + '. ' + p.privacy + ' ', h('a', { href: p.privacy_terms, target: '_blank', rel: 'noopener' }, t('Source'))), fact(t('Today'), p.used_today.requests + ' / ' + p.daily_requests), p.last_error && h('p', { class: 'err' }, p.last_error),
-        p.connected ? act(p.enabled ? t('Turn off') : t('Turn on'), async () => { await tool('provider_set', { id: p.id, enabled: !p.enabled }); refresh(); }, 'quiet')
-          : h('details', {}, h('summary', {}, t('Add a key')), field(t('API key'), key), h('label', { class: 'pick' }, ok, h('span', {}, t('This key belongs to an account without billing, so it can never cost money.'))), act(t('Save'), async () => {
-            if (!ok.checked) throw new Error(t('Please confirm that no billing is linked.'));
-            await tool('connector_set', { name: p.id, value: { key: key.value.trim() } }); await tool('provider_set', { id: p.id, enabled: true, no_billing_confirmed: true }); refresh();
-          })));
+        p.connected ? h('div', { class: 'row' }, act(p.enabled ? t('Turn off') : t('Turn on'), async () => { await tool('provider_set', { id: p.id, enabled: !p.enabled }); refresh(); }, 'quiet'),
+          p.may_be_private && act(p.confidential ? t('Stop private work here') : t('Allow private work here'), async () => { await tool('provider_set', { id: p.id, private_work: !p.confidential }); refresh(); }, 'quiet'))
+          : h('details', {}, h('summary', {}, t(p.own_endpoint ? 'Connect' : 'Add a key')), p.own_endpoint && field(t('Address'), url), field(t('API key'), key), p.own_endpoint && field(t('Model'), model), h('label', { class: 'pick' }, ok, h('span', {}, t('This key belongs to an account without billing, so it can never cost money.'))),
+            p.may_be_private && h('label', { class: 'pick' }, mine, h('span', {}, t('Also use it for private work, such as my code and files.'))), act(t('Save'), async () => {
+              if (!ok.checked) throw new Error(t('Please confirm that no billing is linked.'));
+              await tool('connector_set', { name: p.id, value: Object.assign({ key: key.value.trim() }, p.own_endpoint ? { url: url.value.trim(), model: model.value.trim() } : {}) });
+              await tool('provider_set', Object.assign({ id: p.id, enabled: true, no_billing_confirmed: true }, p.may_be_private ? { private_work: mine.checked } : {})); refresh();
+            })));
     }), ...Object.entries(r.never_available).map(([k, why]) => card(h('h2', {}, k === 'openai' ? 'OpenAI API' : 'Anthropic API'), h('p', {}, why)))];
   },
   async connect() {
@@ -286,6 +311,7 @@ const PAGES = {
   async services() {
     const s = await tool('status'), c = s.connections, token = input({ type: 'password', autocomplete: 'off' }), out = h('div', {});
     const link = h('div', {});
+    if (here()) return [back('more', t('More')), h('h1', {}, t('Services')), c.github_app ? card(h('h2', {}, 'GitHub'), h('p', {}, t('Connected'))) : githubKey()];
     return [back('more', t('More')), h('h1', {}, t('Services')), card(h('h2', {}, 'YouTube, Gmail'), h('a', { class: 'button', href: '/connect/google' }, t('Open'))), card(h('h2', {}, 'GitHub'), c.github_app ? h('p', {}, t('Connected')) : h('a', { class: 'button', href: '/connect/github' }, t('Connect GitHub'))),
       card(h('h2', {}, 'Telegram'), c.telegram ? h('p', {}, t('Connected')) : [h('p', {}, t('In Telegram, open @BotFather, send /newbot and copy the token it gives you.')), field(t('Bot token'), token), act(t('Connect'), async () => { const r = await api('/api/owner/telegram', { token: token.value.trim() }); token.value = ''; link.replaceChildren(h('p', {}, h('a', { class: 'button', href: r.open, target: '_blank', rel: 'noopener' }, t('Open the bot and tap Start')))); }), link]),
       card(h('h2', {}, 'Google Cloud'), act(t('Check now'), async () => { const r = await tool('cloud_overview'); out.replaceChildren(...r.projects.map((p) => h('div', {}, fact(t('Project'), p.id), fact(t('Billing'), p.billing_enabled === null ? t('unknown') : p.billing_enabled ? t('LINKED: costs are possible') : t('not linked')), fact(t('Enabled services'), p.services.length), p.billable_services.length > 0 && h('p', {}, t('Could cost money if billing is linked') + ': ' + p.billable_services.join(', ')), ...p.notes.map((n) => h('p', { class: 'err' }, n))))); }, 'quiet'), out)];
@@ -295,7 +321,7 @@ const PAGES = {
 };
 const logList = (rows) => h('ul', { class: 'list' }, rows.map(([ts, who, what, outcome, detail]) => h('li', { class: 'item' }, h('div', {}, h('b', {}, what), h('p', { class: 'soft' }, when(ts) + ' · ' + who + ' · ' + outcome), detail && h('p', { class: 'text soft' }, detail)))));
 
-const ICONS = { home: 'M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z', tasks: 'M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2', team: 'M12 8a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM12 8v4M5 16v-4h14v4M5 21a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM19 21a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z', approvals: 'M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6zM9 12l2 2 4-4', projects: 'M3 7a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z', more: 'M5 12h.01M12 12h.01M19 12h.01' };
+const ICONS = { chat: 'M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-5 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z', vault: 'M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6zM12 10v4', menu: 'M4 7h16M4 12h16M4 17h10', plus: 'M12 5v14M5 12h14', send: 'M12 19V5M6 11l6-6 6 6', clip: 'M12 5v14M5 12h14', work: 'M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2', projects: 'M3 7a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z', more: 'M5 12h.01M12 12h.01M19 12h.01' };
 function icon(k) {
   const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path');
   s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', ICONS[k]); s.append(p);
@@ -304,31 +330,32 @@ function icon(k) {
 let body = null, visit = 0;
 function frame() {
   document.documentElement.lang = lang;
-  body = h('div', { id: 'page', 'aria-live': 'polite' });
-  show(body, h('nav', {}, [['home', 'Home'], ['tasks', 'Tasks'], ['team', 'Team'], ['approvals', 'Approvals'], ['projects', 'Projects'], ['more', 'More']].map(([k, n]) => h('a', { href: '#' + k, 'data-k': k }, icon(k), h('span', {}, t(n))))));
+  body = h('div', { id: 'page' });
+  show(body, h('nav', { 'aria-label': t('Main') }, [['chat', 'Chat'], ['work', 'Work'], ['projects', 'Projects'], ['vault', 'Vault'], ['more', 'More']].map(([k, n]) => h('a', { href: '#' + k, 'data-k': k }, icon(k), h('span', {}, t(n)))), h('div', { class: 'recent' })));
+  document.body.classList.add('app');
+  drawRecent(); count();
 }
 async function route() {
   if (!body || !body.isConnected) frame();
   const mine = ++visit;
-  const [name, ...rest] = (location.hash.slice(1) || 'home').split('/').map(decodeURIComponent);
-  const key = Object.hasOwn(PAGES, name) ? name : 'home';
-  const tab = { task: 'tasks', schedules: 'tasks', repo: 'projects', project: 'projects' }[key] || (['home', 'tasks', 'team', 'approvals', 'projects'].includes(key) ? key : 'more');
-  for (const a of root.querySelectorAll('nav a')) if (a.dataset.k === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  const [name, ...rest] = (location.hash.slice(1) || 'chat').split('/').map(decodeURIComponent);
+  const key = Object.hasOwn(PAGES, name) ? name : 'chat';
+  const tab = { ask: 'chat', pr: 'projects', task: 'work', tasks: 'work', team: 'work', approvals: 'work', schedules: 'work', providers: 'work', repo: 'projects', project: 'projects', files: 'vault', file: 'vault', memory: 'vault', backups: 'vault' }[key] || (['chat', 'work', 'projects', 'vault'].includes(key) ? key : 'more');
+  for (const a of root.querySelectorAll('nav a[data-k]')) if (a.dataset.k === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   body.classList.add('busy');
-  if (!body.firstChild) body.append(h('p', { class: 'soft' }, t('Loading from Google…')));
+  if (!body.firstChild) body.append(h('p', { class: 'soft' }, t('Loading…')));
   let kids;
   try { kids = await PAGES[key](...rest.filter(Boolean)); } catch (e) {
     if (e.code === 'login_required' || e.code === 'unauthorized') { body = null; return start(); }
-    kids = [h('h1', {}, t('This did not load')), h('p', { class: 'err' }, e.message), act(t('Try again'), refresh), h('p', {}, h('a', { href: '#reconnect' }, t('Reconnect Google')))];
+    kids = [h('h1', {}, t(offline(e) ? 'You are offline' : 'This did not load')), h('p', { class: 'err' }, e.message), act(t('Try again'), refresh), h('p', {}, h('a', { href: '#reconnect' }, t('Reconnect Google')))];
   }
   // A slower answer for a page the owner already left is dropped.
   if (mine !== visit) return;
   body.classList.remove('busy');
-  body.classList.toggle('home', key === 'home');
   body.replaceChildren(...kids.flat(2).filter(Boolean));
   if (key === 'tasks') body.querySelector('select').value = rest[0] || '';
 }
-window.addEventListener('hashchange', () => { if (body && overview && overview.engine) { window.scrollTo(0, 0); route(); } });
+window.addEventListener('hashchange', () => { if (body && localStorage.known) { window.scrollTo(0, 0); route(); } });
 
 function engineSetup() {
   const again = !!(overview && overview.engine);
@@ -351,22 +378,164 @@ function engineSetup() {
       step('If Google says it has not verified the app: this is your own script. Tap Advanced, then continue to it.'),
       step('Open the Web app URL that Google shows. It says “connected and running”.')),
     h('p', { class: 'soft' }, t('“Anyone” only means that this workspace can reach the script. It refuses every request without your workspace\'s signature.')),
-    act(t('Check connection'), async () => { const before = again && overview.engine.paired; overview = await api('/api/owner/overview'); if (!overview.engine || overview.engine.paired === before) throw new Error(t('Not connected yet.')); location.hash = ''; body = null; route(); })];
+    act(t('Check connection'), async () => { const before = again && overview.engine.paired; overview = await api('/api/owner/overview'); if (!overview.engine || overview.engine.paired === before) throw new Error(t('Not connected yet.')); location.hash = ''; body = null; localStorage.known = '1'; route(); })];
 }
 async function start() {
+  // A known phone shows its own copy of the chats at once. The engine answers in the background.
+  if (localStorage.known && location.pathname === '/') route();
   try {
     const s = await api('/api/auth/state');
     const code = location.pathname === '/setup' && location.hash.slice(1);
+    if (!s.signed_in) { delete localStorage.known; body = null; document.body.classList.remove('app'); }
     if (!s.claimed && code) return passForm(s, code);
-    if (!s.claimed) return show(h('h1', {}, 'AI Workspace'), h('p', {}, t('This workspace waits for its owner. Open the setup link you received.')));
+    if (!s.claimed) return show(h('h1', {}, 'AXIOM'), h('p', {}, t('This workspace waits for its owner. Open the setup link you received.')));
     if (!s.signed_in) return passForm(s);
     overview = await api('/api/owner/overview');
-    if (!overview.engine) return show(engineSetup());
+    if (!overview.engine) { delete localStorage.known; return show(engineSetup()); }
+    if (localStorage.known && body) return flush();
+    localStorage.known = '1';
     route();
-  } catch (e) { show(h('h1', {}, 'AI Workspace'), h('p', { class: 'err' }, e.message), act(t('Try again'), start)); }
+  } catch (e) {
+    if (localStorage.known && offline(e)) return;
+    show(h('h1', {}, 'AXIOM'), h('p', { class: 'err' }, e.message), act(t('Try again'), start));
+  }
 }
+const paint = () => { if (localStorage.theme) document.documentElement.dataset.theme = localStorage.theme; else delete document.documentElement.dataset.theme; const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(); };
+let installer = null;
+paint();
+addEventListener('load', () => {
+  // Knowledge and the offline copy are loaded after the page is usable.
+  document.body.append(h('script', { src: document.querySelector('script[src^="/app.js"]').getAttribute('src').replace('app', 'know') }));
+  if (navigator.serviceWorker) navigator.serviceWorker.register('/sw.js').catch(() => {});
+});
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installer = e; });
 
 const HI = {
+  "Running on this computer": "इस कंप्यूटर पर चल रहा है",
+  "Download the program": "प्रोग्राम डाउनलोड करें",
+  "The program needs only Node.js 22 or newer. Start it with: node axiom.mjs --import (the copy)": "प्रोग्राम को सिर्फ़ Node.js 22 या नया चाहिए। ऐसे चलाएँ: node axiom.mjs --import (कॉपी)",
+  "Everything AXIOM knows is stored on this computer.": "AXIOM की सारी जानकारी इसी कंप्यूटर में रहती है।",
+  "Work": "काम",
+  "Finished": "पूरे हुए",
+  "Vault": "तिजोरी",
+  "Everything AXIOM knows is stored in your own Google Drive.": "AXIOM की सारी जानकारी आपके अपने Google Drive में रहती है।",
+  "Safety": "सुरक्षा",
+  "Workspace backup": "वर्कस्पेस बैकअप",
+  "Chat backup": "चैट बैकअप",
+  "Repositories with a backup": "बैकअप वाली रिपॉज़िटरी",
+  "Portable copy": "साथ ले जाने वाली कॉपी",
+  "Downloads tasks, schedules, projects, memory and chats as one encrypted file. It opens on any computer, without Google or Cloudflare. Only your passphrase opens it, and nobody can reset it.": "काम, शेड्यूल, प्रोजेक्ट, याददाश्त और चैट एक एन्क्रिप्टेड फ़ाइल में डाउनलोड होते हैं। यह Google या Cloudflare के बिना किसी भी कंप्यूटर पर खुलती है। यह सिर्फ़ आपके पासफ़्रेज़ से खुलती है और उसे कोई रीसेट नहीं कर सकता।",
+  "Passphrase for this file, at least 12 characters": "इस फ़ाइल का पासफ़्रेज़, कम से कम 12 अक्षर",
+  "Download the copy": "कॉपी डाउनलोड करें",
+  "Choose a passphrase of at least 12 characters.": "कम से कम 12 अक्षर का पासफ़्रेज़ चुनें।",
+  "Downloaded": "डाउनलोड हुआ",
+  "The team has not had a goal yet. Choose “Expert team” in a chat.": "टीम को अभी कोई लक्ष्य नहीं मिला। चैट में “विशेषज्ञ टीम” चुनें।",
+  "Chat about this project": "इस प्रोजेक्ट पर चैट करें",
+  "Same as the phone": "फ़ोन जैसा",
+  "Dark": "गहरा",
+  "Light": "हल्का",
+  "Appearance": "रंग-रूप",
+  "Put AXIOM on the home screen": "AXIOM को होम स्क्रीन पर रखें",
+  "Signing out also removes the chat copies from this phone. The originals stay in your Drive.": "साइन आउट करने पर इस फ़ोन से चैट की कॉपियाँ भी हटती हैं। असली चैट आपके Drive में रहती हैं।",
+  "Chats": "चैट",
+  "Chat": "चैट",
+  "Main": "मुख्य",
+  "Copy": "कॉपी",
+  "Calculated without AI": "AI के बिना गणना",
+  "Reference text, not written by AI": "संदर्भ पाठ, AI ने नहीं लिखा",
+  "From your workspace, without AI": "आपके वर्कस्पेस से, AI के बिना",
+  "tokens": "टोकन",
+  "Not sent yet. It is sent when you are online.": "अभी भेजा नहीं गया। ऑनलाइन होते ही भेजा जाएगा।",
+  "Thinking": "सोच रहा है",
+  "This needs your decision": "इस पर आपका फ़ैसला चाहिए",
+  "The free AI quota is used up.": "मुफ़्त AI कोटा ख़त्म हो गया।",
+  "The answer comes here by itself. It continues": "जवाब अपने आप यहीं आएगा। काम फिर शुरू होगा",
+  "Working in the background": "पीछे काम जारी है",
+  "Queued. It starts within five minutes, also when your phone is off.": "कतार में है। पाँच मिनट में शुरू होगा, फ़ोन बंद हो तब भी।",
+  "Details": "विवरण",
+  "Stop this": "इसे रोकें",
+  "Show the steps": "चरण दिखाएँ",
+  "Assumed": "मान लिया",
+  "Ask AI instead": "AI से पूछें",
+  "Research this": "इस पर शोध करें",
+  "New chat": "नई चैट",
+  "What are you working on?": "आज क्या करना है?",
+  "Calculations and workspace questions need no AI.": "गणना और वर्कस्पेस के सवालों में AI नहीं लगता।",
+  "Continue": "जारी रखें",
+  "Search chats": "चैट खोजें",
+  "No chats found.": "कोई चैट नहीं मिली।",
+  "Close": "बंद करें",
+  "Chat options": "चैट के विकल्प",
+  "Title": "शीर्षक",
+  "My questions here are public": "यहाँ मेरे सवाल सार्वजनिक हैं",
+  "They may also go to free providers that keep or train on them. Off: only providers that do not train on them.": "ये उन मुफ़्त सेवाओं को भी जा सकते हैं जो इन्हें रखती या इनसे सीखती हैं। बंद: सिर्फ़ वे सेवाएँ जो इनसे नहीं सीखतीं।",
+  "Unpin": "पिन हटाएँ",
+  "Pin": "पिन करें",
+  "Pinned": "पिन की हुई",
+  "Today": "आज",
+  "Yesterday": "कल",
+  "Last 7 days": "पिछले 7 दिन",
+  "Older": "पुरानी",
+  "Save as a file": "फ़ाइल में सेव करें",
+  "Delete chat": "चैट हटाएँ",
+  "Message AXIOM": "AXIOM को लिखें",
+  "Kind of answer": "जवाब का प्रकार",
+  "No project": "कोई प्रोजेक्ट नहीं",
+  "This file is too large or not a text file.": "फ़ाइल बहुत बड़ी है या टेक्स्ट फ़ाइल नहीं है।",
+  "first part": "पहला हिस्सा",
+  "Add a text file": "टेक्स्ट फ़ाइल जोड़ें",
+  "Send": "भेजें",
+  "Branch": "ब्रांच",
+  "Back to the main branch": "मुख्य ब्रांच पर लौटें",
+  "Edit": "बदलें",
+  "Explain this file": "यह फ़ाइल समझाओ",
+  "Ask AI about this file": "इस फ़ाइल पर AI से पूछें",
+  "This repository is read-only.": "यह रिपॉज़िटरी सिर्फ़ पढ़ने के लिए है।",
+  "This file is too large or not text, so it cannot be edited here.": "फ़ाइल बहुत बड़ी है या टेक्स्ट नहीं है, इसलिए यहाँ बदली नहीं जा सकती।",
+  "What did you change?": "आपने क्या बदला?",
+  "Save to the branch": "ब्रांच में सेव करें",
+  "Nothing was changed.": "कुछ नहीं बदला।",
+  "This file changed on the branch in the meantime. Copy your text, go back and open the file again.": "इस बीच ब्रांच में यह फ़ाइल बदल गई। अपना टेक्स्ट कॉपी करें, वापस जाएँ और फ़ाइल फिर खोलें।",
+  "Saved to the branch": "ब्रांच में सेव हुआ:",
+  "Show tests of the pull request": "पुल रिक्वेस्ट के टेस्ट दिखाएँ",
+  "Open a pull request": "पुल रिक्वेस्ट खोलें",
+  "Pull requests are not allowed for this project yet.": "इस प्रोजेक्ट में पुल रिक्वेस्ट की अनुमति अभी नहीं है।",
+  "Discard": "छोड़ें",
+  "Tests": "टेस्ट",
+  "Show why": "कारण दिखाएँ",
+  "No log was found.": "कोई लॉग नहीं मिला।",
+  "Let the AI repair it": "AI से ठीक करवाएँ",
+  "Changes": "बदलाव",
+  "Open on GitHub": "GitHub पर खोलें",
+  "Merge": "मर्ज करें",
+  "Merged": "मर्ज हो गया",
+  "Closed": "बंद",
+  "No tests have reported yet.": "अभी किसी टेस्ट का नतीजा नहीं आया।",
+  "Tests are running.": "टेस्ट चल रहे हैं।",
+  "Tests failed.": "टेस्ट फ़ेल हुए।",
+  "All tests passed.": "सभी टेस्ट पास।",
+  "Reading the workspace…": "वर्कस्पेस पढ़ रहा है…",
+  "Encrypting…": "एन्क्रिप्ट कर रहा है…",
+  "tasks": "काम",
+  "memory files": "याददाश्त फ़ाइलें",
+  "chats": "चैट",
+  "Keep the file and its passphrase in different places.": "फ़ाइल और पासफ़्रेज़ अलग-अलग जगह रखें।",
+  "All tasks": "सभी काम",
+  "Team of 31 roles": "31 भूमिकाओं की टीम",
+  "Free AI and limits": "मुफ़्त AI और सीमाएँ",
+  "Backups and restore": "बैकअप और वापसी",
+  "Emergency access": "आपातकालीन पहुँच",
+  "Quick answer": "झटपट जवाब",
+  "Careful answer": "सोच-समझकर जवाब",
+  "Coding": "कोडिंग",
+  "Expert team": "विशेषज्ञ टीम",
+  "What is 18% of 2,450?": "2,450 का 18% कितना है?",
+  "Show my tasks": "मेरे काम दिखाओ",
+  "Compare free ways to host a small website": "छोटी वेबसाइट होस्ट करने के मुफ़्त तरीकों की तुलना करो",
+  "What is photosynthesis?": "प्रकाश संश्लेषण क्या है?",
+  "You are offline": "आप ऑफ़लाइन हैं",
+  "Written by an AI team": "AI टीम ने लिखा",
+  "Written by AI, please check important facts": "AI ने लिखा, ज़रूरी बातें जाँच लें",
   "since": "शुरू", "continues": "फिर चलेगा", "step": "चरण", "steps": "चरण", "Next": "आगे", "Working": "काम जारी", "Team": "टीम",
   "Expert team, checked": "विशेषज्ञ टीम, जाँच के साथ", "Research": "शोध", "Engineering": "इंजीनियरिंग", "Strategy": "रणनीति", "Optimization": "अनुकूलन", "Operations": "संचालन", "Quality": "गुणवत्ता", "One agent, uses less quota": "एक एजेंट, कम कोटा", "Who does it": "काम कौन करेगा",
   "Working now": "अभी चल रहा काम", "Nothing is running. Scheduled work starts by itself.": "अभी कुछ नहीं चल रहा। तय काम अपने आप शुरू होता है।", "Show all": "सब देखें",
@@ -493,6 +662,11 @@ const HI = {
   "Questions marked public may go to free providers that keep or train on them.": "सार्वजनिक बताए गए सवाल ऐसे मुफ़्त प्रोवाइडर को जा सकते हैं जो उन्हें रखते हैं या उनसे ट्रेनिंग करते हैं।",
   "Approved for confidential work": "गोपनीय काम के लिए मंज़ूर",
   "Only for public questions": "सिर्फ़ सार्वजनिक सवालों के लिए",
+  "Stop private work here": "यहाँ निजी काम रोकें",
+  "Allow private work here": "यहाँ निजी काम की अनुमति दें",
+  "Also use it for private work, such as my code and files.": "इसे निजी काम के लिए भी इस्तेमाल करें, जैसे मेरा कोड और फ़ाइलें।",
+  "Address": "पता",
+  "Model": "मॉडल",
   "Manage providers": "प्रोवाइडर सँभालें",
   "The last check of the Google engine failed": "Google इंजन की पिछली जाँच असफल रही",
   "Emergency stop": "आपातकालीन रोक",
@@ -531,6 +705,7 @@ const HI = {
   "Saved": "सेव हो गया",
   "No projects yet.": "अभी कोई प्रोजेक्ट नहीं है।",
   "GitHub creates a private app for you. You choose which repositories it sees.": "GitHub आपके लिए एक निजी ऐप बनाता है। आप चुनते हैं कि वह कौन सी रिपॉज़िटरी देखे।",
+  "Open your GitHub app, copy its App ID and name from the address, and generate a new private key.": "अपना GitHub ऐप खोलें, पते से उसका नाम और App ID कॉपी करें, और नई private key बनाएँ।", "Your GitHub apps": "आपके GitHub ऐप", "Name in the address": "पते में नाम", "Private key file": "Private key फ़ाइल", "Choose a file": "फ़ाइल चुनें",
   "Connect GitHub": "GitHub जोड़ें",
   "Add a repository": "रिपॉज़िटरी जोड़ें",
   "Repository": "रिपॉज़िटरी",
@@ -604,8 +779,7 @@ const HI = {
   "Could cost money if billing is linked": "बिलिंग जुड़ी हो तो पैसे लग सकते हैं",
   "Nothing today.": "आज कुछ नहीं।",
   "This did not load": "यह लोड नहीं हुआ",
-  "Loading from Google…": "Google से लोड हो रहा है…",
+  "Loading…": "लोड हो रहा है…",
   "Home": "होम",
   "Files": "फ़ाइलें"
   };
-start();

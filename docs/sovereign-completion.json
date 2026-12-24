@@ -1,0 +1,92 @@
+{
+ "version": 2,
+ "meaning": {
+  "proven": "worked with the real services or in a separate real environment",
+  "tested": "automated tests or a browser with stand-in services pass",
+  "partial": "some of the acceptance is open"
+ },
+ "phases": [
+  {
+   "id": "P0",
+   "acceptance": "Audit and reconcile",
+   "status": "proven",
+   "evidence": "ChatGPT's PR 44-48 and the gateway, frontier and workspace branches are merged into one branch, claude/project-thread-a3sd6z, with one test run",
+   "open": ""
+  },
+  {
+   "id": "P1",
+   "acceptance": "Portable runtime and restart",
+   "status": "tested",
+   "evidence": "tests/portable.test.mjs: starts from one file, is killed, and goes on with the same data. scripts/live-portable.mjs repeats it in the workflow 'Local AI proof'",
+   "open": ""
+  },
+  {
+   "id": "P2",
+   "acceptance": "Vault export/import and encryption",
+   "status": "tested",
+   "evidence": "Made in a browser, opened by Node and by Python; damaged files and wrong passphrases are refused",
+   "open": "The owner has not made a copy yet"
+  },
+  {
+   "id": "P3",
+   "acceptance": "Autonomous agents and bounded scheduler",
+   "status": "partial",
+   "evidence": "Live: schedules, coding, repair after a failed test, quota pause and resume (ENGINEERING-CHECKPOINT.md)",
+   "open": "The expert team's first real goal failed; the repeat task_f2a1d5dfbf2146ce8d06 waits for free AI after 2026-12-25T00:00Z"
+  },
+  {
+   "id": "P4",
+   "acceptance": "Real local model inference",
+   "status": "proven",
+   "evidence": "Actions run 51555630507: qwen2.5:1.5b answered on the runner's own CPU without provider or key",
+   "open": "No permanent computer of the owner's runs a model"
+  },
+  {
+   "id": "P5",
+   "acceptance": "Mobile studio real edit/test",
+   "status": "tested",
+   "evidence": "tests/tour.mjs: edit, branch, pull request, failed and passed tests in a browser with a stand-in GitHub",
+   "open": "Not yet done from the phone against the real GitHub"
+  },
+  {
+   "id": "P6",
+   "acceptance": "Authenticated alternate runtime failover",
+   "status": "partial",
+   "evidence": "Actions run 51600962176: the second address answers and refuses calls without a key",
+   "open": "No key created by the owner, so no failover with sign-in"
+  },
+  {
+   "id": "P7",
+   "acceptance": "Rendered mobile and desktop verification",
+   "status": "tested",
+   "evidence": "17 browser checks from 320 to 1440 px, axe without violations in both themes, Lighthouse performance and accessibility 100 on a local server",
+   "open": "Not tried on the owner's POCO C51"
+  },
+  {
+   "id": "P8",
+   "acceptance": "Integrated reproducible evaluation",
+   "status": "partial",
+   "evidence": "188 calculator cases, 169 answers compared with sympy, periodictable and Python; benchmark of evolved settings (docs/FRONTIER-STATUS.md) showed no gain and was rejected",
+   "open": "Team against single agent waits for free AI"
+  },
+  {
+   "id": "P9",
+   "acceptance": "Fresh environment restore",
+   "status": "tested",
+   "evidence": "A portable copy is restored into an empty folder by Node and by Python; live restore of a repository and rehearsal of the state",
+   "open": "Restore over the live state needs the owner's go-ahead"
+  },
+  {
+   "id": "P10",
+   "acceptance": "Release and rollback",
+   "status": "partial",
+   "evidence": "Release candidate and preview; going back to the previous Worker version was tried on the real account",
+   "open": "Merge and production deployment need the owner"
+  }
+ ],
+ "owner_actions": [
+  "Approve the merge and the production deployment",
+  "Create one emergency key and one portable copy in the app"
+ ],
+ "next": "Deploy after approval, run the live checks, then read the tasks queued for free AI"
+}

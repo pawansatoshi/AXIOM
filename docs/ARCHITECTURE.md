@@ -28,7 +28,18 @@ flowchart TB
 | Claude or ChatGPT | Nothing. They are clients of the workspace, not a part of it. |
 | Free AI quota | Agents pause and continue after the reset. Schedules, backups and tests go on. |
 | The gateway | Schedules, backups and GitHub work go on. Agents pause, because the free model is reached through it. |
+| Cloudflare | The second address in `fallback/` talks to the engine directly. |
+| Google and Cloudflare | `axiom.mjs` runs the same engine and app on any computer from a portable copy, see [PORTABLE.md](PORTABLE.md). |
 | The engine's run dies | Its lease ends and the next run continues from the checkpoint in Drive. |
+
+## How the chat answers
+
+1. Calculations and tables in `shared/knowledge.js`, without network.
+2. Questions about the workspace, from its own data.
+3. Definitions from Wikipedia, shown as reference text.
+4. One call to a free model. If none has quota left, the question waits as a task and the answer arrives in the chat.
+
+Research, coding and team goals become background tasks at once. Chat code: `engine/src/65_chat.js`.
 
 ## The team
 

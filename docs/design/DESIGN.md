@@ -1,36 +1,39 @@
-# Dashboard design
+# App design
 
-Live code: [ui/app.js](../../ui/app.js) and the styles in [gateway/src/html.ts](../../gateway/src/html.ts). The pictures are the real pages in Chromium with a stand-in engine and test data, not results of the live workspace.
+Live code: [ui/app.js](../../ui/app.js), [ui/chat.js](../../ui/chat.js), [ui/studio.js](../../ui/studio.js) and [ui/app.css](../../ui/app.css). The pictures are the real pages in Chromium with a stand-in engine and test data, not results of the live workspace. `tests/tour.mjs` makes them again.
 
-| Home, 360 px | Team, 360 px | One goal, 360 px |
-| --- | --- | --- |
-| ![Home](home.png) | ![Team](team.png) | ![Goal](task.png) |
+| Chat | Calculated without AI | Pull request made on the phone | Work | Team |
+| --- | --- | --- | --- | --- |
+| ![Chat](chat.png) | ![Calculated](calculated.png) | ![Pull request](pull.png) | ![Work](work.png) | ![Team](team.png) |
 
-![Team at 1440 px](team-wide.png)
+![Chat at 1440 px](desktop.png)
+
+The dashboard before this change: [home](before/home.png), [one goal](before/task.png).
 
 ## Decisions
 
-- **Two directions were compared.** An animated node graph of all 31 agents, and a plain list by chief. The list won: it reads on a 360 px phone, needs no library, and does not suggest that idle roles are running.
-- **Only real activity.** Counts come from finished parts of real tasks. A role that never worked says "Not used yet", and "Working" appears only while its task runs.
-- **One accent colour** for actions and work in progress. Amber means waiting, red means failed or destructive.
-- **Six places in the navigation**: Home, Tasks, Team, Approvals, Projects, More. At the bottom on phones, at the side from 900 px.
-- **No framework, web font, image or animation**, because the owner uses a low-end 32-bit phone.
+- **The chat is the first page.** One text field takes questions, research, coding and team goals. The dashboard before it needed the owner to know which form to open.
+- **Three directions were compared**: a dashboard with a chat box, a chat with everything behind a menu, and a chat with four fixed neighbours. The last one won: the owner reaches running work, projects and files with one tap, and the answer has the whole screen.
+- **Every answer says where it comes from**: calculated, reference text, workspace data or written by AI, with the model and tokens.
+- **Only real activity.** Counts come from real tasks. A role that never worked says "Not used yet".
+- **Five places**: Chat, Work, Projects, Vault, More. At the bottom on phones, at the side from 900 px.
+- **Works without network**: the app starts, shows the last chats and sends waiting messages later.
+- **No framework, web font, photo or animation**, because the owner uses a POCO C51, a low-end phone. The app is about 38 KB compressed.
+- **System theme**, with a switch for light and dark. Tokens are at the top of `ui/app.css`.
 
-| Token | Light | Dark |
-| --- | --- | --- |
-| Background, card | #f3f5f2, #ffffff | #0f1512, #18211c |
-| Text, quiet text | #121b16, #55645b | #e7eee9, #9db0a5 |
-| Accent, its wash | #0b6e4f, #e6f0ea | #4cc79a, #1c3027 |
-| Waiting, failed | #8a5a00, #b3261e | #f0c060, #ff8a80 |
+## Checked on 24 December 2026
 
-Type: system font, 16 px text, 28.8 px titles. Touch targets of buttons are at least 48 px high. Radius 17.6 px for cards, 9.6 px for controls.
+`AXE=<path to axe.min.js> node tests/preview.mjs <folder> $PWD/tests/tour.mjs` walks through the app at 360 x 740 with 17 checks:
 
-## Checked on 23 December 2026
+- asking, the answer from a model, markup in an answer staying text, waiting for quota, writing offline
+- research, coding, history, renaming, deleting
+- editing a file, its branch, the pull request, a failed and a passed test run
+- calculations and definitions with no AI request
+- the encrypted portable copy
+- `tests/tour-portable.mjs` does the same for the portable program
+- no sideways scrolling from 320 to 1440 px, touch targets of at least 44 px
+- axe-core 4: no violations in the dark and the light theme
 
-- No sideways scrolling at 360, 390, 768 and 1440 px on Home, Team, one goal, Memory and More.
-- axe-core 4 found no violations on Home, Team and one goal, in the light theme.
-- Not checked: the owner's phone, a screen reader, the dark theme with axe, Lighthouse, and field speed.
+Lighthouse on the local server, before the calculators were added: performance 100, accessibility 100, first content after 1.1 s on its simulated slow phone.
 
-## Skill
-
-[DESIGN-INTELLIGENCE.md](../skills/DESIGN-INTELLIGENCE.md) stays **proposed**. The outside resources it names were not installed: this dashboard needs none of them, and their licences are not checked.
+Not checked: the owner's phone itself, a screen reader, and field speed.

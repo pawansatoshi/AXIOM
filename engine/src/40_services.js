@@ -174,13 +174,36 @@ const PROVIDERS = {
     privacy: 'The free tier uses prompts to improve Google products, and people may read them.', terms: 'https://ai.google.dev/gemini-api/terms', requests: 100, reset: 'midnight Pacific time',
     free: 'Free tier of a project without a billing account. Limits per model are shown in Google AI Studio.', source: 'https://ai.google.dev/gemini-api/docs/billing',
     models: { small: 'gemini-flash-lite-latest', large: 'gemini-flash-latest' } },
-  groq: { label: 'Groq', needsKey: true, rank: 2, confidential: false,
-    privacy: 'May log prompts for up to 30 days. The page read does not rule out training.', terms: 'https://console.groq.com/docs/your-data', requests: 200, reset: 'rolling, given by the API', free: 'Free plan without a payment method.', source: 'https://console.groq.com/docs/rate-limits',
+  // 8,000 tokens a minute, so a longer prompt can never be answered there.
+  groq: { label: 'Groq', needsKey: true, rank: 2, confidential: false, mayBePrivate: true, tokens: 8000, jsonMode: true,
+    privacy: 'Its agreement (4.2) rules out training on prompts. It may keep them for up to 30 days to investigate errors or abuse, unless you turn on Zero Data Retention there.', terms: 'https://console.groq.com/docs/legal/services-agreement', requests: 100, reset: 'rolling, given by the API', free: 'Free plan without a payment method.', source: 'https://console.groq.com/docs/rate-limits',
     url: 'https://api.groq.com/openai/v1/chat/completions', models: { small: 'openai/gpt-oss-20b', large: 'openai/gpt-oss-120b' } },
   openrouter: { label: 'OpenRouter free models', needsKey: true, rank: 3, confidential: false,
     privacy: 'Passes prompts to changing providers, which may keep or train on them.', terms: 'https://openrouter.ai/docs/guides/privacy/logging', requests: 45, reset: 'midnight UTC', free: 'Only the free router. Other models are refused in code.', source: 'https://openrouter.ai/docs/api-reference/limits',
     url: 'https://openrouter.ai/api/v1/chat/completions', models: { small: 'openrouter/free', large: 'openrouter/free' } },
+  // Optional endpoints that speak the OpenAI format. AXIOM works without them. The first two pass prompts on to many
+  // providers, so they never get private work. The third can be the owner's own model, so the owner decides.
+  freellmapi: { label: 'FreeLLMAPI', needsKey: true, own: true, rank: 4, confidential: false,
+    privacy: 'Passes prompts to many free providers, which may keep or train on them.', terms: 'https://github.com/tashfeenahmed/freellmapi', requests: 100, reset: 'set by your server', free: 'Your own copy of this open-source router. Connect only free accounts in it.', source: 'https://github.com/tashfeenahmed/freellmapi' },
+  omniroute: { label: 'OmniRoute', needsKey: true, own: true, rank: 5, confidential: false,
+    privacy: 'Passes prompts to many providers, which may keep or train on them.', terms: 'https://github.com/cheaper-inference/OmniRoute', requests: 100, reset: 'set by your server', free: 'Your own copy of this open-source router. Turn off every paid provider and paid fallback in it.', source: 'https://github.com/cheaper-inference/OmniRoute' },
+  custom: { label: 'Your own endpoint', needsKey: true, own: true, rank: 6, confidential: false, mayBePrivate: true,
+    privacy: 'Depends on who runs it. Allow private work only for a server you control or trust.', terms: 'https://github.com/pawansatoshi/AXIOM/blob/main/docs/AI-PROVIDERS.md', requests: 200, reset: 'set by your server', free: 'Any server with an OpenAI-compatible address, for example your own open model.', source: 'https://github.com/pawansatoshi/AXIOM/blob/main/docs/AI-PROVIDERS.md' },
 };
+/** Private work goes to a provider whose terms are approved here, or that may be approved and that the owner approved. */
+const isPrivate = (s, id) => PROVIDERS[id].confidential || !!(PROVIDERS[id].mayBePrivate && (s.providers[id] || {}).private_ok);
+/** Checks the address, key and model of an own endpoint before they are stored. */
+function ownEndpoint(v) {
+  const url = String(v.url).trim().replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
+  const host = hostOf(url);
+  if (!host || /[?#@\\\s]/.test(url) || !/\.[a-z]{2,}$/.test(host) || /\.(local|internal|localhost)$/.test(host)) throw new AppError('invalid_arguments', 'The address must start with https:// and be reachable from the internet, for example https://ai.example.com/v1');
+  if (PAID_HOSTS.test(host)) throw new AppError('zero_cost_policy', host + ' has no free use, so it cannot be connected');
+  const r = http('GET', url + '/models', { own: host, follow: false, headers: { Authorization: 'Bearer ' + v.key } });
+  if (r.status !== 200) throw new AppError('invalid_arguments', 'The endpoint did not accept the key or has no list of models (HTTP ' + r.status + ')');
+  const names = ((r.json && r.json.data) || []).map((m) => m && m.id).filter(Boolean);
+  if (names.length && !names.includes(v.model)) throw new AppError('invalid_arguments', 'The endpoint does not offer the model "' + clip(v.model, 80) + '". It offers: ' + clip(names.slice(0, 15).join(', '), 600));
+  return { url, key: v.key, model: v.model };
+}
 const PAID_ONLY = {
   openai: 'The OpenAI API has no free tier. A ChatGPT subscription does not include API credit. ChatGPT and Codex can still connect to this workspace over MCP.',
   anthropic: 'The Anthropic API has no free tier. A Claude subscription does not include API credit. Claude apps can still connect to this workspace over MCP.',
@@ -194,14 +217,14 @@ function providerState(s, id) {
   const used = usageToday(s, id);
   const blocked = c.blocked && c.blocked > now() ? c.blocked : null;
   return { id, label: d.label, enabled, connected: !d.needsKey || connected(id), no_billing_confirmed: !d.needsKey || !!c.confirmed, daily_requests: cap, used_today: used,
-    confidential: d.confidential, privacy: d.privacy, privacy_terms: d.terms, free_terms: d.free, source: d.source, resets: d.reset, blocked_until: blocked && iso(blocked), last_error: c.error || null,
+    confidential: isPrivate(s, id), may_be_private: !!d.mayBePrivate, own_endpoint: !!d.own, privacy: d.privacy, privacy_terms: d.terms, free_terms: d.free, source: d.source, resets: d.reset, blocked_until: blocked && iso(blocked), last_error: c.error || null,
     available: enabled && !blocked && used.requests < cap, resume_at: blocked || (used.requests >= cap ? nextMidnight() : null) };
 }
 
 function callProvider(id, messages, tier, maxTokens, json) {
   const d = PROVIDERS[id];
   if (id === 'cloudflare') return gatewayCall('/engine/ai', { messages, tier, max_tokens: maxTokens, json: !!json });
-  const key = credential(id).key;
+  const c = credential(id), key = c.key;
   let r;
   if (id === 'gemini') {
     const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n');
@@ -213,10 +236,13 @@ function callProvider(id, messages, tier, maxTokens, json) {
     const u = (r.json && r.json.usageMetadata) || {};
     if (r.status === 200 && c) return { text: ((c.content && c.content.parts) || []).filter((p) => !p.thought).map((p) => p.text || '').join(''), model: d.models[tier], tokens_in: u.promptTokenCount || 0, tokens_out: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0) };
   } else {
-    r = http('POST', d.url, { headers: { Authorization: 'Bearer ' + key }, json: { model: d.models[tier], messages, max_tokens: maxTokens } });
-    const c = r.json && r.json.choices && r.json.choices[0];
+    const model = d.own ? c.model : d.models[tier];
+    const ask = { model, messages, max_tokens: maxTokens };
+    if (json && d.jsonMode) ask.response_format = { type: 'json_object' };
+    r = http('POST', d.own ? c.url + '/chat/completions' : d.url, Object.assign({ headers: { Authorization: 'Bearer ' + key }, json: ask }, d.own ? { own: hostOf(c.url), follow: false } : {}));
+    const a = r.json && r.json.choices && r.json.choices[0];
     const u = (r.json && r.json.usage) || {};
-    if (r.status === 200 && c) return { text: c.message.content || '', model: r.json.model || d.models[tier], tokens_in: u.prompt_tokens || 0, tokens_out: u.completion_tokens || 0 };
+    if (r.status === 200 && a) return { text: (a.message && a.message.content) || '', model: r.json.model || model, tokens_in: u.prompt_tokens || 0, tokens_out: u.completion_tokens || 0 };
   }
   const retry = Number(r.headers['Retry-After'] || r.headers['retry-after'] || 0);
   throw new AppError('provider_' + r.status, clip((r.json && r.json.error && (r.json.error.message || r.json.error)) || 'unexpected answer', 250), { status: r.status, resume_at: retry ? now() + retry * 1000 : null });
@@ -232,23 +258,28 @@ function promptPrivacy(asked, project) {
   return p.public_ai ? 'public' : 'confidential';
 }
 
-/** Tries each free provider in order. When none is left, pauses until the first quota returns. Only opt.privacy 'public' may reach a provider that is not approved for confidential prompts. */
+/** Tries each free provider in order. When none is left, pauses until the first quota returns. Only opt.privacy 'public' may reach a provider that is not approved for private work. */
 function askAI(messages, opt) {
   opt = opt || {};
   const tier = opt.tier || 'small';
   const messagesSafe = messages.map((m) => ({ role: m.role, content: redact(m.content) }));
-  const cacheKey = opt.cache && 'ai:' + sha256(tier + JSON.stringify(messagesSafe));
+  const cacheKey = opt.cache && 'ai:v2:' + sha256(JSON.stringify([opt.privacy === 'public' ? 'public' : 'confidential', tier, opt.maxTokens || 1500, !!opt.json, messagesSafe]));
   const cache = CacheService.getScriptCache();
   const hit = cacheKey && cache.get(cacheKey);
   if (hit) return Object.assign(JSON.parse(hit), { cached: true, tokens: 0 });
   const errors = [];
   let empty = false;
-  const ids = Object.keys(PROVIDERS).filter((id) => opt.privacy === 'public' || PROVIDERS[id].confidential);
-  const states = (() => { const s = readState(); return ids.sort((a, b) => PROVIDERS[a].rank - PROVIDERS[b].rank).map((id) => providerState(s, id)); })();
-  for (const p of states.filter((x) => x.available)) {
+  const allowed = (s, id) => opt.privacy === 'public' || isPrivate(s, id);
+  const before = readState();
+  const ids = Object.keys(PROVIDERS).filter((id) => allowed(before, id)).sort((a, b) => PROVIDERS[a].rank - PROVIDERS[b].rank);
+  const size = Math.ceil(messagesSafe.reduce((n, m) => n + m.content.length, 0) / 3);
+  for (const p of ids.map((id) => providerState(before, id)).filter((x) => x.available)) {
+    // A provider with a small limit per minute gets a shorter answer, or no request at all.
+    const max = Math.min(opt.maxTokens || 1500, (PROVIDERS[p.id].tokens || Infinity) - size);
+    if (max < Math.min(opt.maxTokens || 1500, 1000)) { errors.push(p.label + ': the prompt is too long for its limit'); continue; }
     // Count the request before sending it, so parallel runs cannot overshoot the cap.
     const reserved = tx((s) => {
-      if (!providerState(s, p.id).available) return false;
+      if (!providerState(s, p.id).available || !allowed(s, p.id)) return false; // the owner may have just taken the permission back
       const d = s.usage[today()] = s.usage[today()] || {};
       const u = d[p.id] = d[p.id] || { requests: 0, tokens_in: 0, tokens_out: 0 };
       u.requests++;
@@ -257,7 +288,7 @@ function askAI(messages, opt) {
     });
     if (!reserved) continue;
     try {
-      const r = callProvider(p.id, messagesSafe, tier, opt.maxTokens || 1500, opt.json);
+      const r = callProvider(p.id, messagesSafe, tier, max, opt.json);
       if (!r.text || !r.text.trim()) throw new AppError('empty_answer', 'The model returned no text');
       tx((s) => { const u = s.usage[today()] && s.usage[today()][p.id]; if (u) { u.tokens_in += r.tokens_in; u.tokens_out += r.tokens_out; } if (s.providers[p.id]) delete s.providers[p.id].error; });
       const out = { text: r.text, provider: p.id, model: r.model, tokens: r.tokens_in + r.tokens_out };
@@ -280,7 +311,8 @@ function askAI(messages, opt) {
   if (empty) throw new AppError('empty_answer', 'No provider returned text. The answer may need more max_tokens. ' + errors.join('; '));
   const s = readState();
   const resume = ids.map((id) => providerState(s, id)).filter((p) => p.enabled && p.resume_at).map((p) => p.resume_at);
-  if (!resume.length) throw new AppError('not_connected', opt.privacy === 'public' ? 'No free AI provider is enabled' : 'No free AI provider approved for confidential prompts is enabled');
+  if (!resume.length && errors.length) throw new AppError('too_large', 'No enabled AI provider can answer this. ' + errors.join('; '));
+  if (!resume.length) throw new AppError('not_connected', opt.privacy === 'public' ? 'No free AI provider is enabled' : 'No free AI provider approved for private work is enabled');
   throw new QuotaPause('No free AI provider is available right now. ' + errors.join('; '), Math.min.apply(null, resume));
 }
 

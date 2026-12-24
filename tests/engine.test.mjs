@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { makeGoogle, OWNER, AGENT, AGENT2, READER } from './gas.mjs';
+import { build } from '../scripts/build.mjs';
 
 const code = (c) => (e) => { assert.equal(e.code, c, e.message); return true; };
 const ready = () => { const g = makeGoogle().install(); g.quiet(); g.engine.tick('trigger', 300000); return g; };
@@ -14,7 +15,7 @@ test('setup creates the Drive folders, one trigger and the default schedules, an
   assert.equal(g.triggers.length, 1);
   assert.equal(g.triggers[0].every, 5);
   assert.equal([...g.files.values()].filter((f) => f.name === 'AI Autonomous Workspace').length, 1);
-  assert.equal([...g.files.values()].filter((f) => f.mimeType.endsWith('folder')).length, 11);
+  assert.equal([...g.files.values()].filter((f) => f.mimeType.endsWith('folder')).length, 12);
   assert.deepEqual(Object.keys(g.engine.readState().schedules).sort(), ['cloud-monitor', 'daily-report', 'project-memory', 'repo-backup', 'repo-schedules', 'repo-sync', 'self-test', 'state-backup']);
   assert.match(g.key, /^[0-9a-f]{64}$/);
 });
@@ -112,11 +113,13 @@ test('the router falls back to another free provider and respects its own daily 
   g.engine.call('provider_set', { id: 'gemini', enabled: true, no_billing_confirmed: true, daily_requests: 1 }, OWNER);
   let gemini = 0;
   g.route('POST', /generativelanguage/, () => { gemini++; return { candidates: [{ content: { parts: [{ text: 'from gemini' }] } }] }; });
-  ai(g, ['from cloudflare']);
+  ai(g, ['from cloudflare', 'confidential answer']);
   assert.equal(g.engine.call('ai_ask', { prompt: '1', privacy: 'public' }, AGENT).provider, 'gemini');
   assert.equal(g.engine.call('ai_ask', { prompt: '2', privacy: 'public' }, AGENT).provider, 'cloudflare');
   assert.equal(gemini, 1);
+  assert.equal(g.engine.call('ai_ask', { prompt: '1' }, AGENT).provider, 'cloudflare');
   assert.equal(g.engine.call('ai_ask', { prompt: '1' }, AGENT).cached, true);
+  assert.equal(g.engine.call('ai_ask', { prompt: '1', privacy: 'public' }, AGENT).provider, 'gemini');
 });
 
 test('confidential prompts reach only approved providers, whatever fails', () => {
@@ -624,13 +627,19 @@ test('Telegram obeys only the paired owner', () => {
   const pair = 'p'.repeat(32);
   g.engine.call('connector_set', { name: 'telegram', value: { token: '1:x', pair } }, OWNER);
   const send = (from, text) => {
-    const body = JSON.stringify({ op: 'telegram', update: { message: { text, from: { id: from }, chat: { id: from, type: 'private' } } } });
+    const body = JSON.stringify({ op: 'telegram', update: { update_id: 7, message: { text, from: { id: from }, chat: { id: from, type: 'private' } } } });
     const ts = String(g.clock), nonce = crypto.randomUUID();
     return JSON.parse(g.engine.handle(JSON.stringify({ ts, nonce, body, sig: crypto.createHmac('sha256', g.key).update(['gateway', ts, nonce, body].join('\n')).digest('hex') })));
   };
   send(666, '/start wrong'.padEnd(40, 'x'));
   send(42, '/start ' + pair);
   assert.equal(JSON.parse(g.props.get('cred:telegram')).chat, 42);
+  g.route('POST', /\/engine\/ai$/, () => ({ text: 'Water it at night.', model: 'm', tokens_in: 1, tokens_out: 1 }));
+  send(42, 'When should I water?'); send(42, 'When should I water?');
+  assert.equal(said.filter((m) => m.text === 'Water it at night.').length, 2);
+  const chats = g.engine.call('chat_list', {}, OWNER).chats;
+  assert.equal(chats.length, 1);
+  assert.equal(g.engine.call('chat_read', { id: chats[0].id }, OWNER).messages.length, 2, 'a repeated delivery is stored once');
   send(666, '/stop');
   assert.equal(g.props.has('estop'), false);
   send(42, '/stop');
@@ -658,4 +667,16 @@ test('trigger runtime stops below Google\'s daily limit', () => {
   g.engine.call('task_create', { kind: 'ai_prompt', title: 'x', input: { prompt: 'x' } }, OWNER);
   g.engine.tick('trigger', 300000);
   assert.equal(g.asked.length, 0);
+});
+test('two packed engine versions fit into the script properties next to each other', () => {
+  const { code, sha } = build(), g = makeGoogle();
+  g.dl = { code, sha };
+  g.route('GET', /\/engine\/code/, () => g.dl); g.route('POST', /\/engine\/pair$/, (_u, r) => { g.key = JSON.parse(r.payload).key; return {}; });
+  const app = g.paste();
+  assert.match(app.open(), /connected and running/);
+  const newer = code + ' ', body = JSON.stringify({ op: 'update', code: newer, sha: crypto.createHash('sha256').update(newer).digest('hex') });
+  const ts = String(g.clock), sig = crypto.createHmac('sha256', g.key).update(['gateway', ts, 'n', body].join('\n')).digest('hex');
+  assert.equal(JSON.parse(app.post(JSON.stringify({ ts, nonce: 'n', sig, body }))).ok, true);
+  assert.equal([...g.props.keys()].filter((k) => k.endsWith(':parts')).length, 2);
+  assert.ok([...g.props].reduce((n, [k, v]) => n + k.length + v.length, 0) < 300000);
 });

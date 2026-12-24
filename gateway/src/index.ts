@@ -7,6 +7,7 @@ import { cleanup, engineAI, pair, watchdog } from "./engine";
 import { cleanupApprovals, dispatch, drill, openApprovals } from "./providers/index";
 import { monitor, summary } from "./providers/connect";
 import { about, approvalsPage, mediaKitFile, privacy, providerPages, proofTag, siteProof, terms } from "./providers/pages";
+import { recoveryPage, relayFile } from "./recovery";
 import { engineCode, engineFiles, githubCallback, githubStart, telegramConnect, telegramWebhook } from "./connect";
 import { mcp, originAllowed, toolList, VERSION } from "./mcp";
 import { adapter, openapi } from "./openapi";
@@ -41,11 +42,13 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   if (is("GET", "/connect/github")) return githubStart(env, req);
   if (is("GET", "/connect/github/callback")) return githubCallback(env, req, url);
 
+  if (req.method === "GET" && p.startsWith("/relay/")) return relayFile(p);
   if (is("GET", "/about")) return about(env);
   if (is("GET", "/privacy")) return privacy(env);
   if (is("GET", "/terms")) return terms(env);
   if (req.method === "GET" && /^\/google[\w-]+\.html$/.test(p)) return siteProof(env, p.slice(1));
   if (p === "/connect/approvals") return approvalsPage(env, req);
+  if (p === "/connect/recovery") return recoveryPage(env, req);
   if (is("GET", "/connect/youtube/media-kit")) return mediaKitFile(env, req, url);
   if (p.startsWith("/connect/")) { const r = await providerPages(env, req, url); if (r) return r; }
 
@@ -55,11 +58,13 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     const who = await bearer(env, req);
     if (!who) return json({ error: "unauthorized", message: "Sign in with OAuth or send an API key" }, 401, { "www-authenticate": `Bearer resource_metadata="${env.PUBLIC_ORIGIN}/.well-known/oauth-protected-resource/mcp", scope="workspace"` });
     await rateLimit(env, `id:${who.id}`, 120, 60000);
-    return mcp(env, req, who);
+    return mcp(req, toolList(who), (name, args) => dispatch(env, who, name, args));
   }
   if (p.startsWith("/api/auth/")) return authRoutes(req, env, p, ip);
   if (p.startsWith("/api/owner/")) { await requireSession(env, req); return ownerRoutes(req, env, p, url); }
   if (p.startsWith("/api/v1/") || p === "/openapi.json") return apiRoutes(req, env, p, url);
+  // The whole program is the owner's code, so it is not for everyone who knows the address.
+  if (p === "/axiom.mjs" && !(await session(env, req))) return new Response(null, { status: 303, headers: { location: "/login" } });
   if (req.method === "GET" || req.method === "HEAD") { const a = asset(p, req, p === "/" ? await proofTag(env) : ""); if (a) return a; }
   throw new AppError(404, "not_found", "Not found");
 }

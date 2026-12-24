@@ -8,3 +8,5 @@ Pairing code fix, build 147c9e9, both
 9 build 58e6dd1, billing status optional, end date read from renewals
 engine: first full backup, AI goal, lost worker, adapters, Slides
 engine: backup after the fix, AI goal, adapters, Google permission
+release candidate on staging: chat, phone app, emergency access
+with the knowledge engine, offline start and the packed engine

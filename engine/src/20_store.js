@@ -3,9 +3,10 @@
 //   memory/<project>.json     shared AI memory
 //   checkpoints/<task>.json   every checkpoint of a task
 //   logs/<day>.jsonl          execution and audit log
+//   chats/<id>.json           conversations, and chats/index.json with their titles
 //   datasets, research, reports, backups, projects, archive
 const ROOT_NAME = 'AI Autonomous Workspace';
-const FOLDERS = ['state', 'memory', 'checkpoints', 'logs', 'datasets', 'research', 'reports', 'backups', 'projects', 'archive'];
+const FOLDERS = ['state', 'memory', 'checkpoints', 'logs', 'datasets', 'research', 'reports', 'backups', 'projects', 'archive', 'chats'];
 const DRIVE = 'https://www.googleapis.com/drive/v3/files';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
@@ -67,7 +68,7 @@ const Docs_ = {
     return found;
   },
   /** Script Properties hold 500 KB, so only long-lived documents are remembered. */
-  remember(path, id) { if (/^(state|memory)\//.test(path)) props().setProperty('doc:' + path, id); },
+  remember(path, id) { if (/^((state|memory)\/|chats\/index$)/.test(path)) props().setProperty('doc:' + path, id); },
   read(path, fallback) {
     const id = Docs_.id(path);
     if (!id) return fallback;

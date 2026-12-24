@@ -94,6 +94,30 @@ test('the Google engine pairs with a one-time code and then answers tool calls',
   assert.ok(!Buffer.from(stored, 'base64url').toString('latin1').includes(google.key), 'the key is encrypted at rest');
 });
 
+test('only the owner downloads the portable program', async () => {
+  assert.equal((await f('/axiom.mjs')).status, 303);
+  assert.equal((await f('/axiom.mjs?v=1', { method: 'HEAD' })).status, 303);
+  assert.equal(await (await f('/axiom.mjs', { headers: { cookie } })).text(), readFileSync('dist/axiom.mjs', 'utf8'));
+});
+
+test('another host can fetch the relay of this build by its hash only', async () => {
+  const file = readFileSync('dist/relay.js', 'utf8');
+  assert.equal(await (await f(`/relay/${sha(file)}.mjs`)).text(), file);
+  assert.equal((await f('/relay/latest.mjs')).status, 404);
+});
+
+test('the owner creates and removes an emergency key, which the page shows once', async () => {
+  assert.equal((await f('/connect/recovery')).status, 303);
+  const send = (body, h = {}) => f('/connect/recovery', { method: 'POST', headers: { cookie, 'content-type': 'application/x-www-form-urlencoded', ...h }, body: new URLSearchParams(body).toString() });
+  assert.equal((await send({ name: 'Phone', role: 'owner', days: '30' })).status, 403, 'needs the CSRF token');
+  const made = await (await send({ csrf, name: 'Phone', role: 'owner', days: '30' })).text();
+  const token = /axr1_[\w-]+/.exec(made)[0], k = JSON.parse(Buffer.from(token.slice(5), 'base64url'));
+  assert.equal(k.u, EXEC);
+  const again = await (await f('/connect/recovery', { headers: { cookie } })).text();
+  assert.ok(again.includes('Phone') && !again.includes('axr1_') && !again.includes(k.k));
+  assert.ok(!(await (await send({ csrf, action: 'remove', id: k.i })).text()).includes('Phone'));
+});
+
 test('fresh code in the same script renews the connection and keeps the data', async () => {
   await tool('memory_save', { key: 'kept', value: 'yes' });
   const source = (await (await owner('/api/owner/engine-files', {})).json()).files[0].source;

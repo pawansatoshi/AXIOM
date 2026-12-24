@@ -1,10 +1,22 @@
 # Engineering checkpoint
 
-Last update: 2026-12-23
+Last update: 2026-12-24
 
 ## Position
 
 Everything is live. The engine runs in the owner's Google account since 2026-12-23, 17:18 IST: it stores its data in the real Drive, and Google starts it every five minutes without any device. The owner's 67 repositories, 12 of them private, are imported read-only.
+
+## Release candidate of 24 December 2026
+
+Branch `claude/project-thread-a3sd6z`, not in production yet. State of every phase P0 to P10, with evidence and what is open: [docs/sovereign-completion.json](docs/sovereign-completion.json).
+
+- The app is now a chat with history, research, coding and team goals, plus a code editor with pull requests. It starts without network. [docs/design/DESIGN.md](docs/design/DESIGN.md)
+- Calculations, conversions, chemistry and definitions are answered without AI (`shared/knowledge.js`).
+- More free AI: Groq, FreeLLMAPI, OmniRoute and any endpoint of your own, all optional. [docs/AI-PROVIDERS.md](docs/AI-PROVIDERS.md)
+- A second address for when Cloudflare is down. [docs/RECOVERY.md](docs/RECOVERY.md)
+- All of AXIOM in one file for any computer. [docs/PORTABLE.md](docs/PORTABLE.md)
+
+Not proven yet: Wikipedia, Crossref and arXiv from the real engine, the app on the owner's phone, and the expert team's second attempt. The preview Worker has no Google engine of its own, so it shows the app and sign-in but cannot answer in the chat.
 
 ## Working without Claude (deadline 30 December 2026)
 
@@ -17,7 +29,7 @@ Everything is live. The engine runs in the owner's Google account since 2026-12-
 | Pause at the quota, resume after the reset | **Proven live** | Paused 23 December 15:29 UTC, went on 24 December 00:05 UTC from its Drive checkpoint |
 | Take over from a dead worker | **Proven live** | [run 51357046434](https://github.com/pawansatoshi/AXIOM/actions/runs/51357046434) |
 | Back up | 66 of 67 repositories | Task `task_5a12ca603994499091d8`, 24 December 00:27 UTC. `MoneyPrinterTurbo-Extended` does not fit: Google fetches at most 50 MB at once, and two of its font files have 55.8 MB each |
-| Restore | State and Drive rehearsal **proven live**, repository restore failing | [run 51357046434](https://github.com/pawansatoshi/AXIOM/actions/runs/51357046434) restored a repository. On 24 December 00:22 UTC (`task_bd7fc6d49bb04d6bb71f`) it failed with "Invalid tree info", because nothing differed and GitHub refuses an empty change. Corrected, to be repeated live |
+| Restore | **Proven live**, except replacing the live state | Task `task_e9c087e7626d48c3a10e` on build 212bd11, 24 December 04:44 to 04:47 UTC: all 8 steps of the system test passed. State and Drive restore were rehearsed, and all 154 files of the restored repository matched. The same step had failed at 00:22 UTC (`task_bd7fc6d49bb04d6bb71f`, "Invalid tree info"), because nothing differed and GitHub refuses an empty change |
 | Scheduled research workflows | **Proven live** | All Claude sessions were stopped on 23 December from 18:36 to 23:02 UTC. The engine started [51417322602](https://github.com/pawansatoshi/AXIOM/actions/runs/51417322602) (19:19, failed on an error corrected since), [51434949973](https://github.com/pawansatoshi/AXIOM/actions/runs/51434949973) (20:49, benchmark collected, 25 shorter programs merged, next benchmark started), [51434954199](https://github.com/pawansatoshi/AXIOM/actions/runs/51434954199) (20:49, failed: download limit of the container registry) and [51440785582](https://github.com/pawansatoshi/AXIOM/actions/runs/51440785582) (21:20, passed). GitHub's own timer also works, but late and with gaps |
 | Project memory files | **Proven live** | Written at 18:44 and 21:49 UTC. The system test compared 16 files with their checksums |
 | Expert team | Runs live, first goal **failed** | `task_e1fcfb6f27fb448592cc`, 24 December 00:12 to 00:16 UTC: one role used all 14 steps and 61,936 tokens reading ten files one by one, some twice. Now a role reads up to six things in one step, knows how many steps are left, and hands on unfinished work. To be repeated live |
@@ -48,7 +60,7 @@ Optional for the owner: one more read-only Google permission would show whether 
 | Handover between agents | **Proven live** between two claims of one identity | [run 51331051951](https://github.com/pawansatoshi/AXIOM/actions/runs/51331051951): checkpoint kept, old claim refused |
 | Quota enforcement | Partly | Real use is counted: an idle run takes about 0.15 seconds of the 90 minutes a day. The AI limit was reached on 2026-12-23 and work paused. |
 | No spending | Proven for Cloudflare | Free plan confirmed, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Google's billing status cannot be read. The engine has read-only access to Google Cloud, so it cannot cause costs there. |
-| Mobile dashboard, English and Hindi | Opened in Chromium at 360 px with a stand-in engine | not tried on the owner's phone |
+| Mobile app, English and Hindi | Opened in Chromium at 360 px with a stand-in engine | not tried on the owner's phone |
 | Security and regression tests | Passing | "Test and publish build" workflow |
 | Setup and recovery documents | Written | recovery steps not carried out for real |
 
