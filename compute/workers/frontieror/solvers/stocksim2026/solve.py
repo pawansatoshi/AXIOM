@@ -15,7 +15,7 @@ from collections import Counter
 import numpy as np
 from numba import njit
 
-from intmodel import Mip, lns
+from intmodel import INF, Mip, lns
 from optkit import main, spare
 
 TRACE = os.environ.get("TRACE")
@@ -94,6 +94,8 @@ def build(d):
                     const[k] += p["initial"][k]
                 elif k < H - 1:
                     before[k][keep[b - 1, j][k]] += 1
+            if t < len(d.get("coming", ())):
+                const[H - 1] += d["coming"][t][j]
             a = b
             for _ in range(p["lead"]):
                 a = (a - 1) // 2 if a > 0 else -1
@@ -108,7 +110,7 @@ def build(d):
             for edge in (2 * b, 2 * b + 1):
                 w = 2 ** (T - 1 - t)
                 need = d["demand"][edge][j]
-                last = p["expire"] if t == T - 1 else 0
+                last = p["expire"] * d.get("end", 1) if t == T - 1 else 0
                 sold, left = {}, []
                 for k in range(H):
                     s = m.var(0, need)
@@ -118,6 +120,8 @@ def build(d):
                 miss = m.var(0, need, p["lost"] * w)
                 m.row({**sold, miss: 1}, need, need)
                 keep[edge, j] = left[1:]
+        if "coming" in d:  # part of a tree whose past is given, and may already overfill the store
+            room[m.var(0, INF, 10 * max(p["lost"] / p["volume"] for p in items) * 2 ** (T - t))] = -1
         if room:
             m.row(room, hi=d["cold_capacity"] - base)
     return m, reg, exp
@@ -332,7 +336,7 @@ def days_ok(b, B, N, exp, most):
 
 @njit(cache=False)
 def anneal(seed, iters, T, reg, exp, breg, bexp, best, hot, cold, first, pack, vol, H, lead, hold, expire, lost, demand, sup, pr, pe,
-           low, fee, thr, reb, xfee, rcap, ecap, cap, most):
+           low, fee, thr, reb, xfee, rcap, ecap, cap, most, power):
     np.random.seed(seed)
     B, N = reg.shape
     depth = np.zeros(B, np.int64)
@@ -351,6 +355,7 @@ def anneal(seed, iters, T, reg, exp, breg, bexp, best, hot, cold, first, pack, v
         cost += pay[b]
     where, what, kind, was = np.zeros(4 * N, np.int64), np.zeros(4 * N, np.int64), np.zeros(4 * N, np.int64), np.zeros(4 * N, np.int64)
     unit = np.mean(pr / (pack * vol))
+    share = 2.0 ** (-power * np.arange(T))
     accepted = 0
     for it in range(iters):
         temp = hot * (cold / hot) ** (it / iters)
@@ -441,6 +446,9 @@ def anneal(seed, iters, T, reg, exp, breg, bexp, best, hot, cold, first, pack, v
             same &= now == was[i]
             express |= kind[i] == 1 and now == 0 and was[i] > 0
             m[where[i], what[i]], was[i] = was[i], now
+        top = where[0]
+        for i in range(1, n):
+            top = min(top, where[i])
         good, dc, do = not same, 0, 0
         for i in range(n):
             if good and (i == 0 or where[i] != where[i - 1]):
@@ -461,7 +469,7 @@ def anneal(seed, iters, T, reg, exp, breg, bexp, best, hot, cold, first, pack, v
                 dc += c
                 do += o
             d = dc + lam * do
-            good = d <= 0 or np.random.random() < math.exp(-d / temp)
+            good = d <= 0 or np.random.random() < math.exp(-d / (temp * share[depth[top]]))
         if good:
             accepted += 1
             cost += dc
@@ -482,7 +490,173 @@ def anneal(seed, iters, T, reg, exp, breg, bexp, best, hot, cold, first, pack, v
     return best
 
 
-def walk(seed, heat):
+def relaxed(d, limit):
+    """Orders of the relaxation as an array (mode, node, product), or None."""
+    m, reg, exp = build(d)
+    h = m.highs(relaxed=True)
+    for k, v in {"threads": 1, "solver": "ipm", "run_crossover": "off", "time_limit": max(0.1, limit)}.items():
+        h.setOptionValue(k, v)
+    h.run()
+    x = np.array(h.getSolution().col_value)
+    if h.getInfo().primal_solution_status != 2:
+        return None
+    part = np.zeros((2, 2 ** d["days"] - 1, len(d["items"])))
+    for out, vs in zip(part, (reg, exp)):
+        for k, v in vs.items():
+            out[k] = x[v]
+    return part
+
+
+def whole(d, part, up, quota):
+    """Round orders. Every limit of a single node holds afterwards; the cold store may overflow."""
+    items = d["items"]
+    n = part.shape[1]
+    room = np.array([p["pack"] * p["volume"] for p in items])
+    low = np.array([p["minimum"] for p in items])
+    out = np.floor(part + up).astype(np.int64)
+    few = out[0] < low
+    out[0][few] = np.where(part[0] >= low * (1 - up), low, 0)[few]
+    for mode, name in enumerate(("regular_capacity", "express_capacity")):
+        cap = np.array([d[name][day(b)] for b in range(n)])
+        for b in np.flatnonzero(out[mode] @ room > cap):
+            for j in np.argsort(part[mode, b] - out[mode, b]):
+                least = low[j] if mode == 0 else 0
+                while out[mode, b] @ room > cap[b] and out[mode, b, j]:
+                    out[mode, b, j] = out[mode, b, j] - 1 if out[mode, b, j] > least else 0
+    used = np.zeros((n, 1), np.int64)  # express where it is used most, within the days that every path allows
+    for b in np.argsort(-(part[1] * room).sum(1), kind="stable"):
+        if out[1, b].any():
+            used[b] = 1
+            if not days_ok(b, n, 1, used, quota):
+                used[b] = 0
+    out[1][used[:, 0] == 0] = 0
+    return out
+
+
+def rolling(d, deadline, up=0.5, step=2, level=None, plan=None, speed=None):
+    """Plan the first days with a look ahead, round them, and go on below every node that they lead to.
+
+    How far to look follows from the time: the work is about proportional to the number of nodes of all relaxations.
+    With level and plan, only the parts below the nodes of level are planned again.
+    """
+    T, items = d["days"], d["items"]
+    B, N = 2 ** T - 1, len(items)
+    plan = np.zeros((2, B, N), np.int64) if plan is None else plan.copy()
+    speed = [1e-3 * N] if speed is None else speed  # seconds per node, corrected as we go
+    level = level or [(0, [p["initial"] for p in items], [], d["express_days"])]
+    t = day(level[0][0])
+    while t < T:
+        ahead = T - t
+        while ahead > step:  # this level and what must still follow, each with its own look ahead of at least step + 1
+            now = len(level) * speed[0] * 2 ** (1.25 * ahead)
+            if now <= 0.5 * (deadline - time.time()):
+                break
+            ahead -= 1
+        after = []
+        for i, (root, lots, coming, quota) in enumerate(level):
+            sub = dict(d, days=ahead, items=[dict(p, initial=x) for p, x in zip(items, lots)], coming=coming, express_days=quota,
+                       regular_capacity=d["regular_capacity"][t:], express_capacity=d["express_capacity"][t:], end=1 if t + ahead == T else 0)
+            # Nodes and demand rows of the part: row k of the part's day s starts at (root + 1) * 2 ** s - 1.
+            nodes = [(root + 1) * 2 ** s - 1 + k for s in range(ahead) for k in range(2 ** s)]
+            sub["demand"] = [d["demand"][e] for b in nodes for e in (2 * b, 2 * b + 1)]
+            began = time.time()
+            if began > deadline:
+                return plan
+            part = relaxed(sub, deadline - began)
+            if part is None:
+                return plan
+            speed[0] = 0.5 * speed[0] + 0.5 * (time.time() - began) / 2 ** (1.25 * ahead)
+            take = min(step, ahead)
+            got = whole(sub, part[:, :2 ** take - 1], up, quota)
+            for k in range(2 ** take - 1):
+                plan[:, nodes[k]] = got[:, k]
+
+            def follow_on(b, lots, coming, quota, s):
+                if s == take:
+                    if t + s < T:
+                        after.append((nodes[b] if b < len(nodes) else (root + 1) * 2 ** s - 1 + b - (2 ** s - 1), lots, coming, quota))
+                    return
+                lots = [list(x) for x in lots]
+                coming = [list(c) for c in coming] + [[0] * N for _ in range(6 + T - len(coming))]
+                for j, p in enumerate(items):
+                    coming[p["lead"]][j] += int(got[0, b, j]) * p["pack"]
+                    lots[j][-1] += coming[0][j] + int(got[1, b, j]) * p["pack"]
+                quota -= bool(got[1, b].any())
+                for e in (2 * b, 2 * b + 1):
+                    left = []
+                    for j in range(N):
+                        need, x = sub["demand"][e][j], list(lots[j])
+                        for k in range(len(x)):
+                            sold = min(need, x[k])
+                            need -= sold
+                            x[k] -= sold
+                        left.append(x[1:] + [0])
+                    follow_on(e + 1, left, coming[1:], quota, s + 1)
+            follow_on(0, lots, coming, quota, 0)
+        level = after
+        t += min(step, ahead)
+    return plan
+
+
+def arrive(d, plan, b):
+    """What a plan leads to at node b, before that day's orders: the entry of rolling's level."""
+    items, path = d["items"], []
+    while b:
+        path.append(b - 1)  # the demand row that leads to b
+        b = (b - 1) // 2
+    lots, coming, quota, n = [list(p["initial"]) for p in items], [[0] * len(items) for _ in range(d["days"] + 8)], d["express_days"], 0
+    for t, e in enumerate(reversed(path)):
+        quota -= bool(plan[1, n].any())
+        for j, p in enumerate(items):
+            coming[t + p["lead"]][j] += int(plan[0, n, j]) * p["pack"]
+            x, need = lots[j], d["demand"][e][j]
+            x[-1] += coming[t][j] + int(plan[1, n, j]) * p["pack"]
+            for k in range(len(x)):
+                sold = min(need, x[k])
+                need -= sold
+                x[k] -= sold
+            lots[j] = x[1:] + [0]
+        n = e + 1
+    return n, lots, coming[len(path):], quota
+
+
+@njit(cache=False)
+def fit(T, reg, exp, first, pack, vol, H, lead, hold, expire, lost, demand, low, cap):
+    """Cut orders until the cold store never overflows. Less stock at a node never means more stock below it."""
+    B, N = reg.shape
+    start, spend, space, occ = np.zeros((B, N, first.shape[1]), np.int64), np.zeros((B, N), np.int64), np.zeros((B, N), np.int64), np.zeros(B, np.int64)
+    for j in range(N):
+        start[0, j] = first[j]
+        follow(0, j, T, B, pack[j], vol[j], H[j], lead[j], hold[j], expire[j], lost[j], demand, reg, exp, start, spend, space, occ, cap)
+    for b in range(B):
+        at = b
+        while occ[b] > cap:
+            depth, big, j, src, mode = 0, 0, -1, -1, 0
+            while (2 << depth) - 1 <= at:
+                depth += 1
+            for k in range(N):
+                if exp[at, k] * pack[k] * vol[k] > big:
+                    big, j, src, mode = exp[at, k] * pack[k] * vol[k], k, at, 1
+                if depth >= lead[k]:
+                    a = at
+                    for _ in range(lead[k]):
+                        a = (a - 1) // 2
+                    if reg[a, k] * pack[k] * vol[k] > big:
+                        big, j, src, mode = reg[a, k] * pack[k] * vol[k], k, a, 0
+            if j < 0:
+                if at == 0:
+                    return False
+                at = (at - 1) // 2
+                continue
+            if mode:
+                exp[src, j] -= 1
+            else:
+                reg[src, j] = reg[src, j] - 1 if reg[src, j] > low[j] else 0
+            follow(src, j, T, B, pack[j], vol[j], H[j], lead[j], hold[j], expire[j], lost[j], demand, reg, exp, start, spend, space, occ, cap)
+    return True
+
+
+def walk(seed, relax):
     def work(d, report, deadline):
         m, reg, exp = build(d)
         items, sup, T = d["items"], d["suppliers"], d["days"]
@@ -500,7 +674,8 @@ def walk(seed, heat):
         R, E, bR, bE = (np.zeros((B, N), np.int64) for _ in range(4))
         zero = [[0] * N for _ in range(B)]
         top = replay(d, zero, zero)
-        turn, iters = 0, 2000
+        turn, iters, pace, rng, speed = 0, 0, 0, np.random.default_rng(seed), [1e-3 * N]
+        rate = dict(zip(("even", "weighted", "again", "empty") if seed == 1 else ("weighted", "again", "even", "empty"), (4.0, 3.0, 2.0, 1.0 if seed == 1 else 0.0)))
         scale = float(np.mean(col("regular"))) * 2 ** T
         h = m.highs()
 
@@ -512,17 +687,68 @@ def walk(seed, heat):
             h.setOptionValue("time_limit", h.getRunTime() + 5)
             h.run()
             return np.array(h.getSolution().col_value) if h.getInfo().primal_solution_status == 2 else None
+
+        def improve(plan):
+            nonlocal top
+            plan = plan.copy()
+            if not fit(T, plan[0], plan[1], *args[:9], args[12], args[19]):
+                return
+            cost = replay(d, *plan.tolist())
+            if cost is not None and cost < top:
+                top = cost
+                bR[:], bE[:] = plan
+                report(cost, {"regular": bR.tolist(), "express": bE.tolist(), "objective_value": cost}, state=state())
+
+        def again():
+            """Plan random parts of the tree again, each in a second or two."""
+            until = min(deadline - 1, time.time() + 5)
+            while time.time() < until:
+                small = max(2, min(T, int(np.log2(max(4, 1.0 / speed[0])) / 1.25)))  # days that a relaxation of a second covers
+                t = int(rng.integers(0, max(1, T - 1)))
+                t = max(t, T - small - 2, 0)
+                b = 2 ** t - 1 + int(rng.integers(2 ** t))
+                plan = np.stack((bR, bE))
+                improve(rolling(d, min(until, time.time() + 2.5), rng.uniform(0.3, 0.7), int(rng.integers(1, 3)), [arrive(d, plan, b)], plan, speed))
+        end = time.time() + 0.45 * (deadline - time.time())
+        if relax == "whole" and len(m.integer) < 150000:
+            part = relaxed(d, end - time.time())
+            if part is not None:
+                for up in (0.5, 0.4, 0.6, 0.3, 0.7, 0.15):
+                    plan = whole(d, part, up, d["express_days"])
+                    improve(plan)
+                    plan[1] = 0
+                    improve(plan)
+        else:
+            improve(rolling(d, end, 0.5 if relax == "rolling" else 0.4, speed=speed))
+        if TRACE:
+            print(f"  {deadline - time.time():5.1f}s left {relax} {top}", file=sys.stderr)
         while time.time() < deadline - 1:
             t0 = time.time()
-            warm = turn % 3 != 0
-            R[:], E[:] = (bR, bE) if warm else (0, 0)
-            best = anneal(seed * 1000 + turn, iters, T, R, E, bR, bE, top, scale * heat * (0.05 if warm else 0.3), scale * 0.001, *args)
-            if best < top:
-                plan = bR.tolist(), bE.tolist()
-                cost = replay(d, *plan)
-                assert cost == best
-                top = best
-                report(cost, {"regular": plan[0], "express": plan[1], "objective_value": cost}, state=state())
+            style = max(rate, key=rate.get)
+            before = top
+            if style == "again":
+                again()
+            else:
+                # Equal heat everywhere mends plans of small trees; heat in proportion to a node's weight suits deep trees.
+                power, hot = {"even": (0.0, 0.01), "weighted": (1.0, 0.1), "empty": (0.0, 0.3 if seed == 1 else 0.1)}[style]
+                R[:], E[:] = (0, 0) if style == "empty" else (bR, bE)
+                left = deadline - 1 - time.time()
+                iters = int(max(1000, pace * min(0.9 * left, max(4, 0.4 * left)))) if pace else 2000  # few slow runs beat many
+                best = anneal(seed * 1000 + turn, iters, T, R, E, bR, bE, top, scale * hot, scale * 0.001 * 0.1 ** (2 * power), *args, power)
+                if best < top:
+                    plan = bR.tolist(), bE.tolist()
+                    cost = replay(d, *plan)
+                    assert cost == best
+                    top = best
+                    report(cost, {"regular": plan[0], "express": plan[1], "objective_value": cost}, state=state())
+            spent = time.time() - t0
+            if style != "again" and (pace or turn):  # the first run also compiles
+                pace = iters / max(spent, 0.01)
+            if spent > 1:
+                rate = {k: v * 1.5 for k, v in rate.items()}
+                rate[style] = (before - top) / before / spent
+            if TRACE:
+                print(f"  {deadline - time.time():5.1f}s left {style} {before} to {top} after {iters}", file=sys.stderr)
             news = report.news()
             if news and news[0] < top:
                 top = int(news[0])
@@ -531,10 +757,6 @@ def walk(seed, heat):
                     for k, v in vs.items():
                         out[k] = int(round(news[1][v]))
             turn += 1
-            spent = time.time() - t0
-            iters = max(1000, int(iters * min(5, min(8, (deadline - 1 - time.time()) * 0.9) / max(spent, 0.02))))
-            if TRACE:
-                print(f"  {deadline - time.time():5.1f}s left turn {turn} best {top} next {iters}", file=sys.stderr)
     work.__name__ = f"walk{seed}"
     return work
 
@@ -545,4 +767,4 @@ def nothing_fallback(d):
 
 
 if __name__ == "__main__":
-    main([walk(1, 1.0), walk(2, 0.4), spare(lns(build, decode, parts, nothing))], "min", nothing_fallback)
+    main([walk(1, "whole"), walk(2, "rolling"), spare(lns(build, decode, parts, nothing))], "min", nothing_fallback)
