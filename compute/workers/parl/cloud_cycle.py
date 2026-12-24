@@ -31,6 +31,7 @@ import worker  # noqa: E402
 
 JOB = HERE / "job"
 COMPETITION = "santa-2026"
+TRIAL_RUN = 600  # seconds
 TITLE, TRIAL = "Santa 2026 optimizer worker", "Santa 2026 worker trial"
 BENCH = "AXIOM frontier bench"
 MAX_BENCH = 8  # runs before the chain stops by itself; restart continues
@@ -143,7 +144,7 @@ def packages(owner):
     return slug
 
 
-def launch(state, seconds, title=TITLE):
+def launch(state, seconds, title=TITLE, with_ideas=True):
     owner = kaggle.username()
     slug = f"{owner}/{title.lower().replace(' ', '-')}"
     runs = [r for r in history(state) if "run" in r]
@@ -167,7 +168,7 @@ def launch(state, seconds, title=TITLE):
     files["best.csv.xz"] = lzma.compress(start.read_bytes(), preset=9)
     start.unlink()
     files["sandbox.py"] = (HERE / "lab/sandbox.py").read_bytes()
-    files["ideas.json"] = json.dumps(research.for_run(research.load(state))).encode()
+    files["ideas.json"] = json.dumps(research.for_run(research.load(state)) if with_ideas else []).encode()
     # The worker stops itself; the margin covers runs already in progress, up to ten minutes each.
     run = kaggle.push(owner, title, kaggle.bundle(files, command), min(seconds + 1500, HOURS_12), [COMPETITION],
                       [packages(owner)])
@@ -176,8 +177,9 @@ def launch(state, seconds, title=TITLE):
     return f"started private run {run['version']} for {seconds} seconds with seed {seed}"
 
 
-def trial(state, out, restart=False):
-    """Try the current code in its own notebook, next to the real run. Shows the last trial, or starts one."""
+def trial(state, out, restart=False, seconds=TRIAL_RUN):
+    """Try the current code in its own notebook, next to the real run. Shows the last trial, or starts one.
+    A longer trial only optimizes: it leaves out the measuring of ideas."""
     slug = f"{kaggle.username()}/{TRIAL.lower().replace(' ', '-')}"
     try:
         now = str(kaggle.status(slug).get("status", "QUEUED")).split(".")[-1].upper()
@@ -186,7 +188,7 @@ def trial(state, out, restart=False):
     if now in ("QUEUED", "RUNNING"):
         return f"trial is {now.lower()}"
     if now == "NONE" or restart:
-        return launch(state, 600, TRIAL)
+        return launch(state, seconds, TRIAL, with_ideas=seconds == TRIAL_RUN)
     kaggle.outputs(slug, out)
     log = (out / "kernel.log").read_text() if (out / "kernel.log").exists() else ""
     return f"trial {now}\n{load_json(out / 'ideas.json')}\n{log[-3000:]}"
@@ -280,6 +282,7 @@ def main():
     a.add_argument("out", type=Path, nargs="*")
     a.add_argument("--seconds", type=int, default=LONG)
     a.add_argument("--restart", action="store_true")
+    a.add_argument("--trial-seconds", type=int, default=TRIAL_RUN)
     a.add_argument("--results", type=Path, help="bench: the folder that keeps benchmark reports")
     a.add_argument("--collect-only", action="store_true", help="bench: collect a finished run but start none")
     a = a.parse_args()
@@ -298,7 +301,7 @@ def main():
         print(bench(a.state, a.out, a.results, a.restart, a.collect_only))
         return
     if a.cmd == "trial":
-        print(trial(a.state, a.out, a.restart))
+        print(trial(a.state, a.out, a.restart, a.trial_seconds))
         return
     go, text = collect(a.state, a.out, a.restart)
     print(text)
