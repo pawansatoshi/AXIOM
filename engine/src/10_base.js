@@ -40,10 +40,14 @@ const READ_ONLY_HOSTS = ['cloudresourcemanager.googleapis.com', 'serviceusage.go
   'people.googleapis.com', 'youtube.googleapis.com', 'youtubeanalytics.googleapis.com'];
 const READ_WRITE_HOSTS = ['www.googleapis.com', 'docs.googleapis.com', 'sheets.googleapis.com', 'slides.googleapis.com', 'gmail.googleapis.com',
   'tasks.googleapis.com', 'api.github.com', 'api.telegram.org', 'generativelanguage.googleapis.com', 'api.groq.com', 'openrouter.ai'];
+// Never reachable, not even as an owner's own endpoint, because these can only cost money.
+const PAID_HOSTS = /(^|\.)(openai\.com|openai\.azure\.com|anthropic\.com|amazonaws\.com|aiplatform\.googleapis\.com|x\.ai|deepseek\.com|perplexity\.ai)$/;
 const hostOf = (url) => { const m = /^https:\/\/([a-z0-9.-]+)(\/|\?|$)/i.exec(url); return m ? m[1].toLowerCase() : ''; };
 
-function assertAllowed(method, url) {
+/** `own` is the host of an endpoint the owner connected in the dashboard. Only callProvider and its key check pass it. */
+function assertAllowed(method, url, own) {
   const host = hostOf(url);
+  if (host && own && host === own && !PAID_HOSTS.test(host)) return;
   const gateway = hostOf(props().getProperty('gateway') || '');
   if (host && (READ_WRITE_HOSTS.includes(host) || (gateway && host === gateway))) return;
   if (host && READ_ONLY_HOSTS.includes(host) && method === 'GET') return;
@@ -53,7 +57,7 @@ function assertAllowed(method, url) {
 /** Returns { status, headers, text, json, blob }. Never throws on an HTTP status. */
 function http(method, url, opt) {
   opt = opt || {};
-  assertAllowed(method, url);
+  assertAllowed(method, url, opt.own);
   const req = { method: method.toLowerCase(), headers: opt.headers || {}, muteHttpExceptions: true, followRedirects: opt.follow !== false };
   if (opt.json !== undefined) { req.contentType = 'application/json'; req.payload = JSON.stringify(opt.json); }
   else if (opt.body !== undefined) { req.contentType = opt.type || 'application/octet-stream'; req.payload = opt.body; }
