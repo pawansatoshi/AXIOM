@@ -89,7 +89,7 @@ class Project:
     """One isolated project folder. Every write stays inside it."""
 
     def __init__(self, root, name):
-        if not name or name.startswith((".", "_")) or Path(name).name != name:
+        if not isinstance(name, str) or not name or name.startswith((".", "_")) or "/" in name or "\\" in name or ":" in name or Path(name).name != name:
             raise ValueError(f"bad project name {name!r}")
         self.name, self.dir = name, Path(root) / name
 
