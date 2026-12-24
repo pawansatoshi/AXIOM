@@ -1,7 +1,7 @@
 name: Compute tests
 on:
   pull_request:
-    paths: ['compute/**', '.github/workflows/**']
+    paths: ['compute/**', '.github/workflows/**', 'shared/roles.json']
 permissions:
   contents: read
 jobs:
