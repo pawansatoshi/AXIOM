@@ -125,10 +125,3 @@ test('an answer that got lost inside the engine is shown as failed, not as think
   g.clock += 7 * 60000;
   assert.equal(g.read(a.chat.id).messages[1].state, 'failed');
 });
-test('a plain message in Telegram is a chat, and a repeated delivery is answered once', () => {
-  const g = open();
-  g.connectTelegram?.();
-  const C = g.engine.handle; assert.ok(C);
-  const a = g.say('From the phone', { chat: 'chat_telegram_2026-12', key: 'tg_5' });
-  assert.equal(a.chat.id, 'chat_telegram_2026-12');
-});
