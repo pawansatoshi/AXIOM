@@ -135,7 +135,7 @@ const PAGES = {
     const send = async () => {
       const q = question.value.trim(); if(!q) return;
       question.value='';
-      chat.append(h('div',{style:'justify-self:end;background:#e1eee8;border-radius:18px;padding:12px;max-width:90%;white-space:pre-wrap'},q));
+      chat.append(h('div',{class:'chat-bubble'},q));
       const answer=h('div',{style:'padding:12px;white-space:pre-wrap;overflow-wrap:anywhere'},'Checking…');chat.append(answer);
       const m=q.match(/^\s*(-?\d+(?:\.\d+)?)\s*([+*/×÷-])\s*(-?\d+(?:\.\d+)?)\s*\??\s*$/);
       if(m){const a=Number(m[1]),b=Number(m[3]),op=m[2];const n=op==='+'?a+b:op==='-'?a-b:op==='*'||op==='×'?a*b:a/b;answer.textContent=Number.isFinite(n)?String(n)+'\nBuilt-in calculator · no AI quota used':'Cannot calculate a finite result.';return;}
@@ -148,7 +148,7 @@ const PAGES = {
     const w = o.watchdog;
     return [
       h('h1', {}, 'AXIOM'),
-      card(h('h2',{},'Ask AXIOM'),chat,question,h('label',{class:'pick'},publicOK,h('span',{},'Allow free public AI providers for non-sensitive questions')),act('Send ↑',send),h('p',{class:'soft'},'Instant answers when available. Use background tasks below for long work.')),
+      h('section',{class:'card chat-card'},h('h2',{},'Ask AXIOM'),chat,question,h('label',{class:'pick'},publicOK,h('span',{},'Allow free public AI providers for non-sensitive questions')),act('Send ↑',send),h('p',{class:'soft'},'Instant answers when available. Use background tasks below for long work.')),
       s.emergency_stop ? card(h('h2', {}, t('Everything is stopped')), h('p', {}, when(s.emergency_stop.at) + ' · ' + s.emergency_stop.by), act(t('Resume work'), async () => { await tool('emergency_resume'); refresh(); }))
         : h('p', { class: 'state ' + (s.scheduler.healthy || s.scheduler.waiting_for_first_run ? 'good' : 'warn') }, s.scheduler.waiting_for_first_run ? t('Connected. Google starts the first run within 5 minutes.') : s.scheduler.healthy ? t('Running on Google, even when your phone is off') : t('Google has not run the schedule in the last 15 minutes')),
       ...o.services.filter((x) => x.problem || (x.connected && x.ends_at && x.ends_at < Date.now() + 3 * 864e5)).map((x) => h('p', { class: 'err' }, x.label + ': ' + (x.problem || t('access ends') + ' ' + when(x.ends_at)) + ' ', h('a', { href: x.page }, t('Open')))),
