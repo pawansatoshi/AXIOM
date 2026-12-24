@@ -1,0 +1,23 @@
+# Checks the second way into AXIOM from outside. The address is not a secret; every call needs a key.
+name: Relay check
+on:
+  workflow_dispatch:
+    inputs:
+      address:
+        description: The relay to check
+        default: https://axiom-relay.vercel.app
+  push:
+    paths: ['deploy/relay.txt']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: node scripts/relay-check.mjs "${ADDRESS:-$(cat deploy/relay.txt)}"
+        env:
+          ADDRESS: ${{ inputs.address }}
