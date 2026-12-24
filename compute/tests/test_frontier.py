@@ -19,19 +19,27 @@ import worker  # noqa: E402
 
 
 class Roles(unittest.TestCase):
-    def test_twenty_roles_and_fast_path(self):
-        self.assertEqual(len(roles.ROLES), 20)
-        self.assertEqual(roles.team({"code"}, deep=False), ["executor", "validator"])
+    def test_roles_come_from_the_shared_list(self):
+        self.assertEqual(len(roles.ROLES), 31)
+        self.assertEqual(len(roles.CHIEFS), 6)
+        self.assertEqual(sum(1 for r in roles.ROLES.values() if r["chief"] in roles.CHIEFS), 24)
+        self.assertEqual(roles.team({"code"}, deep=False), ["cloud-compute", "verification"])
         t = roles.team({"code", "submission"})
-        self.assertIn("security", t)
-        self.assertIn("compliance", t)
-        self.assertTrue(set(sum(roles.NEEDS.values(), ())) <= set(roles.ROLES))
+        self.assertEqual((t[0], t[-1]), ("coordinator", "verification"))
+        for r in ("security", "compliance", "coding", "engineering", "strategy", "quality"):
+            self.assertIn(r, t)
+        self.assertEqual(len(t), len(set(t)))
+        needed = set(sum(roles.NEEDS.values(), ())) | set(roles.FAST) | set(roles.ALWAYS)
+        self.assertTrue(needed <= set(roles.ROLES))
+        # every role id the package used before still has a duty
+        for old in ("validator", "critic", "executor", "quota", "orchestrator"):
+            self.assertTrue(roles.duty(old))
 
     def test_classify(self):
         self.assertFalse(portfolio.plan("rename a file")["deep"])
         p = portfolio.plan("research a shorter solver search and implement it with tests")
         self.assertTrue(p["deep"])
-        self.assertIn("critic", p["roles"])
+        self.assertIn("critical-analysis", p["roles"])
 
 
 class Sandbox(unittest.TestCase):
