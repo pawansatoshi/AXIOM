@@ -127,11 +127,28 @@ const PAGES = {
     const [s, p, o, list] = await Promise.all([tool('status'), tool('provider_list'), api('/api/owner/overview'), tool('task_list', { limit: 100 }), roleList().catch(() => null)]);
     const live = list.tasks.filter((x) => LIVE.includes(x.status) && x.kind !== 'external');
     overview = o;
-    const who = select([['ai_team', t('Expert team, checked')], ['ai_agent', t('One agent, uses less quota')]]);
+    const who = select([['ai_agent', t('One agent, uses less quota')], ['ai_team', t('Expert team, checked')]]);
     const goal = h('textarea', { rows: 3, 'aria-label': t('Give the AI a task'), placeholder: t('For example: research free hosting options and save a report') });
+    const chat = h('div',{'aria-live':'polite',style:'display:grid;gap:12px;max-height:55vh;overflow:auto'});
+    const question = h('textarea',{rows:2,placeholder:'Ask anything…','aria-label':'Chat message',style:'width:100%;font-size:16px'});
+    const publicOK = h('input',{type:'checkbox'});
+    const send = async () => {
+      const q = question.value.trim(); if(!q) return;
+      question.value='';
+      chat.append(h('div',{style:'justify-self:end;background:#e1eee8;border-radius:18px;padding:12px;max-width:90%;white-space:pre-wrap'},q));
+      const answer=h('div',{style:'padding:12px;white-space:pre-wrap;overflow-wrap:anywhere'},'Checking…');chat.append(answer);
+      const m=q.match(/^\s*(-?\d+(?:\.\d+)?)\s*([+*/×÷-])\s*(-?\d+(?:\.\d+)?)\s*\??\s*$/);
+      if(m){const a=Number(m[1]),b=Number(m[3]),op=m[2];const n=op==='+'?a+b:op==='-'?a-b:op==='*'||op==='×'?a*b:a/b;answer.textContent=Number.isFinite(n)?String(n)+'\nBuilt-in calculator · no AI quota used':'Cannot calculate a finite result.';return;}
+      try {
+        answer.textContent='Contacting free AI router…';
+        const r=await tool('ai_ask',{prompt:q,privacy:publicOK.checked?'public':'confidential',tier:'small'});
+        answer.replaceChildren(h('div',{class:'text'},r.text||'No text returned'),h('p',{class:'soft'},[r.provider,r.model,r.tokens!==undefined?r.tokens+' tokens':''].filter(Boolean).join(' · ')));
+      }catch(e){answer.replaceChildren(h('p',{class:'err'},e.message),h('p',{class:'soft'},'For non-sensitive questions, allow public providers and try again. Private prompts are never automatically sent to public providers.'));}
+    };
     const w = o.watchdog;
     return [
       h('h1', {}, 'AXIOM'),
+      card(h('h2',{},'Ask AXIOM'),chat,question,h('label',{class:'pick'},publicOK,h('span',{},'Allow free public AI providers for non-sensitive questions')),act('Send ↑',send),h('p',{class:'soft'},'Instant answers when available. Use background tasks below for long work.')),
       s.emergency_stop ? card(h('h2', {}, t('Everything is stopped')), h('p', {}, when(s.emergency_stop.at) + ' · ' + s.emergency_stop.by), act(t('Resume work'), async () => { await tool('emergency_resume'); refresh(); }))
         : h('p', { class: 'state ' + (s.scheduler.healthy || s.scheduler.waiting_for_first_run ? 'good' : 'warn') }, s.scheduler.waiting_for_first_run ? t('Connected. Google starts the first run within 5 minutes.') : s.scheduler.healthy ? t('Running on Google, even when your phone is off') : t('Google has not run the schedule in the last 15 minutes')),
       ...o.services.filter((x) => x.problem || (x.connected && x.ends_at && x.ends_at < Date.now() + 3 * 864e5)).map((x) => h('p', { class: 'err' }, x.label + ': ' + (x.problem || t('access ends') + ' ' + when(x.ends_at)) + ' ', h('a', { href: x.page }, t('Open')))),
