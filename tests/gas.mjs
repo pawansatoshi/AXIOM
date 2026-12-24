@@ -6,7 +6,7 @@ import { crc32 } from 'node:zlib';
 import { readFileSync } from 'node:fs';
 import { engineSource } from '../scripts/build.mjs';
 
-const bytes = (v) => (Buffer.isBuffer(v) ? v : Array.isArray(v) ? Buffer.from(v.map((x) => x & 255)) : Buffer.from(String(v ?? ''), 'utf8'));
+const bytes = (v) => (Buffer.isBuffer(v) ? v : v && v._b ? v._b : Array.isArray(v) ? Buffer.from(v.map((x) => x & 255)) : Buffer.from(String(v ?? ''), 'utf8'));
 const signed = (b) => [...b].map((x) => (x > 127 ? x - 256 : x));
 
 /** A plain ZIP without compression. */
@@ -29,7 +29,7 @@ export function makeGoogle(opts = {}) {
   const blob = (b, type) => ({ getBytes: () => signed(b), getDataAsString: () => b.toString('utf8'), setContentType() { return this; }, getContentType: () => type, _b: b });
 
   // ---- Drive ----
-  const view = (f) => ({ id: f.id, name: f.name, mimeType: f.mimeType, parents: f.parents, size: String(f.data.length), trashed: f.trashed, modifiedTime: new Date(f.modified).toISOString(), webViewLink: 'https://drive.google.com/file/d/' + f.id });
+  const view = (f) => ({ id: f.id, name: f.name, mimeType: f.mimeType, parents: f.parents, size: String(f.data.length), sha256Checksum: crypto.createHash('sha256').update(f.data).digest('hex'), trashed: f.trashed, modifiedTime: new Date(f.modified).toISOString(), webViewLink: 'https://drive.google.com/file/d/' + f.id });
   const drive = (method, u, req) => {
     const up = u.pathname.startsWith('/upload/');
     const [, id, sub, rev] = /\/drive\/v3\/files(?:\/([^/]+))?(?:\/([^/]+))?(?:\/([^/]+))?$/.exec(u.pathname);
@@ -99,8 +99,8 @@ export function makeGoogle(opts = {}) {
       newTrigger: (fn) => ({ timeBased: () => ({ everyMinutes: (n) => ({ create: () => g.triggers.push({ getHandlerFunction: () => fn, every: n }) }) }) }),
     },
     Utilities: {
-      getUuid: () => crypto.randomUUID(), sleep: (ms) => { g.clock += ms; }, Charset: { UTF_8: 'utf8' }, DigestAlgorithm: { SHA_256: 'sha256' },
-      computeDigest: (_a, v) => signed(crypto.createHash('sha256').update(bytes(v)).digest()),
+      getUuid: () => crypto.randomUUID(), sleep: (ms) => { g.clock += ms; }, Charset: { UTF_8: 'utf8' }, DigestAlgorithm: { SHA_256: "sha256", SHA_1: "sha1" },
+      computeDigest: (a, v) => signed(crypto.createHash(a).update(bytes(v)).digest()),
       computeHmacSha256Signature: (v, k) => signed(crypto.createHmac('sha256', k).update(v).digest()),
       computeRsaSha256Signature: (v, pem) => signed(crypto.sign('sha256', Buffer.from(v), pem)),
       base64Encode: (v) => bytes(v).toString('base64'), base64Decode: (s) => signed(Buffer.from(s, 'base64')),
@@ -114,7 +114,7 @@ export function makeGoogle(opts = {}) {
   const context = vm.createContext(globals);
   // The engine reads time through Date, so tests can move the clock.
   vm.runInContext('(function(f){const D=Date;Date=class extends D{constructor(...a){super(...(a.length?a:[f()]))}static now(){return f()}};})', context)(() => g.clock);
-  vm.runInContext(engineSource().replace('return { setup: setup', 'return { call: call, askAI: askAI, readState: readState, tx: tx, http: http, redact: redact, firstJson: firstJson, runApproved: runApproved, setup: setup'), context);
+  vm.runInContext(engineSource().replace('return { setup: setup', 'return { cronMatches: cronMatches, cronDue: cronDue, call: call, askAI: askAI, readState: readState, tx: tx, http: http, redact: redact, firstJson: firstJson, runApproved: runApproved, setup: setup'), context);
   g.engine = vm.runInContext('Engine', context);
   /** Installs the real Main.gs, as the owner would paste it. */
   g.paste = (source) => { vm.runInContext(source ?? 'var CONFIG = ' + JSON.stringify(g.config) + ';\n' + readFileSync(new URL('../engine/Main.gs', import.meta.url), 'utf8'), context); return { open: () => vm.runInContext('doGet()', context).text, post: (raw) => { context.__e = { postData: { contents: raw } }; return vm.runInContext('doPost(__e)', context).text; }, schedule: () => vm.runInContext('onSchedule()', context), engine: () => vm.runInContext('engine_()', context) }; };

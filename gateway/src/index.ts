@@ -27,7 +27,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     if (!originAllowed(env, origin)) return new Response(null, { status: 403 });
     return new Response(null, { status: 204, headers: { "access-control-allow-origin": origin ?? env.PUBLIC_ORIGIN, "access-control-allow-methods": "POST", "access-control-allow-headers": "authorization, content-type, accept, mcp-protocol-version, mcp-method, mcp-name, mcp-session-id", "access-control-max-age": "86400", vary: "origin" } });
   }
-  if (is("GET", "/health")) return json({ ok: true, version: VERSION, time: new Date().toISOString() });
+  if (is("GET", "/health")) return json({ ok: true, version: VERSION, build: env.BUILD, time: new Date().toISOString() });
   if (p.startsWith("/.well-known/oauth-protected-resource")) return json(resourceMetadata(env), 200, { "access-control-allow-origin": "*" });
   if (p === "/.well-known/oauth-authorization-server" || p === "/.well-known/openid-configuration") return json(serverMetadata(env), 200, { "access-control-allow-origin": "*" });
   if (p === "/oauth/authorize" && (req.method === "GET" || req.method === "POST")) return authorize(env, req, url);

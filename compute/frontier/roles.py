@@ -1,52 +1,50 @@
-"""The master orchestrator and 19 expert roles. A role is a prompt stance and a set of duties, not a running process.
+"""AXIOM's 31 logical roles: a master coordinator, six chiefs and 24 specialists, read from shared/roles.json.
 
-Specialist knowledge comes from skill packs loaded on demand (skills.py), so roles stay few and stable.
-`team()` picks the roles a task needs; routine tasks get the fast path with only an executor and a validator.
+shared/roles.json is the one list for the Google engine and for this package; the engine embeds it at build time.
+A role is a duty and a set of tools, not a running process. `team()` picks only the roles a task needs: the fast
+path uses two, a deep task adds the specialists its features call for, their chiefs, and independent verification.
+Specialist knowledge comes from skill packs loaded on demand (skills.py), so the roles stay few and stable.
 """
-ROLES = {
-    "orchestrator": "Splits the goal into a dependency graph, assigns roles and budgets, and stops work that no longer pays.",
-    "scientist": "States falsifiable hypotheses with predictions and designs the cheapest experiment that could refute them.",
-    "mathematician": "Finds structure, invariants and lower bounds, and proves or disproves claims.",
-    "strategist": "Ranks directions by expected gain per unit of cost and keeps a diverse portfolio.",
-    "innovator": "Proposes approaches not tried yet, guided by the failure record.",
-    "scholar": "Finds primary sources and prior results, with licences and provenance.",
-    "architect": "Designs interfaces and data flow so that parts can be replaced and verified independently.",
-    "engineer": "Writes the smallest correct implementation with tests.",
-    "optimizer": "Tunes parameters and algorithms against the measured objective.",
-    "simulator": "Builds synthetic and held-out cases that resemble the real workload without leaking it.",
-    "executor": "Runs deterministic work within its budget and checkpoints it.",
-    "validator": "Checks every result with an independent verifier; nothing unverified is promoted.",
-    "critic": "Looks for bugs, leakage, cherry-picking and claims the evidence does not support.",
-    "security": "Keeps credentials away from workers, sandboxes generated code and checks for injection.",
-    "compliance": "Checks rules, licences, eligibility and data handling before any use or submission.",
-    "memory": "Separates facts, hypotheses, results and owner policy, and keeps their provenance.",
-    "infrastructure": "Places work on the free compute that fits it and keeps jobs recoverable.",
-    "quota": "Counts usage against verified free limits and pauses before they run out.",
-    "recovery": "Restores from intact checkpoints after a failure and records what happened.",
-    "coordinator": "Hands work between agents and projects without leaking state across them.",
-}
+import json
+from pathlib import Path
 
-# Duties that every non-trivial task needs, plus the ones a task's features call for.
-ALWAYS = ("orchestrator", "executor", "validator")
+FILE = Path(__file__).resolve().parents[2] / "shared" / "roles.json"
+ROLES = json.loads(FILE.read_text(encoding="utf-8"))
+CHIEFS = sorted(k for k, v in ROLES.items() if v["chief"] == "coordinator")
+# The 20 role ids this package used before 2026-12-24, mapped to the role that covers each now.
+LEGACY = {old: k for k, v in ROLES.items() for old in v["covers"]}
+
+ALWAYS = ("coordinator", "verification")
+FAST = ("cloud-compute", "verification")  # run deterministic work, then check it
 NEEDS = {
-    "research": ("scientist", "scholar", "critic", "innovator"),
-    "math": ("mathematician", "critic"),
-    "optimize": ("optimizer", "simulator", "strategist"),
-    "code": ("engineer", "architect", "critic", "security"),
+    "research": ("scientific-research", "deep-research", "critical-analysis"),
+    "math": ("mathematics", "critical-analysis"),
+    "optimize": ("performance", "algorithms", "competition"),
+    "code": ("coding", "testing", "security", "api-integration"),
     "external_data": ("compliance", "security"),
-    "submission": ("compliance",),
-    "long": ("infrastructure", "quota", "recovery", "memory"),
-    "multi_project": ("coordinator", "memory"),
+    "submission": ("compliance", "competition"),
+    "long": ("cloud-compute", "cost-control", "scheduling", "recovery", "memory"),
+    "multi_project": ("scheduling", "memory"),
+    "ui": ("ui-ux", "testing"),
+    "learning": ("self-learning", "memory"),
 }
 
 
 def team(features, deep=True):
-    """Role ids for a task. features: a set of keys of NEEDS. The fast path leaves out everything optional."""
+    """Role ids for a task, in order: coordinator, the chiefs involved, specialists, verification last.
+
+    features: a set of keys of NEEDS. The fast path leaves out everything optional.
+    """
     if not deep:
-        return ["executor", "validator"]
-    out = list(ALWAYS)
+        return list(FAST)
+    specialists = []
     for f in sorted(features):
         for r in NEEDS.get(f, ()):
-            if r not in out:
-                out.append(r)
-    return out
+            if r not in specialists and r not in ALWAYS:
+                specialists.append(r)
+    chiefs = [c for c in CHIEFS if any(ROLES[s]["chief"] == c for s in specialists)]
+    return ["coordinator", *chiefs, *specialists, "verification"]
+
+
+def duty(role):
+    return ROLES[LEGACY.get(role, role)]["duty"]

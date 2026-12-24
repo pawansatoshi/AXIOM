@@ -4,9 +4,21 @@
 
 1. A push starts "Test and publish build" in GitHub Actions: build, type check, all tests.
 2. If everything passes, the finished gateway file is sent to the `uaiw-relay` Worker. GitHub proves its identity with a short-lived token, so no key is stored.
-3. The file is read from the relay's database, its SHA-256 is compared with the one in the build log, and it is uploaded to `uaiw-staging` and `uaiw`. This step is done by an AI agent with access to the Cloudflare account, on purpose: a push alone cannot change the live workspace.
+3. The owner starts "Deploy the gateway", see below. It puts `main` on `uaiw-staging`, checks it, then on `uaiw`, and checks again. If a check fails, the earlier version comes back by itself. A push alone never changes the live workspace. An AI agent with access to the Cloudflare account can do the same by hand from the relay's database, after comparing the SHA-256 with the build log.
+   `/health` names the commit that is live.
 4. The gateway contains the matching engine. The running engine receives it, signed, within about 10 minutes.
 5. Changing `deploy/live.txt` starts "Live checks", which test the deployed addresses.
+
+## Deploy without any AI subscription
+
+Set up once, on a phone or computer:
+
+1. Open [this Cloudflare page](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=%2A&zoneId=all&name=AXIOM%20deploy). The only permission it asks for is Workers Scripts, Edit. Choose your account, then continue and create the token. Cloudflare shows it once. This permission covers every Worker in the account, so treat the token like a password.
+2. Open [the repository's secrets](https://github.com/pawansatoshi/AXIOM/settings/secrets/actions/new). Name `CLOUDFLARE_API_TOKEN`, paste the token, save. Never paste it into a chat.
+
+After that, for each release: open [Deploy the gateway](https://github.com/pawansatoshi/AXIOM/actions/workflows/deploy.yml), tap **Run workflow**, keep `main`. It takes a few minutes.
+
+The script changes only the code. Databases, secrets, settings and schedules of the Workers stay. A release with a new file in `gateway/migrations/` needs that file applied first.
 
 To undo a deployment, open the Worker in Cloudflare, Deployments, and choose the earlier version.
 

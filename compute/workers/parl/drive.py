@@ -26,6 +26,7 @@ import worker  # noqa: E402
 POINTER = "parl-drive-backup"
 STATE_FILES = ("best.csv", "history.jsonl", "research.json")
 JOB_FILES = ("solve.cpp", "walk.cpp", "hubs.json")
+LAB_FILES = ("lab-research.json", "lab-promoted.json", "lab-scoreboard.json")
 LIMIT = 950_000  # the gateway accepts one million bytes per request
 
 
@@ -33,7 +34,7 @@ def pack(state):
     """The same files always give the same archive, so its hash shows whether anything changed."""
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode="w") as t:
-        for f in [state / n for n in STATE_FILES] + [HERE / "job" / n for n in JOB_FILES]:
+        for f in [state / n for n in STATE_FILES + LAB_FILES] + [HERE / "job" / n for n in JOB_FILES]:
             if f.exists():
                 data = f.read_bytes()
                 info = tarfile.TarInfo(f.name)
@@ -46,7 +47,7 @@ def unpack(data, folder):
     folder.mkdir(parents=True, exist_ok=True)
     with tarfile.open(fileobj=io.BytesIO(lzma.decompress(data))) as t:
         for m in t.getmembers():
-            if m.name not in STATE_FILES + JOB_FILES or not m.isfile():
+            if m.name not in STATE_FILES + JOB_FILES + LAB_FILES or not m.isfile():
                 raise ValueError("unexpected file in the backup")
             (folder / m.name).write_bytes(t.extractfile(m).read())
 
@@ -71,7 +72,13 @@ def backup(state):
         raise SystemExit(f"the backup has {len(text)} bytes, more than the gateway accepts")
     at = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     task = gateway.tool("task_create", repeat=True, kind="external", title=f"PARL backup {at[:16]}",
-                        idempotency_key=f"parl-backup-{sha}", max_attempts=10)["id"]
+                        idempotency_key=f"parl-backup-{sha}", max_attempts=10)
+    if task.get("status") == "done":  # the state is back at one that was saved before
+        if fetch(task["id"], sha) != data:
+            raise SystemExit("Drive returned something else than was saved")
+        gateway.tool("memory_save", repeat=True, key=POINTER, value=json.dumps({"task": task["id"], "sha256": sha, "at": at}))
+        return f"saved earlier and read back again, sha256 {sha}"
+    task = task["id"]
     lease = gateway.tool("task_claim", id=task, lease_seconds=300)["lease"]
     gateway.tool("task_checkpoint", id=task, lease=lease, summary=f"PARL state, sha256 {sha}",
                  state={"sha256": sha, "archive": text})

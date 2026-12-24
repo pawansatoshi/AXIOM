@@ -19,7 +19,10 @@ The gateway exists because an Apps Script web app cannot read request headers, s
 
 ## Documents
 
+- [Autonomous Intelligence Upgrade — Master Execution Mission](docs/AUTONOMOUS-INTELLIGENCE-MISSION.md): ASRON-inspired persistent memory, self-improvement, provider independence and autonomous execution backlog.
+
 - [ENGINEERING-CHECKPOINT.md](ENGINEERING-CHECKPOINT.md): what is proven, what is not, and what comes next. Start here.
+- [docs/STANDING-AUTHORIZATION.md](docs/STANDING-AUTHORIZATION.md): what agents may decide themselves, and when to ask the owner
 - [docs/SETUP.md](docs/SETUP.md): first setup on a phone
 - [docs/CLIENTS.md](docs/CLIENTS.md): connecting Claude, ChatGPT, Codex, Gemini CLI and scripts
 - [docs/GOOGLE.md](docs/GOOGLE.md): YouTube Analytics and Gmail with your own OAuth client, replacing an exposed secret
@@ -33,3 +36,5 @@ The gateway exists because an Apps Script web app cannot read request headers, s
 Node 24. `npm ci --ignore-scripts`, then `npm test`, which builds both parts, checks types and runs every test. The tests use a stand-in for Google and GitHub; they are not evidence that the real services work. Real evidence comes from the "Live checks" workflow.
 
 - `engine/` Apps Script code, `gateway/` Worker code, `ui/` dashboard, `shared/registry.js` the single list of tools and roles.
+
+- [Architecture & Visual Design Blueprint](docs/AUTONOMOUS-INTELLIGENCE-DESIGN.md): system diagrams, agent organization, responsive wireframes and design tokens.

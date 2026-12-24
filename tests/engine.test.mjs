@@ -15,7 +15,7 @@ test('setup creates the Drive folders, one trigger and the default schedules, an
   assert.equal(g.triggers[0].every, 5);
   assert.equal([...g.files.values()].filter((f) => f.name === 'AI Autonomous Workspace').length, 1);
   assert.equal([...g.files.values()].filter((f) => f.mimeType.endsWith('folder')).length, 11);
-  assert.deepEqual(Object.keys(g.engine.readState().schedules).sort(), ['cloud-monitor', 'daily-report', 'repo-backup', 'repo-sync', 'self-test', 'state-backup']);
+  assert.deepEqual(Object.keys(g.engine.readState().schedules).sort(), ['cloud-monitor', 'daily-report', 'project-memory', 'repo-backup', 'repo-schedules', 'repo-sync', 'self-test', 'state-backup']);
   assert.match(g.key, /^[0-9a-f]{64}$/);
 });
 
@@ -377,17 +377,25 @@ test('a repository backup goes to Drive without leaking the token, and restores 
   const b = g.engine.call('backup_list', {}, READER).backups.find((x) => x.kind === 'repo');
   assert.equal(g.engine.call('backup_verify', { id: b.id }, AGENT).intact, true);
   g.zip = [{ name: 'me-app-ddd/', data: '' }, { name: 'me-app-ddd/a.txt', data: 'A' }, { name: 'me-app-ddd/.github/workflows/x.yml', data: 'w' }];
+  // On main: a.txt changed since, tool.sh is new, and one workflow. The zip has the old a.txt.
+  g.route('GET', /git\/trees\/main/, () => ({ tree: [{ path: 'a.txt', type: 'blob', sha: 'other', mode: '100755' }, { path: 'tool.sh', type: 'blob', sha: 'n', mode: '100644' }, { path: 'dir', type: 'tree', sha: 'd', mode: '040000' }, { path: '.github/workflows/x.yml', type: 'blob', sha: 'w', mode: '100644' }] }));
+  let sent;
   let branch;
   g.route('GET', /git\/ref\/heads\/restore/, () => [404, {}]);
   g.route('GET', /git\/commits\//, () => ({ tree: { sha: 't' } }));
   g.route('POST', /git\/blobs/, () => ({ sha: 'b' }));
-  g.route('POST', /git\/trees/, () => ({ sha: 't2' }));
+  g.route('POST', /git\/trees/, (_u, r) => { sent = JSON.parse(r.payload).tree; return sent.length ? { sha: 't2' } : [422, { message: 'Invalid tree info' }]; });
   g.route('POST', /git\/commits/, () => ({ sha: 'c2' }));
   g.route('POST', /git\/refs/, (_u, r) => { branch = JSON.parse(r.payload).ref; return {}; });
   const out = g.engine.call('backup_restore', { id: b.id }, OWNER);
   assert.match(branch, /^refs\/heads\/restore\//);
   assert.equal(out.files, 1);
   assert.equal(out.skipped.length, 1);
+  assert.deepEqual(sent, [{ path: 'a.txt', mode: '100755', type: 'blob', sha: 'b' }, { path: 'tool.sh', mode: '100644', type: 'blob', sha: null }]);
+  g.route('GET', /git\/trees\/main/, () => ({ tree: [{ path: 'a.txt', type: 'blob', sha: '8c7e5a667f1b771847fe88c01c3de34413a1b220', mode: '100644' }] }));
+  sent = null;
+  g.engine.call('backup_restore', { id: b.id }, OWNER);
+  assert.equal(sent, null, 'a file with the same Git name is not sent again, and GitHub refuses an empty list');
 });
 
 test('an idle run does not touch Drive, and new work ends the idling', () => {
@@ -419,9 +427,10 @@ test('the system test uses Drive and GitHub, notices damage, and leaves nothing 
   at('GET', '\\/installation$', () => ({ id: 5 }));
   g.route('POST', /access_tokens$/, () => ({ token: 'ghs_x' }));
   at('GET', '\\/git\\/ref\\/heads\\/', (u) => { const b = u.pathname.split('/heads/')[1]; return refs[b] ? { object: { sha: refs[b] } } : [404, {}]; });
+  at('GET', '\\/git\\/trees\\/', (u) => { const r = u.pathname.split('/').pop(), f = commits[refs[r] || r].files; return { tree: Object.entries(f).map(([path, v]) => ({ path, type: 'blob', mode: '100644', sha: crypto.createHash('sha1').update('blob ' + v.length + '\0' + v).digest('hex') })) }; });
   at('GET', '\\/git\\/commits\\/', (u) => ({ tree: { sha: treeOf(commits[u.pathname.split('/').pop()].files) } }));
   at('POST', '\\/git\\/blobs$', (_u, r) => { const id = 'b' + ++n; blobs[id] = Buffer.from(JSON.parse(r.payload).content, 'base64').toString(); return { sha: id }; });
-  at('POST', '\\/git\\/trees$', (_u, r) => { const b = JSON.parse(r.payload); const f = { ...trees[b.base_tree] }; b.tree.forEach((e) => { f[e.path] = e.content ?? blobs[e.sha]; }); return { sha: treeOf(f) }; });
+  at('POST', '\\/git\\/trees$', (_u, r) => { const b = JSON.parse(r.payload); if (!b.tree.length) return [422, { message: 'Invalid tree info' }]; const f = { ...trees[b.base_tree] }; b.tree.forEach((e) => { f[e.path] = e.content ?? blobs[e.sha]; }); return { sha: treeOf(f) }; });
   at('POST', '\\/git\\/commits$', (_u, r) => { const id = 'c' + ++n; commits[id] = { files: trees[JSON.parse(r.payload).tree] }; return { sha: id }; });
   at('POST', '\\/git\\/refs$', (_u, r) => { const b = JSON.parse(r.payload); refs[b.ref.slice(11)] = b.sha; return {}; });
   at('PATCH', '\\/git\\/refs\\/heads\\/', (u, r) => { refs[u.pathname.split('/heads/')[1]] = JSON.parse(r.payload).sha; return {}; });
@@ -444,8 +453,8 @@ test('the system test uses Drive and GitHub, notices damage, and leaves nothing 
   const spare = () => [...g.files.values()].filter((f) => !f.trashed && /system-test\.txt|rehearsal/.test(f.name)).length;
   let r = JSON.parse(run(AGENT).result);
   assert.deepEqual(r.steps.filter((x) => !x.ok), []);
-  assert.equal(r.steps.length, 7);
-  assert.equal(r.steps[4].detail.project, 'default of Apps Script');
+  assert.equal(r.steps.length, 8);
+  assert.equal(r.steps[5].detail.project, 'default of Apps Script');
   assert.deepEqual(Object.keys(refs), ['main']);
   assert.equal(refs.main, 'c0');
   assert.equal(pulls[7].open, false);
@@ -458,12 +467,12 @@ test('the system test uses Drive and GitHub, notices damage, and leaves nothing 
   g.route('GET', /cloudbilling/, () => [403, { error: { message: 'Request had insufficient authentication scopes.' } }]);
   r = JSON.parse(run(AGENT).result);
   assert.equal(r.ok, true, 'the billing permission is optional');
-  assert.equal(r.steps[3].detail[0].billing_enabled, 'not permitted');
+  assert.equal(r.steps[4].detail[0].billing_enabled, 'not permitted');
   g.route('GET', /cloudbilling/, () => ({ billingEnabled: false }));
   g.zip[0].data = 'damaged';
   r = JSON.parse(run(AGENT).result);
   assert.equal(r.ok, false);
-  assert.match(r.steps[6].detail, /restored repository does not match/);
+  assert.match(r.steps[7].detail, /restored repository does not match/);
   assert.deepEqual(Object.keys(refs), ['main']);
 });
 
