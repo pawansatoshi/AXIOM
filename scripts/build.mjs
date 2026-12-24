@@ -24,12 +24,20 @@ export function build() {
 /** Bundles the gateway into one module. */
 export async function buildGateway() {
   build();
+  const relay = await buildRelay();
   const { build: bundle } = await import('esbuild');
   const r = await bundle({
     entryPoints: [new URL('gateway/src/index.ts', root).pathname], outfile: new URL('dist/gateway.js', root).pathname,
-    bundle: true, format: 'esm', target: 'es2024', minify: true, loader: { '.gs': 'text' }, legalComments: 'none', metafile: true,
-    plugins: [{ name: 'ui', setup(b) { b.onResolve({ filter: /ui\/app\.txt$/ }, () => ({ path: new URL('ui/app.js', root).pathname, namespace: 'ui' })); b.onLoad({ filter: /.*/, namespace: 'ui' }, (a) => ({ contents: readFileSync(a.path, 'utf8'), loader: 'text' })); } }],
+    bundle: true, format: 'esm', target: 'es2024', minify: true, loader: { '.gs': 'text' }, legalComments: 'none', metafile: true, define: { RELAY_SHA: JSON.stringify(createHash('sha256').update(relay).digest('hex')) },
+    plugins: [{ name: 'relay', setup(b) { b.onResolve({ filter: /relay\.txt$/ }, (a) => ({ path: a.path, namespace: 'relay' })); b.onLoad({ filter: /.*/, namespace: 'relay' }, () => ({ contents: relay, loader: 'text' })); } }, { name: 'ui', setup(b) { b.onResolve({ filter: /ui\/app\.txt$/ }, () => ({ path: new URL('ui/app.js', root).pathname, namespace: 'ui' })); b.onLoad({ filter: /.*/, namespace: 'ui' }, (a) => ({ contents: readFileSync(a.path, 'utf8'), loader: 'text' })); } }],
   });
   return Object.values(r.metafile.outputs)[0].bytes;
+}
+/** Bundles the second way in, one file that runs on any host. */
+export async function buildRelay() {
+  const { build: bundle } = await import('esbuild');
+  await bundle({ entryPoints: [new URL('fallback/relay.ts', root).pathname], outfile: new URL('dist/relay.js', root).pathname, bundle: true, format: 'esm', target: 'es2022', minify: true, legalComments: 'none',
+    plugins: [{ name: 'page', setup(b) { b.onResolve({ filter: /page\.txt$/ }, () => ({ path: new URL('fallback/page.js', root).pathname, namespace: 'page' })); b.onLoad({ filter: /.*/, namespace: 'page' }, (a) => ({ contents: readFileSync(a.path, 'utf8'), loader: 'text' })); } }] });
+  return read('dist/relay.js');
 }
 if (process.argv[1] === new URL(import.meta.url).pathname) console.log('gateway bundle with engine:', await buildGateway(), 'bytes');

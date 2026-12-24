@@ -62,13 +62,14 @@ function ensureTrigger() {
   return mine.length > 0;
 }
 
-/** Signed request from the gateway: { ts, nonce, sig, body } where body is a JSON string. */
+/** Signed request from the gateway: { ts, nonce, sig, body } where body is a JSON string. With rk it comes from the second way in, signed with a recovery key. */
 function handle(raw) {
   const reply = (o) => JSON.stringify(o);
   let m;
   try { m = JSON.parse(raw); } catch (e) { return reply({ ok: false, error: 'bad_request', message: 'Not JSON' }); }
-  const key = props().getProperty('key');
-  if (!key || typeof m.body !== 'string' || !sameText(String(m.sig), hmac(['gateway', m.ts, m.nonce, m.body].join('\n'), key)) || Math.abs(now() - Number(m.ts)) > 300000)
+  const rec = m.rk === undefined ? null : recoveryKey(m.rk);
+  const key = m.rk === undefined ? props().getProperty('key') : rec && rec.key;
+  if (!key || typeof m.body !== 'string' || !sameText(String(m.sig), hmac([m.rk === undefined ? 'gateway' : 'recovery', m.ts, m.nonce, m.body].join('\n'), key)) || Math.abs(now() - Number(m.ts)) > 300000)
     return reply({ ok: false, error: 'unauthorized', message: 'Unsigned or expired request' });
   const cache = CacheService.getScriptCache();
   const seen = withLock(() => { if (cache.get('n:' + m.nonce)) return true; cache.put('n:' + m.nonce, '1', 900); return false; });
@@ -76,7 +77,9 @@ function handle(raw) {
   try {
     const b = JSON.parse(m.body);
     let result;
-    if (b.op === 'call') result = call(b.tool, b.args || {}, b.who);
+    if (rec) result = recoveryCall(m.rk, rec, b);
+    else if (b.op === 'recovery') result = recoveryAdmin(b);
+    else if (b.op === 'call') result = call(b.tool, b.args || {}, b.who);
     else if (b.op === 'telegram') result = telegramUpdate(b.update);
     else if (b.op === 'health') result = { version: VERSION, sha: props().getProperty('engine:sha'), trigger_existed: ensureTrigger(), trigger_at: Number(props().getProperty('trigger_at') || 0), stopped: !!props().getProperty('estop') };
     else if (b.op === 'update') { withLock(() => install_(b.code, b.sha)); log('gateway', 'engine_updated', b.sha); result = { installed: b.sha }; }
