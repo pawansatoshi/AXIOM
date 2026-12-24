@@ -30,8 +30,8 @@ def month(repo, token):
             got = json.load(r)["workflow_runs"]
         runs += got
         if len(got) < 100:
-            break
-    return runs
+            return runs
+    raise RuntimeError("Cannot establish free quota: GitHub run listing reached its 1000-result limit")
 
 
 def main():
