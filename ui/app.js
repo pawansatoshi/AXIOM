@@ -102,6 +102,7 @@ const PAGES = {
     overview = o;
     const who = select([['ai_agent', t('One agent, uses less quota')], ['ai_team', t('Expert team, checked')]]);
     const goal = h('textarea', { rows: 3, class: 'chat-input', 'aria-label': t('Give the AI a task'), placeholder: t('For example: research free hosting options and save a report') });
+    const answer = h('div', { class: 'chat-answer', role: 'status' });
     const w = o.watchdog;
     return [
       h('h1', {}, 'AXIOM'),
@@ -112,9 +113,16 @@ const PAGES = {
       s.approvals_waiting > 0 && h('a', { class: 'button wide', href: '#approvals' }, t('Decide now') + ' (' + s.approvals_waiting + ')'),
       h('section', { class: 'card chat-composer' }, h('h2', {}, 'What can I help you with?'), goal, field('AI mode', who), act('Send', async () => {
         if (!goal.value.trim()) throw new Error(t('Write what should be done.'));
+        const m = /^\s*(-?\d{1,15})\s*([+*×−-])\s*(-?\d{1,15})\s*$/.exec(goal.value);
+        if (m) {
+          const a = BigInt(m[1]), b = BigInt(m[3]);
+          const result = m[2] === '+' ? a+b : ['*','×'].includes(m[2]) ? a*b : a-b;
+          answer.replaceChildren(h('p', {class:'soft'}, goal.value.trim()), h('h2', {}, result.toString()), h('p', {class:'fine'}, 'Calculated locally · no AI quota used'));
+          return;
+        }
         const r = await tool('task_create', { kind: who.value, title: goal.value.trim().split('\n')[0].slice(0, 100), input: { prompt: goal.value.trim() } });
         location.hash = 'task/' + r.id;
-      }), h('p', { class: 'soft' }, 'Tasks run in the background using available free AI quota. Track the result in Tasks.')),
+      }), answer, h('p', { class: 'soft' }, 'Tasks run in the background using available free AI quota. Track the result in Tasks.')),
       card(h('h2', {}, t('Working now')), live.length ? liveList(live.slice(0, 6)) : empty(t('Nothing is running. Scheduled work starts by itself.')), live.length > 6 && h('a', { href: '#tasks' }, t('Show all') + ' (' + live.length + ')')),
       card(h('h2', {}, t('Free limits today')), meter(t('Google run time'), s.scheduler.runtime_today_min, s.scheduler.runtime_limit_min, 'min'), ...p.providers.filter((x) => x.enabled).map((x) => meter(x.label, x.used_today.requests, x.daily_requests, t('requests'), x.blocked_until && t('Used up. Returns') + ' ' + when(x.blocked_until))),
         h('a', { href: '#providers' }, t('Manage providers'))),
