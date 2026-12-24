@@ -17,7 +17,10 @@ def tick(project, model):
         queue.finish(key, worker, False, reason="invalid prompt")
         return {"id": key, "status": "failed"}
     result = route(prompt, model, confidential=True)
-    queue.finish(key, worker, result.get("source") is not None, **result)
+    if result.get("status") == "paused":
+        queue.defer(key, worker, 300, **result)
+    else:
+        queue.finish(key, worker, result.get("source") is not None, **result)
     return {"id": key, **result}
 
 if __name__ == "__main__":
