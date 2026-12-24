@@ -35,6 +35,8 @@ class Queue:
 
     def claim(self, kind, worker, ttl):
         """Take the best value per cost. Jobs whose worker stopped sending heartbeats are retried."""
+        if not math.isfinite(ttl) or ttl <= 0:
+            raise ValueError("lease TTL must be finite and positive")
         def fn(jobs):
             t = time.time()
             for j in jobs.values():
@@ -58,6 +60,8 @@ class Queue:
         return j
 
     def heartbeat(self, key, worker, ttl, **progress):
+        if not math.isfinite(ttl) or ttl <= 0:
+            raise ValueError("lease TTL must be finite and positive")
         self._edit(lambda jobs: self._owned(jobs, key, worker).update(
             heartbeat=now(), lease_until=time.time() + ttl, progress=progress))
 
@@ -67,6 +71,8 @@ class Queue:
 
     def defer(self, key, worker, delay, **result):
         """Provider unavailability is not a failed attempt."""
+        if not math.isfinite(delay) or delay < 0:
+            raise ValueError("delay must be finite and nonnegative")
         def fn(jobs):
             j = self._owned(jobs, key, worker)
             j.update(state="queued", not_before=time.time() + delay,
