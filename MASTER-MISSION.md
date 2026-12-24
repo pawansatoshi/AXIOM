@@ -12,10 +12,40 @@ This section overrides anything below that conflicts with it.
 7. Authorized scheduled workloads must continue when the owner's phone is switched off.
 8. No paid resources, no trial dependency and no unauthorized expenditure.
 
+## 0A. Sovereign AI architecture — binding owner directive (2026-12-24)
+
+Retain the Google-first operational foundation above, but never make it a permanent dependency. AXIOM is the owner's independent autonomous AI development operating system. All AXIOM components MUST remain in this existing repository, as a modular monorepo; no new AXIOM repositories without explicit owner approval. Existing PARL, IntelMesh, GemRadar AI and GenLayer repositories remain separate managed projects. Preserve existing working engine/, gateway/, ui/ and shared contracts; migrate incrementally only where justified.
+
+### Architecture and design
+Owner mobile/desktop browser → AXIOM Studio → portable authenticated gateway/Sentinel → Brain/orchestrator → agent roles, skills and research → model/resource router → isolated execution engine → replaceable compute adapters → sovereign vault and verified feedback loop. See [intelligence mission](docs/AUTONOMOUS-INTELLIGENCE-MISSION.md) and [design blueprint](docs/AUTONOMOUS-INTELLIGENCE-DESIGN.md); this section extends both.
+
+Fifteen logical modules: Studio (chat/editor/terminal/preview), Brain (planning), Agents (delegation), Skills (verified reusable solutions), Memory (context), Model Hub (model registry), Router (quality/quota routing), Compute (portable runners), Vault (durable storage), Lab (scientific experiments), Forge (coding/debugging), Verify (independent evaluation), Sentinel (security/cost), Recovery (failover), Connect (MCP/REST/integrations). These are logical boundaries, not mandatory separate services or repositories. Twelve core roles: supervisor, dispatcher, repository engineer, research agent, knowledge curator, memory steward, QA evaluator, security reviewer, quota controller, recovery agent, UI reviewer and reporting agent. Share models and compute; spawn bounded workers only when beneficial.
+
+Mobile-first dark premium UI: Home, Studio, Brain, Vault, System tabs; project cards, real mission progress, approvals, logs, model/quota status, recovery controls. Desktop split workspace: file explorer, editor, terminal, AI panel and preview. Use existing design tokens (canvas #0B101B, surface #151E30, accent #8BA5FF, text #F4F7FF), system fonts, 44px touch targets, accessible contrast, lazy-loaded editor, no heavy decorative animations. Optimize for POCO C51; remote compute, not phone inference. Display only measured live status; label previews.
+
+### Subscription-independent intelligence
+Use authorized free cloud inference when available; benchmark suitable licensed open-weight Qwen, DeepSeek, Gemma or alternatives, with optional llama.cpp/Ollama/vLLM adapters on compatible hardware. Evaluate OpenHands/Aider and lightweight custom tooling rather than rebuilding unnecessarily. No assumption of unlimited tokens, free GPU or parity with commercial frontier models. Route by measured task quality, context, latency, cost, privacy, availability and quota. Prefer deterministic scripts, retrieval, cached verified skills, mathematical solvers and incremental analysis where appropriate. If no suitable model or compute exists, checkpoint and pause reasoning-dependent tasks; continue safe deterministic tasks. No quota circumvention, trial dependency or unauthorized charges.
+
+Persist problem/root cause, failed attempts, verified patches, tests, provenance and reusable skills. Retrieve relevant knowledge before inference. Proposed learned rules require isolated evaluation, versioning, regression checks, approval for high-risk changes and rollback. Do not claim foundational model training or AGI. Isolate project context and secrets.
+
+### Five-level infrastructure survival
+1. Primary: existing Cloudflare gateway, Google Apps Script/Drive and GitHub.
+2. Gateway outage: independently hosted Vercel/Netlify adapters where verified free and suitable; direct emergency endpoint and documented MCP reconnect.
+3. Wider cloud outage: independent runner/scheduler adapters, portable API, independent authentication recovery, Git mirror and encrypted backups outside the primary provider.
+4. Commercial AI unavailable: self-hosted licensed open-weight models and deterministic tools on compatible owner-authorized hardware.
+5. All providers unavailable: portable Linux/Docker runtime, local Git, SQLite/PostgreSQL, local scheduler, offline dashboard, encrypted export and restore guide. Offline recovery does not imply continuous computation without hardware/power.
+
+Use provider-neutral task/state/storage/model contracts, health probes, bounded retries, circuit breakers, durable IDs, idempotency, fenced leases, single-writer coordination, checkpoint reconciliation and explicit fail-closed behavior during uncertain state. Never automatically bypass authentication or duplicate external side effects. Keep independent recovery credentials secure; never commit secrets. Target detection 1–5 min and gateway recovery 5–15 min only after measured tests; report actual RPO/RTO and limitations. Test restore/failover monthly within authorized quotas. No new paid hosting or resources.
+
+### Implementation and acceptance
+P0 audit and reconcile; P1 portable core contracts; P2 vault/skills; P3 agents/scheduler; P4 model independence; P5 Studio/sandbox/browser; P6 infrastructure adapters; P7 premium responsive UI; P8 benchmarks/security/performance; P9 controlled failure and restore drills; P10 verified release and portable package. Reuse existing working infrastructure. Keep model weights, private memory, large datasets and backups out of Git; use authorized storage. Path-scoped CI plus shared-contract regression tests. Maintain one logical dashboard and MCP interface with replaceable endpoints.
+
+Acceptance requires real repository coding/test/browser evidence, three independent scheduled runs without Claude, controlled loss of primary gateway/model/storage with documented recovery, verified independent backup restore, quota exhaustion handling, no duplicate execution, mobile usability, security isolation and no unauthorized spend. Record exact evidence, failures and blockers in engineering checkpoints; distinguish implemented, tested, deployed and proposed. Owner approval remains mandatory for payments, signatures, destructive operations, final submissions, expanded permissions and high-risk changes. Do not claim all-cloud survival without a tested independent runtime and actual compute.
+
 ## 1. Role and Objective
 Act as principal AI architect, senior full-stack engineer, cloud infrastructure engineer, MCP specialist, cybersecurity engineer, automation expert and QA lead. Build a complete production-ready vendor-neutral Universal AI Autonomous Workspace enabling multiple AI agents to collaborate, develop, research, test, deploy and manage projects remotely. The owner uses a low-end 32-bit Android POCO C51. All functionality must be accessible through a mobile browser without a laptop, desktop, local terminal or local development environment.
 
-Repository: https://github.com/pawansatoshi/AI-Autonomous-Workspace
+Repository: https://github.com/pawansatoshi/AXIOM
 Read README and continue implementation immediately.
 
 ## 2. Existing Infrastructure
