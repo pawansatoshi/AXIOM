@@ -3,6 +3,8 @@
 const root = document.getElementById('app');
 let csrf = '';
 let lang = localStorage.lang || (navigator.language.startsWith('hi') ? 'hi' : 'en');
+let theme = localStorage.theme || '';
+if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme;
 const t = (en) => (lang === 'hi' && HI[en]) || en;
 /** Builds elements. Text always goes in as text, never as HTML. */
 function h(tag, attrs, ...kids) {
@@ -22,12 +24,16 @@ function responseMarkup(raw) {
   const parts=String(raw).split(/\x60\x60\x60/);
   parts.forEach((part,i)=>{
     if(i%2){const n=part.indexOf('\n'),lang=n<0?'':part.slice(0,n),code=n<0?part:part.slice(n+1);out.append(h('div',{class:'code-panel'},h('div',{class:'code-bar'},h('span',{},lang||'Code'),act('Copy code',async b=>{await navigator.clipboard.writeText(code);b.textContent='Copied';})),h('pre',{},h('code',{},code))));return;}
-    let list=null;
+    let list=null, tableRows=null;
+    const flushTable=()=>{if(!tableRows||!tableRows.length)return;const head=tableRows[0];const bodyRows=tableRows.slice(1).filter(r=>!r.every(c=>/^:?-+:?$/.test(c.trim())));out.append(h('div',{class:'md-table-wrap'},h('table',{class:'md-table'},h('thead',{},h('tr',{},...head.map(c=>h('th',{},...inline(c.trim()))))),h('tbody',{},...bodyRows.map(r=>h('tr',{},...r.map(c=>h('td',{},...inline(c.trim())))))))));tableRows=null;};
     for(const line of part.split('\n')){
+      if(/^\s*\|.+\|\s*$/.test(line)){list=null;const cells=line.trim().replace(/^\|/,'').replace(/\|$/,'').split('|');if(!tableRows)tableRows=[];tableRows.push(cells);continue;}
+      flushTable();
       const m=line.match(/^(#{1,6})\s+(.*)$/),li=line.match(/^\s*[-*]\s+(.*)$/);
       if(li){if(!list){list=h('ul',{});out.append(list);}list.append(h('li',{},...inline(li[1])));continue;}
       list=null;if(m)out.append(h('h'+Math.min(4,m[1].length+1),{},...inline(m[2])));else if(line.trim())out.append(h('p',{},...inline(line)));
     }
+    flushTable();
   });return out;
 }
 function localAnswer(q){
@@ -161,6 +167,7 @@ const PAGES = {
       card(h('h2',{},'Registered engines'), ...registry.entries.map(e=>h('div',{class:'item'},h('div',{},h('b',{},e.name),h('p',{},e.kind+' · '+e.status+' · disabled'),h('p',{class:'soft'},e.target)),careful('Remove',async()=>{await api('/api/owner/engines',{remove:e.id});refresh();}))),!registry.entries.length&&empty('No custom engines registered.'))];
   },
   async home() {
+    if (!overview || !overview.engine) return unifiedChatPage();
     const chat = h('div',{'aria-live':'polite',class:'conversation'});
     const question = h('textarea',{rows:1,placeholder:'Ask anything…','aria-label':'Chat message',style:'width:100%;font-size:16px'});
     const welcome=h('div',{class:'chat-welcome'},h('h1',{},'How can I help you?'),h('p',{class:'soft'},'Research. Create. Build. Solve.')); chat.append(welcome);
@@ -435,43 +442,295 @@ const PAGES = {
   },
   async log() { const r = await tool('log_read', { limit: 200 }); return [back('more', t('More')), h('h1', {}, t('Activity log')), logList(r.entries.map((e) => [e.ts, e.actor, e.action + ' ' + e.target, e.outcome, e.detail])), !r.entries.length && empty(t('Nothing today.'))]; },
   async security() { const r = await api('/api/owner/audit'); return [back('more', t('More')), h('h1', {}, t('Security log')), logList(r.entries.map((e) => [e.ts, e.actor, e.action + ' ' + e.target, e.outcome, e.detail]))]; },
+  search() { return unifiedSearchPage(); },
+  brain() { return unifiedBrainPage(); },
+  system() { return unifiedSystemPage(); },
 };
 const logList = (rows) => h('ul', { class: 'list' }, rows.map(([ts, who, what, outcome, detail]) => h('li', { class: 'item' }, h('div', {}, h('b', {}, what), h('p', { class: 'soft' }, when(ts) + ' · ' + who + ' · ' + outcome), detail && h('p', { class: 'text soft' }, detail)))));
 
-const ICONS = { home: 'M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z', tasks: 'M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2', team: 'M12 8a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM12 8v4M5 16v-4h14v4M5 21a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM19 21a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z', approvals: 'M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6zM9 12l2 2 4-4', projects: 'M3 7a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z', more: 'M5 12h.01M12 12h.01M19 12h.01' };
+let activeWsChatId = null;
+async function unifiedChatPage() {
+  const list = await api('/api/workspace/chats');
+  let chats = list.conversations || [];
+  if (!chats.length) {
+    const c = await api('/api/workspace/chats', { title: 'Main workspace chat', mode: 'quick' });
+    chats = [c];
+  }
+  if (!activeWsChatId || !chats.some((c) => c.id === activeWsChatId)) activeWsChatId = chats[0].id;
+  let full = await api('/api/workspace/chats/' + activeWsChatId);
+  let msgs = full.messages || [];
+  let mode = full.mode || 'quick';
+
+  const chipRow = h('div', { class: 'chip-row' });
+  const msgBox = h('div', { class: 'conversation', role: 'log', 'aria-live': 'polite' });
+  const renderMsgs = () => {
+    chipRow.hidden = msgs.length > 0;
+    if (!msgs.length) {
+      msgBox.replaceChildren(
+        h('div', { class: 'chat-welcome' },
+          h('h1', {}, 'AXIOM'),
+          h('p', { class: 'soft' }, t('Research. Create. Build. Solve.'))),
+      );
+      return;
+    }
+    msgBox.replaceChildren(...msgs.map((m) => m.role === 'user'
+      ? h('div', { class: 'chat-bubble' }, m.content)
+      : h('div', { class: 'chat-reply' },
+          h('p', { class: 'fine' }, 'AXIOM · ' + m.source),
+          responseMarkup(m.content),
+          h('div', { class: 'row' }, act(t('Copy'), async (b) => { await navigator.clipboard.writeText(m.content); b.textContent = t('Copied'); }, 'quiet')))));
+    msgBox.scrollTop = msgBox.scrollHeight;
+  };
+  renderMsgs();
+
+  const drawer = h('dialog', { class: 'chat-settings' });
+  const drawDrawer = () => {
+    drawer.replaceChildren(
+      h('h2', {}, t('Conversations')),
+      act('+ ' + t('New chat'), async () => {
+        const c = await api('/api/workspace/chats', { title: 'New chat', mode });
+        chats.unshift(c);
+        activeWsChatId = c.id;
+        msgs = [];
+        renderMsgs();
+        drawer.close();
+      }),
+      h('ul', { class: 'list' }, chats.map((c) => h('li', { class: 'item' },
+        act(c.title, async () => {
+          activeWsChatId = c.id;
+          full = await api('/api/workspace/chats/' + c.id);
+          msgs = full.messages || [];
+          renderMsgs();
+          drawer.close();
+        }, 'quiet'),
+        careful(t('Delete'), async () => {
+          await api('/api/workspace/chats/' + c.id + '/delete', {});
+          chats = chats.filter((x) => x.id !== c.id);
+          if (activeWsChatId === c.id) activeWsChatId = null;
+          drawer.close();
+          refresh();
+        })))),
+      act(t('Close'), async () => drawer.close(), 'quiet'),
+    );
+  };
+
+  const qIn = h('textarea', {
+    rows: 1,
+    id: 'axiom-chat-input',
+    'aria-label': t('Ask AXIOM'),
+    placeholder: t('Ask AXIOM…'),
+  });
+  qIn.addEventListener('input', () => { qIn.style.height = 'auto'; qIn.style.height = Math.min(qIn.scrollHeight, 120) + 'px'; });
+  const errEl = h('p', { class: 'err', role: 'alert' });
+
+  const submit = async (text) => {
+    const clean = String(text || '').trim();
+    if (!clean) return;
+    errEl.textContent = '';
+    try {
+      const r = await api('/api/workspace/chats/' + activeWsChatId + '/messages', { content: clean });
+      if (r.user) msgs.push(r.user);
+      if (r.assistant) msgs.push(r.assistant);
+      const cur = chats.find((c) => c.id === activeWsChatId);
+      if (cur && cur.title === 'New chat') cur.title = clean.split('\n')[0].slice(0, 80);
+      qIn.value = '';
+      qIn.style.height = 'auto';
+      renderMsgs();
+    } catch (e) { errEl.textContent = e.message; }
+  };
+
+  const modeBar = h('div', { class: 'mode-bar', role: 'group', 'aria-label': t('Mode') },
+    ['quick', 'research', 'coding', 'team'].map((m) => {
+      const b = h('button', { type: 'button', class: 'quiet', 'aria-pressed': String(mode === m), onclick: () => { mode = m; for (const x of modeBar.querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b)); } }, m[0].toUpperCase() + m.slice(1));
+      return b;
+    }));
+
+  const chips = [
+    'frac: 1/3 + 1/6',
+    'solve: 1x^2 - 5x + 6 = 0',
+    'deriv: x^2 + 3x at x=2',
+    'molar mass: H2O',
+    '400 ka 25%',
+    'cron: 23 */3 * * *',
+  ];
+
+  chipRow.replaceChildren(...chips.map((c) => h('button', { type: 'button', class: 'quiet', onclick: () => submit(c) }, c)));
+
+  return [
+    h('section', { class: 'chat-shell' },
+      h('header', { class: 'chat-header' },
+        act('☰', async () => { drawDrawer(); drawer.showModal(); }, 'quiet'),
+        h('b', {}, 'AXIOM'),
+        h('a', { href: '#search', class: 'button quiet' }, t('Search')),
+        act(t('New chat'), async () => {
+          const c = await api('/api/workspace/chats', { title: 'New chat', mode });
+          chats.unshift(c);
+          activeWsChatId = c.id;
+          msgs = [];
+          renderMsgs();
+        }, 'quiet')),
+      modeBar,
+      msgBox,
+      chipRow,
+      drawer,
+      errEl,
+      h('form', { class: 'composer', onsubmit: (ev) => { ev.preventDefault(); submit(qIn.value); } },
+        h('div', { class: 'chat-input-row' }, qIn, h('button', { type: 'submit', 'aria-label': t('Send') }, '↑')),
+        h('div', { class: 'chat-footer' },
+          h('span', {}, t('Durable D1 + FTS5 · Zero-cost local engine')),
+          h('a', { href: '#system' }, t('System'))))),
+  ];
+}
+
+function unifiedSearchPage() {
+  const qIn = h('input', { type: 'search', id: 'axiom-search-q', placeholder: t('Search all chats (exact phrase with "quotes")') });
+  const fromIn = h('input', { type: 'text', id: 'axiom-search-from', placeholder: 'From UTC date (YYYY-MM-DD)' });
+  const out = h('div', {});
+  const form = h('form', {
+    onsubmit: async (ev) => {
+      ev.preventDefault();
+      const params = new URLSearchParams({ q: qIn.value });
+      if (fromIn.value.trim()) params.set('from', fromIn.value.trim());
+      try {
+        const r = await api('/api/workspace/search?' + params.toString());
+        const cov = r.coverage || {};
+        const meta = h('p', { class: 'soft' }, 'Coverage: ' + (cov.total_conversations || 0) + ' chats, ' + (cov.total_messages || 0) + ' messages · ' + (cov.returned || 0) + ' matches (' + (cov.exhaustive ? 'exhaustive' : 'top results') + ')');
+        if (!r.results || !r.results.length) { out.replaceChildren(meta, empty(t('No matching messages found.'))); return; }
+        out.replaceChildren(meta, h('ul', { class: 'list' }, r.results.map((item) => h('li', {},
+          h('a', { href: '#home', onclick: (ev2) => { ev2.preventDefault(); activeWsChatId = item.conversation_id; location.hash = 'home'; route(); } },
+            h('b', {}, item.title), h('span', { class: 'soft' }, item.excerpt), h('span', { class: 'badge' }, new Date(item.created_at).toLocaleDateString()))))));
+      } catch (e) { out.replaceChildren(h('p', { class: 'err' }, e.message)); }
+    },
+  }, field(t('Global full-text search (FTS5)'), qIn), field(t('From date (optional)'), fromIn), h('button', { type: 'submit' }, t('Search')));
+  return [h('h1', {}, t('Search')), card(form, out)];
+}
+
+async function unifiedBrainPage() {
+  const [memData, lsnData, provData] = await Promise.all([api('/api/workspace/memories'), api('/api/workspace/lessons'), api('/api/workspace/providers')]);
+  const keyIn = h('input', { type: 'text', placeholder: 'e.g. device_target' });
+  const valIn = h('input', { type: 'text', placeholder: 'e.g. POCO C51 mobile-first' });
+  const memErr = h('p', { class: 'err', role: 'alert' });
+  const memList = h('ul', { class: 'list' });
+  const drawMem = (rows) => {
+    memList.replaceChildren(...(rows.length ? rows.map((m) => h('li', { class: 'item' }, h('div', {}, h('b', {}, m.key + ' (v' + m.version + ')'), h('p', { class: 'soft' }, m.value)), act(t('Delete'), async () => { await api('/api/workspace/memories/delete', { key: m.key }); drawMem((await api('/api/workspace/memories')).memories || []); }, 'quiet'))) : [h('li', {}, empty(t('No saved memory entries yet.')))]));
+  };
+  drawMem(memData.memories || []);
+
+  const routeOut = h('pre', { class: 'code' }, 'Test zero-cost privacy & engineering-scope failover routing.');
+  const lsnTitle = h('input', { type: 'text', placeholder: 'Defect summary' });
+  const lsnCause = h('input', { type: 'text', placeholder: 'Root cause' });
+  const lsnFix = h('input', { type: 'text', placeholder: 'Verified fix' });
+  const lsnList = h('ul', { class: 'list' });
+  const drawLsn = (rows) => {
+    lsnList.replaceChildren(...(rows.length ? rows.map((l) => h('li', { class: 'item' }, h('div', {}, h('b', {}, l.title), h('p', { class: 'soft' }, l.root_cause + ' — ' + l.fix)))) : [h('li', {}, empty(t('No mistake-journal lessons yet.')))]));
+  };
+  drawLsn(lsnData.lessons || []);
+
+  return [
+    h('h1', {}, t('Brain')),
+    card(h('h2', {}, t('Explicit memory (secret-filtered)')),
+      h('form', { onsubmit: async (ev) => { ev.preventDefault(); memErr.textContent = ''; try { await api('/api/workspace/memories', { key: keyIn.value, value: valIn.value }); keyIn.value = ''; valIn.value = ''; drawMem((await api('/api/workspace/memories')).memories || []); } catch (e) { memErr.textContent = e.message; } } },
+        field(t('Key'), keyIn), field(t('Value'), valIn), memErr, h('button', { type: 'submit' }, t('Save'))),
+      memList),
+    card(h('h2', {}, t('Zero-cost provider router')),
+      ...(provData.providers || []).map((p) => fact(p.label, (p.available ? 'Ready' : 'Optional/Unset') + ' · ' + p.privacy)),
+      h('div', { class: 'row' },
+        act('Route math (local)', async () => { routeOut.textContent = JSON.stringify(await api('/api/workspace/providers/route', { task_kind: 'deterministic', privacy: 'confidential' }), null, 2); }, 'quiet'),
+        act('Route coding (engineering)', async () => { routeOut.textContent = JSON.stringify(await api('/api/workspace/providers/route', { task_kind: 'coding', privacy: 'confidential', engineering_scope: true }), null, 2); }, 'quiet')),
+      routeOut),
+    card(h('h2', {}, t('Mistake journal')),
+      h('form', { onsubmit: async (ev) => { ev.preventDefault(); try { await api('/api/workspace/lessons', { title: lsnTitle.value, root_cause: lsnCause.value, fix: lsnFix.value, verified: true }); lsnTitle.value = ''; lsnCause.value = ''; lsnFix.value = ''; drawLsn((await api('/api/workspace/lessons')).lessons || []); } catch (e) { routeOut.textContent = e.message; } } },
+        field(t('Title'), lsnTitle), field(t('Root cause'), lsnCause), field(t('Fix'), lsnFix), h('button', { type: 'submit' }, t('Log lesson'))),
+      lsnList),
+  ];
+}
+
+function unifiedSystemPage() {
+  const benchOut = h('pre', { class: 'code' }, 'Run the fixed 18-case holdout suite to measure real local accuracy.');
+  const themeSel = select([['', 'System default'], ['light', 'Light'], ['dark', 'Dark']], {
+    onchange: () => { theme = themeSel.value; localStorage.theme = theme; if (theme) document.documentElement.dataset.theme = theme; else delete document.documentElement.dataset.theme; },
+  });
+  themeSel.value = theme;
+  const langSel = select([['en', 'English'], ['hi', 'हिन्दी']], {
+    onchange: () => { lang = langSel.value; localStorage.lang = lang; body = null; route(); },
+  });
+  langSel.value = lang;
+  const mcpOut = h('pre', { class: 'code' }, 'Optional: check read-only production MCP status if configured.');
+
+  return [
+    h('h1', {}, t('System')),
+    card(h('h2', {}, t('Holdout benchmark')),
+      act(t('Run holdout benchmark'), async () => {
+        const b = await api('/api/workspace/benchmark', {});
+        benchOut.textContent = 'Suite: ' + b.suite + '\nPassed: ' + b.passed + '/' + b.total + ' (' + Math.round(b.accuracy * 100) + '%)\nDuration: ' + b.duration_ms + ' ms\nFailed: ' + b.failed;
+      }),
+      benchOut),
+    card(h('h2', {}, t('Appearance & language')), field(t('Theme'), themeSel), field(t('Language'), langSel)),
+    card(h('h2', {}, t('Gateway status')),
+      fact('Version', (overview && overview.version) || '1.0.0'),
+      fact('Apps Script engine', overview && overview.engine ? 'Connected' : 'Standalone mode (optional)'),
+      fact('Cloudflare Workers AI', 'Optional (never mandatory)'),
+      fact('MCP URL', (overview && overview.mcp_url) || ''),
+      act('Check dev MCP status', async () => {
+        const r = await fetch('/__dev/mcp/status', { credentials: 'same-origin' });
+        mcpOut.textContent = r.ok ? JSON.stringify(await r.json(), null, 2) : 'Standalone gateway (HTTP ' + r.status + ')';
+      }, 'quiet'),
+      mcpOut),
+    !(overview && overview.engine) && h('details', { class: 'card' },
+      h('summary', {}, 'Connect or pair Google Apps Script engine (optional — not required for existing production)'),
+      h('div', {}, ...engineSetup())),
+    card(act(t('Sign out'), async () => { await api('/api/auth/logout', {}); location.replace('/'); }, 'quiet')),
+  ];
+}
+
+const ICONS = {
+  home: 'M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z',
+  tasks: 'M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2',
+  team: 'M12 8a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM12 8v4M5 16v-4h14v4M5 21a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM19 21a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
+  approvals: 'M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6zM9 12l2 2 4-4',
+  projects: 'M3 7a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z',
+  more: 'M5 12h.01M12 12h.01M19 12h.01',
+  search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zm5 12l4 4',
+  brain: 'M12 4a4 4 0 0 0-4 4v8a4 4 0 0 0 8 0V8a4 4 0 0 0-4-4zm-6 8h12',
+  system: 'M12 3v3m0 12v3M4.9 4.9l2.1 2.1m10 10l2.1 2.1M3 12h3m12 0h3',
+};
 function icon(k) {
   const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path');
-  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', ICONS[k]); s.append(p);
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', ICONS[k] || ICONS.more); s.append(p);
   return s;
 }
 let body = null, visit = 0;
 function frame() {
   document.documentElement.lang = lang;
   body = h('div', { id: 'page', 'aria-live': 'polite' });
-  show(body, h('nav', {}, [['home', 'Home'], ['tasks', 'Tasks'], ['team', 'Team'], ['approvals', 'Approvals'], ['projects', 'Projects'], ['more', 'More']].map(([k, n]) => h('a', { href: '#' + k, 'data-k': k }, icon(k), h('span', {}, t(n))))));
+  const navItems = overview && overview.engine
+    ? [['home', 'Home'], ['tasks', 'Tasks'], ['team', 'Team'], ['approvals', 'Approvals'], ['projects', 'Projects'], ['more', 'More']]
+    : [['home', 'Chat'], ['search', 'Search'], ['brain', 'Brain'], ['system', 'System']];
+  show(body, h('nav', { 'aria-label': 'Workspace navigation' }, navItems.map(([k, n]) => h('a', { href: '#' + k, 'data-k': k }, icon(k), h('span', {}, t(n))))));
 }
 async function route() {
   if (!body || !body.isConnected) frame();
   const mine = ++visit;
   const [name, ...rest] = (location.hash.slice(1) || 'home').split('/').map(decodeURIComponent);
   const key = Object.hasOwn(PAGES, name) ? name : 'home';
-  const tab = { task: 'tasks', schedules: 'tasks', repo: 'projects', project: 'projects' }[key] || (['home', 'tasks', 'team', 'approvals', 'projects'].includes(key) ? key : 'more');
+  const tab = overview && overview.engine
+    ? ({ task: 'tasks', schedules: 'tasks', repo: 'projects', project: 'projects' }[key] || (['home', 'tasks', 'team', 'approvals', 'projects'].includes(key) ? key : 'more'))
+    : (['home', 'search', 'brain', 'system'].includes(key) ? key : 'home');
   for (const a of root.querySelectorAll('nav a')) if (a.dataset.k === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   body.classList.add('busy');
-  if (!body.firstChild) body.append(h('p', { class: 'soft' }, t('Loading from Google…')));
+  if (!body.firstChild) body.append(h('p', { class: 'soft' }, t('Loading…')));
   let kids;
   try { kids = await PAGES[key](...rest.filter(Boolean)); } catch (e) {
     if (e.code === 'login_required' || e.code === 'unauthorized') { body = null; return start(); }
-    kids = [h('h1', {}, t('This did not load')), h('p', { class: 'err' }, e.message), act(t('Try again'), refresh), h('p', {}, h('a', { href: '#reconnect' }, t('Reconnect Google')))];
+    kids = [h('h1', {}, t('This did not load')), h('p', { class: 'err' }, e.message), act(t('Try again'), refresh), overview && overview.engine && h('p', {}, h('a', { href: '#reconnect' }, t('Reconnect Google')))];
   }
-  // A slower answer for a page the owner already left is dropped.
   if (mine !== visit) return;
   body.classList.remove('busy');
   body.classList.toggle('home', key === 'home');
   body.replaceChildren(...kids.flat(2).filter(Boolean));
-  if (key === 'tasks') body.querySelector('select').value = rest[0] || '';
+  if (key === 'tasks') { const sel = body.querySelector('select'); if (sel) sel.value = rest[0] || ''; }
 }
-window.addEventListener('hashchange', () => { if (body && overview && overview.engine) { window.scrollTo(0, 0); route(); } });
+window.addEventListener('hashchange', () => { if (body && overview) { window.scrollTo(0, 0); route(); } });
 
 function engineSetup() {
   const again = !!(overview && overview.engine);
@@ -504,7 +763,6 @@ async function start() {
     if (!s.claimed) return show(h('h1', {}, 'AI Workspace'), h('p', {}, t('This workspace waits for its owner. Open the setup link you received.')));
     if (!s.signed_in) return passForm(s);
     overview = await api('/api/owner/overview');
-    if (!overview.engine) return show(engineSetup());
     route();
   } catch (e) { show(h('h1', {}, 'AI Workspace'), h('p', { class: 'err' }, e.message), act(t('Try again'), start)); }
 }

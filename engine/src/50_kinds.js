@@ -1,12 +1,8 @@
-// Deterministic, private arithmetic on Apps Script. No eval, network or model calls.
+// Deterministic, private computation on Apps Script powered by shared/intel.js. No eval, network or model calls.
 function localTaskAnswer(prompt) {
-  const m = String(prompt).trim().match(/^(-?\d{1,12}(?:\.\d{1,8})?)\s*([+*/-])\s*(-?\d{1,12}(?:\.\d{1,8})?)\s*\??$/);
-  if (!m) return null;
-  const a = Number(m[1]), b = Number(m[3]);
-  if (m[2] === '/' && b === 0) return 'Division by zero is undefined.';
-  const n = m[2] === '+' ? a+b : m[2] === '-' ? a-b : m[2] === '*' ? a*b : a/b;
-  if (!Number.isFinite(n) || Math.abs(n) > Number.MAX_SAFE_INTEGER) return null;
-  return String(n);
+  const res = runLocalIntel(prompt);
+  if (res.kind === 'requires_provider') return null;
+  return res.answer;
 }
 // What the engine can run by itself.
 /** The background agent acts with the rights of whoever created the task, and never as the owner. */
@@ -82,7 +78,7 @@ function runAgent(st, o, ctx) {
     st.messages = compact(st.messages);
     const left = o.limit - st.step;
     const hint = left > 3 ? [] : [{ role: 'user', content: left === 1 ? 'This is your last step. Answer now with {"done":true,...} and say what is finished and what is not.' : 'You have ' + left + ' steps left. Save your work and finish.' }];
-    const ans = askAI([system].concat(st.messages, hint), { tier: o.tier || 'large', maxTokens: 4000, json: true });
+    const ans = askAI([system].concat(st.messages, hint), { tier: o.tier || 'large', maxTokens: 4000, json: true, engineering_scope: o.engineering_scope === true, allow_engineering_fallback: o.allow_engineering_fallback === true });
     const act = firstJson(ans.text);
     st.step++;
     st.model = ans.model;
@@ -182,7 +178,7 @@ const KINDS = {
       ctx.save('Read-only preflight complete; AI reasoning may resume when available', st);
     }
     // ctx.save keeps the whole state, so a crash repeats at most one step.
-    const act = runAgent(st, { system: agentPrompt(ctx.task) + '\n' + lessonsText(ctx.task.project), tier: input.tier, tools: AGENT_TOOLS.filter((n) => !input.tools || input.tools.includes(n)), limit: MAX_STEPS, save: (summary) => { ctx.save(summary, st); } }, ctx);
+    const act = runAgent(st, { system: agentPrompt(ctx.task) + '\n' + lessonsText(ctx.task.project), tier: input.tier, engineering_scope: input.engineering_scope === true, allow_engineering_fallback: input.allow_engineering_fallback === true, tools: AGENT_TOOLS.filter((n) => !input.tools || input.tools.includes(n)), limit: MAX_STEPS, save: (summary) => { ctx.save(summary, st); } }, ctx);
     const summary = redact(clip(act.summary || 'Done', 8000));
     ctx.save('Finished: ' + summary, st);
     return summary;

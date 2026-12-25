@@ -11,7 +11,6 @@ import { providerStatuses, selectProvider } from './dev/provider-router.mjs';
 
 const root = new URL('.', import.meta.url);
 const scriptUrl = new URL('./dist/gateway.js', root);
-const devWorkspaceJs = readFileSync(new URL('./dev/workspace.js', root), 'utf8');
 const DEV_OWNER_ID = 'owner';
 const prodMcp = createProdMcpAdapter({
   url: process.env.AXIOM_PROD_MCP_URL,
@@ -87,7 +86,7 @@ const existingSettings = await db
   .first();
 
 if (!existingSettings) {
-  const migrationSql = ['0001_init', '0002_providers']
+  const migrationSql = ['0001_init', '0002_providers', '0003_workspace']
     .map((name) =>
       readFileSync(new URL(`./gateway/migrations/${name}.sql`, root), 'utf8'),
     )
@@ -426,22 +425,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // Isolated dev workspace script (only executes meaningful UI when signed in without
-    // a locally paired Apps Script engine).
-    if (pathname === '/__dev/workspace.js') {
-      if (method !== 'GET' && method !== 'HEAD') {
-        return sendJson(res, 405, { ok: false, error: 'method_not_allowed' });
-      }
-      const body = method === 'HEAD' ? Buffer.alloc(0) : Buffer.from(devWorkspaceJs, 'utf8');
-      res.statusCode = 200;
-      res.setHeader('content-type', 'text/javascript; charset=utf-8');
-      res.setHeader('cache-control', 'no-store');
-      res.setHeader('x-content-type-options', 'nosniff');
-      res.setHeader('content-length', String(body.length));
-      res.end(body);
-      return;
-    }
-
+    // Isolated dev MCP and intel endpoints remain available; UI is now served directly by the real AXIOM app.
     if (pathname === '/__dev/intel') {
       if (method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method_not_allowed' });
       const contentType = firstHeader(req.headers['content-type']).toLowerCase();
@@ -735,16 +719,10 @@ const server = http.createServer(async (req, res) => {
       devBootstrapEnabled &&
       method === 'GET' &&
       (pathname === '/' || pathname === '/setup');
-    const injectWorkspace =
-      claimed &&
-      method === 'GET' &&
-      pathname === '/';
 
     const scriptToInject = injectSetup
       ? '<script src="/__dev/setup.js"></script>'
-      : injectWorkspace
-        ? '<script src="/__dev/workspace.js"></script>'
-        : '';
+      : '';
 
     await sendWorkerResponse(
       res,

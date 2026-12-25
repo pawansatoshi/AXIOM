@@ -75,7 +75,30 @@ function ensureSchedules(s) {
     s.schedules[id] = { kind, title, input: {}, project: null, every, enabled: true, last: null, next: id === 'daily-report' ? (morning > now() ? morning : morning + 864e5) : now() };
   });
 }
+/** Idempotent versioned migration for legacy tasks and recurring schedules. Never replays completed side effects. */
+function migrateLegacyState(s) {
+  if (!s.schema_version || s.schema_version < 2) {
+    Object.values(s.tasks || {}).forEach((t) => {
+      if (!t || typeof t !== 'object') return;
+      if (typeof t.priority !== 'number') t.priority = 0;
+      if (typeof t.attempts !== 'number') t.attempts = 0;
+      if (typeof t.max !== 'number') t.max = 4;
+      if (typeof t.seq !== 'number') t.seq = 0;
+      if (typeof t.after !== 'number') t.after = t.updated || now();
+      if (!t.migrated_v) t.migrated_v = 2;
+    });
+    Object.values(s.schedules || {}).forEach((c) => {
+      if (!c || typeof c !== 'object') return;
+      if (typeof c.enabled !== 'boolean') c.enabled = true;
+      if (typeof c.every !== 'number' || c.every < 1) c.every = 60;
+      if (!c.migrated_v) c.migrated_v = 2;
+    });
+    s.schema_version = 2;
+    s.migrated_at = iso();
+  }
+}
 function runSchedules(s) {
+  migrateLegacyState(s);
   ensureSchedules(s);
   upgradeProjects(s);
   for (const id of Object.keys(s.schedules)) {

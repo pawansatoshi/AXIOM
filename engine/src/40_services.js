@@ -232,18 +232,27 @@ function promptPrivacy(asked, project) {
   return p.public_ai ? 'public' : 'confidential';
 }
 
-/** Tries each free provider in order. When none is left, pauses until the first quota returns. Only opt.privacy 'public' may reach a provider that is not approved for confidential prompts. */
+/** Fail-closed guard for owner-authorized engineering-scope fallback (excludes credentials, private keys, bank/tax/personal records). */
+function classifyEngineeringScope(messages) {
+  const joined = (messages || []).map((m) => String((m && m.content) || '')).join('\n');
+  const blocked = /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:password|passwd|secret[_-]?key|api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|bearer\s+[A-Za-z0-9._-]{16,})\s*[:=]?|\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_\w{16,}|sk-[A-Za-z0-9_-]{16,}|gsk_\w{16,}|AIza[A-Za-z0-9_-]{20,}|uaw_[A-Za-z0-9_-]{16,}|ya29\.[\w.-]{20,})\b|\b(?:aadhaar|pan\s+card|passport\s+number|bank\s+account|ifsc|routing\s+number|tax\s+return|itr-\d|salary\s+slip|ssn|credit\s+card|cvv)\b/i;
+  return !blocked.test(joined);
+}
+
+/** Tries each free provider in order. When none is left, pauses until the first quota returns. Only opt.privacy 'public' (or explicitly verified engineering_scope) may reach a provider that is not approved for general confidential prompts. */
 function askAI(messages, opt) {
   opt = opt || {};
   const tier = opt.tier || 'small';
   const messagesSafe = messages.map((m) => ({ role: m.role, content: redact(m.content) }));
-  const cacheKey = opt.cache && 'ai:' + sha256(tier + ':' + (opt.privacy || 'confidential') + ':' + (opt.onlyProvider || 'auto') + JSON.stringify(messagesSafe));
+  const engFallbackAllowed = opt.engineering_scope === true && opt.allow_engineering_fallback === true && classifyEngineeringScope(messagesSafe);
+  const scopeTag = opt.privacy === 'public' ? 'public' : engFallbackAllowed ? 'engineering' : 'confidential';
+  const cacheKey = opt.cache && 'ai:' + sha256(tier + ':' + scopeTag + ':' + (opt.onlyProvider || 'auto') + JSON.stringify(messagesSafe));
   const cache = CacheService.getScriptCache();
   const hit = cacheKey && cache.get(cacheKey);
   if (hit) return Object.assign(JSON.parse(hit), { cached: true, tokens: 0 });
   const errors = [];
   let empty = false;
-  const ids = Object.keys(PROVIDERS).filter((id) => (!opt.onlyProvider || id === opt.onlyProvider) && (opt.privacy === 'public' || PROVIDERS[id].confidential));
+  const ids = Object.keys(PROVIDERS).filter((id) => (!opt.onlyProvider || id === opt.onlyProvider) && (opt.privacy === 'public' || engFallbackAllowed || PROVIDERS[id].confidential));
   const states = (() => { const s = readState(); return ids.sort((a, b) => PROVIDERS[a].rank - PROVIDERS[b].rank).map((id) => providerState(s, id)); })();
   for (const p of states.filter((x) => x.available)) {
     // Count the request before sending it, so parallel runs cannot overshoot the cap.

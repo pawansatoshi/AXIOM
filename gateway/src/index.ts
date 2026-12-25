@@ -13,6 +13,7 @@ import { adapter, openapi } from "./openapi";
 import { aiUsage } from "./ai";
 import { page } from "./html";
 import { asset } from "./ui";
+import { workspaceRoutes } from "./workspace";
 
 const SECURE = { "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "strict-transport-security": "max-age=31536000", "x-frame-options": "DENY", "permissions-policy": "camera=(), microphone=(), geolocation=()" };
 
@@ -58,6 +59,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     return mcp(env, req, who);
   }
   if (p.startsWith("/api/auth/")) return authRoutes(req, env, p, ip);
+  if (p.startsWith("/api/workspace/")) { await requireSession(env, req); return workspaceRoutes(req, env, p, url, "owner"); }
   if (p.startsWith("/api/owner/")) { await requireSession(env, req); return ownerRoutes(req, env, p, url); }
   if (p.startsWith("/api/v1/") || p === "/openapi.json") return apiRoutes(req, env, p, url);
   if (req.method === "GET" || req.method === "HEAD") { const a = asset(p, req, p === "/" ? await proofTag(env) : ""); if (a) return a; }

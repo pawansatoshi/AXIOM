@@ -3,25 +3,7 @@
 // files of the default branch. Those files reach that branch only through a pull request the owner agreed to, so
 // this can start nothing the owner has not already allowed to run on a schedule.
 const HOME_REPO = 'pawansatoshi/AXIOM';
-function parseCronField(field, min, max, isWeekday) {
-  if (!field) return null;
-  const parts = field.split(',');
-  const ranges = [];
-  for (let p = 0; p < parts.length; p++) {
-    const part = parts[p];
-    if (!part) return null;
-    const m = /^(?:\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(part);
-    if (!m) return null;
-    const step = m[3] === undefined ? 1 : Number(m[3]);
-    if (!Number.isInteger(step) || step < 1) return null;
-    const upper = isWeekday ? 7 : max;
-    const from = m[1] === undefined ? min : Number(m[1]);
-    const to = m[2] !== undefined ? Number(m[2]) : m[1] === undefined || m[3] !== undefined ? upper : from;
-    if (!Number.isInteger(from) || !Number.isInteger(to) || from < min || to > upper || from > to) return null;
-    ranges.push([from, to, step]);
-  }
-  return ranges;
-}
+// parseCronField is provided by shared/intel.js (bundled ahead of engine/src).
 /** True when a five-field cron expression names this minute (UTC). Understands *, lists, ranges and steps. */
 function cronMatches(cron, ms) {
   if (typeof cron !== 'string') return false;

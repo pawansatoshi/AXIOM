@@ -56,16 +56,23 @@ function setup(config, url) {
   flushLog();
 }
 function ensureTrigger() {
-  const mine = ScriptApp.getProjectTriggers().filter((t) => t.getHandlerFunction() === 'onSchedule');
-  // Migrate existing five-minute triggers once; create first so failure preserves the old schedule.
-  if (!mine.length || props().getProperty('scheduler:interval') !== '1') {
-    ScriptApp.newTrigger('onSchedule').timeBased().everyMinutes(1).create();
-    mine.forEach((t) => ScriptApp.deleteTrigger(t));
-    props().setProperty('scheduler:interval', '1');
-  } else {
-    mine.slice(1).forEach((t) => ScriptApp.deleteTrigger(t));
-  }
-  return mine.length > 0;
+  return withLock(() => {
+    const mine = ScriptApp.getProjectTriggers().filter((t) => t.getHandlerFunction() === 'onSchedule');
+    const p = props();
+    // Migrate existing five-minute triggers once; create first so failure preserves the old schedule.
+    if (!mine.length || p.getProperty('scheduler:interval') !== '1') {
+      const created = ScriptApp.newTrigger('onSchedule').timeBased().everyMinutes(1).create();
+      if (created) {
+        mine.forEach((t) => { attempt(() => ScriptApp.deleteTrigger(t)); });
+        p.setProperty('scheduler:interval', '1');
+        p.setProperty('scheduler:reconciled_at', iso());
+      }
+    } else if (mine.length > 1) {
+      mine.slice(1).forEach((t) => { attempt(() => ScriptApp.deleteTrigger(t)); });
+      p.setProperty('scheduler:reconciled_at', iso());
+    }
+    return mine.length > 0;
+  });
 }
 
 /** Signed request from the gateway: { ts, nonce, sig, body } where body is a JSON string. */

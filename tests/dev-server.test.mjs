@@ -140,7 +140,8 @@ test('isolated dev server: setup, iframe cookie, permanent lock, login, CSRF and
     })).status, 404);
     const homeAfter = await (await fetch(`${srv.base}/`)).text();
     assert.equal(homeAfter.includes('/__dev/setup.js'), false);
-    assert.equal(homeAfter.includes('/__dev/workspace.js'), true);
+    assert.equal(homeAfter.includes('/__dev/workspace.js'), false);
+    assert.equal(homeAfter.includes('/app.js'), true);
 
     // Isolated dev MCP and intel endpoints require owner auth and CSRF
     assert.equal((await fetch(`${srv.base}/__dev/mcp/status`)).status, 401);
@@ -239,6 +240,45 @@ test('isolated dev server: setup, iframe cookie, permanent lock, login, CSRF and
     const benchJson = await benchRes.json();
     assert.equal(benchJson.passed, benchJson.total);
     assert.equal(benchJson.accuracy, 1);
+
+    // Unified real production /api/workspace/* routes (auth, CSRF, D1, FTS5, tombstones, benchmark)
+    assert.equal((await fetch(`${srv.base}/api/workspace/chats`)).status, 401);
+    const wsChatRes = await fetch(`${srv.base}/api/workspace/chats`, {
+      method: 'POST',
+      headers: { cookie: cookiePair, 'content-type': 'application/json', origin: previewOrigin, 'x-csrf': claimBody.csrf },
+      body: JSON.stringify({ id: 'chat_tombstoneTest01', title: 'Unified chat', mode: 'coding' }),
+    });
+    assert.equal(wsChatRes.status, 201);
+    const wsMsgRes = await fetch(`${srv.base}/api/workspace/chats/chat_tombstoneTest01/messages`, {
+      method: 'POST',
+      headers: { cookie: cookiePair, 'content-type': 'application/json', origin: previewOrigin, 'x-csrf': claimBody.csrf },
+      body: JSON.stringify({ content: 'frac: 1/3 + 1/6', idempotency_key: 'ws-idem-1' }),
+    });
+    assert.equal(wsMsgRes.status, 201);
+    assert.match((await wsMsgRes.json()).assistant.content, /^1\/2\b/);
+    const wsDup = await fetch(`${srv.base}/api/workspace/chats/chat_tombstoneTest01/messages`, {
+      method: 'POST',
+      headers: { cookie: cookiePair, 'content-type': 'application/json', origin: previewOrigin, 'x-csrf': claimBody.csrf },
+      body: JSON.stringify({ content: 'frac: 1/3 + 1/6', idempotency_key: 'ws-idem-1' }),
+    });
+    assert.equal(wsDup.status, 200);
+    assert.equal((await wsDup.json()).duplicate, true);
+    const wsSearch = await fetch(`${srv.base}/api/workspace/search?q=1%2F2`, { headers: { cookie: cookiePair } });
+    assert.equal(wsSearch.status, 200);
+    assert.equal((await wsSearch.json()).results.length, 1);
+    const wsDel = await fetch(`${srv.base}/api/workspace/chats/chat_tombstoneTest01/delete`, {
+      method: 'POST',
+      headers: { cookie: cookiePair, 'content-type': 'application/json', origin: previewOrigin, 'x-csrf': claimBody.csrf },
+      body: '{}',
+    });
+    assert.equal(wsDel.status, 200);
+    // Tombstone blocks resurrection with the same ID
+    const wsResurrect = await fetch(`${srv.base}/api/workspace/chats`, {
+      method: 'POST',
+      headers: { cookie: cookiePair, 'content-type': 'application/json', origin: previewOrigin, 'x-csrf': claimBody.csrf },
+      body: JSON.stringify({ id: 'chat_tombstoneTest01', title: 'Resurrected' }),
+    });
+    assert.equal(wsResurrect.status, 409);
 
     // 6. Owner session works, CSRF is enforced, and API key grants scoped MCP access
     const overview = await fetch(`${srv.base}/api/owner/overview`, {

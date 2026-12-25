@@ -282,10 +282,16 @@ test('local intelligence engine & holdout benchmark', () => {
   assert.equal(fallback.kind, 'requires_provider');
   assert.equal(fallback.source, 'local-deterministic');
 
-  // Fixed holdout benchmark must pass 14/14
+  // Exact rationals, linear solver, numerical calculus
+  assert.match(runLocalIntel('frac: 1/3 + 1/6').answer, /^1\/2\b/);
+  assert.equal(runLocalIntel('solve: 2x + 4 = 10').answer, 'x = 3');
+  assert.match(runLocalIntel('deriv: x^2 + 3x at x=2').answer, /≈ 7\b/);
+  assert.match(runLocalIntel('integral: x^2 from 0 to 3').answer, /≈ 9\b/);
+
+  // Fixed holdout benchmark must pass 18/18
   const bench = runHoldoutBenchmark();
-  assert.equal(bench.total, 14);
-  assert.equal(bench.passed, 14);
+  assert.equal(bench.total, 18);
+  assert.equal(bench.passed, 18);
   assert.equal(bench.failed, 0);
   assert.equal(bench.accuracy, 1);
 });
