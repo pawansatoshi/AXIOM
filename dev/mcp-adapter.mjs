@@ -45,6 +45,21 @@ export const DEV_MCP_READONLY_TOOLS = Object.freeze([
 ]);
 
 const READONLY_SET = new Set(DEV_MCP_READONLY_TOOLS);
+// Explicitly authorized non-destructive working tools. Never enabled by default;
+// requires ALLOW_PROD_MCP_WRITES=true AND explicit per-call confirmation.
+// Destructive/admin/secret/approval-bypass tools remain permanently excluded.
+export const DEV_MCP_WORK_TOOLS = Object.freeze([
+  'ai_ask',
+  'task_create',
+  'task_checkpoint',
+  'memory_save',
+  'drive_save',
+  'doc_create',
+  'gmail_draft',
+  'notify',
+  'github_sync',
+]);
+const WORK_SET = new Set(DEV_MCP_WORK_TOOLS);
 const MAX_RESPONSE_BYTES = 512_000;
 
 export class AdapterError extends Error {
@@ -123,20 +138,24 @@ export function createProdMcpAdapter(config = {}) {
     endpoint = '';
   }
 
+  const allowWrites = config.allowWrites ?? (process.env.ALLOW_PROD_MCP_WRITES === 'true');
   function status() {
     const configured = Boolean(token) && !endpointError;
     return {
       configured,
-      mode: configured ? 'read-only-remote' : 'standalone-local',
+      mode: configured ? (allowWrites ? 'read-write-gated' : 'read-only-remote') : 'standalone-local',
       endpoint: endpoint || null,
       endpoint_error: endpointError,
-      production_writes_blocked: true,
+      production_writes_blocked: !allowWrites,
       allowed_tool_count: DEV_MCP_READONLY_TOOLS.length,
       allowed_tools: [...DEV_MCP_READONLY_TOOLS],
+      allowed_work_tools: [...DEV_MCP_WORK_TOOLS],
       protocol_versions: [MCP_MODERN_VERSION, MCP_LEGACY_VERSION],
       note: configured
-        ? 'Connected via scoped credential from environment. Only read-only tools are permitted from dev preview.'
-        : 'No scoped production MCP token configured. Running fully standalone on local Miniflare + D1 without touching production.',
+        ? (allowWrites
+            ? 'Connected via scoped environment credential. 33 read-only tools active; explicitly confirmed non-destructive working tools enabled; destructive/admin tools remain blocked.'
+            : 'Connected via scoped credential from environment. 33 read-only tools permitted from preview; writes require ALLOW_PROD_MCP_WRITES=true.')
+        : 'No scoped production MCP token configured. Running standalone on local Miniflare + D1 without touching production.',
     };
   }
 
@@ -237,5 +256,22 @@ export function createProdMcpAdapter(config = {}) {
     return rpc('tools/call', { name, arguments: args });
   }
 
-  return { status, listTools, callReadOnlyTool };
+  async function callAuthorizedTool(name, args = {}, opts = {}) {
+    if (isReadOnlyTool(name)) return callReadOnlyTool(name, args);
+    if (!WORK_SET.has(name)) {
+      throw new AdapterError(403, 'blocked_tool', `Tool "${String(name).slice(0, 60)}" is permanently blocked from the preview adapter (destructive, admin, or approval-gated).`);
+    }
+    if (!allowWrites) {
+      throw new AdapterError(403, 'writes_disabled', 'Working MCP tools are disabled in this preview. Set ALLOW_PROD_MCP_WRITES=true to allow explicitly confirmed non-destructive operations.');
+    }
+    if (!opts.confirm) {
+      throw new AdapterError(409, 'confirmation_required', `Confirm before invoking working production tool "${name}".`);
+    }
+    if (!args || typeof args !== 'object' || Array.isArray(args)) {
+      throw new AdapterError(400, 'invalid_arguments', 'Tool arguments must be a JSON object');
+    }
+    return rpc('tools/call', { name, arguments: args });
+  }
+
+  return { status, listTools, callReadOnlyTool, callAuthorizedTool };
 }

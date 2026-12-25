@@ -14,6 +14,7 @@ import { aiUsage } from "./ai";
 import { page } from "./html";
 import { asset } from "./ui";
 import { workspaceRoutes } from "./workspace";
+import { getPublicSession, mcpHubRoutes, mcpHubRpc, publicRoutes } from "./platform";
 
 const SECURE = { "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "strict-transport-security": "max-age=31536000", "x-frame-options": "DENY", "permissions-policy": "camera=(), microphone=(), geolocation=()" };
 
@@ -57,6 +58,21 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     if (!who) return json({ error: "unauthorized", message: "Sign in with OAuth or send an API key" }, 401, { "www-authenticate": `Bearer resource_metadata="${env.PUBLIC_ORIGIN}/.well-known/oauth-protected-resource/mcp", scope="workspace"` });
     await rateLimit(env, `id:${who.id}`, 120, 60000);
     return mcp(env, req, who);
+  }
+  if (p === "/mcp/hub") return mcpHubRpc(req, env);
+  if (p.startsWith("/api/public/")) {
+    const ownerSess = await session(env, req);
+    return publicRoutes(req, env, p, url, ip, Boolean(ownerSess));
+  }
+  if (p.startsWith("/api/mcphub/")) {
+    const ownerSess = await session(env, req);
+    if (ownerSess) {
+      await requireSession(env, req);
+      return mcpHubRoutes(req, env, p, url, "owner", true);
+    }
+    const pubSess = await getPublicSession(env, req);
+    if (!pubSess) throw new AppError(401, "login_required", "Please sign in");
+    return mcpHubRoutes(req, env, p, url, pubSess.account_id, false);
   }
   if (p.startsWith("/api/auth/")) return authRoutes(req, env, p, ip);
   if (p.startsWith("/api/workspace/")) { await requireSession(env, req); return workspaceRoutes(req, env, p, url, "owner"); }

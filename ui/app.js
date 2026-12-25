@@ -60,7 +60,115 @@ async function api(path, body) {
   if (j.csrf) csrf = j.csrf;
   return j;
 }
-const tool = async (name, args) => (await api('/api/v1/tools/' + name, args || {})).result;
+let prodMcpStatus = null;
+async function loadProdMcpStatus() {
+  try {
+    const r = await fetch('/__dev/mcp/status', { credentials: 'same-origin' });
+    prodMcpStatus = r.ok ? await r.json() : null;
+  } catch { prodMcpStatus = null; }
+  return prodMcpStatus;
+}
+function unwrapMcpResult(raw) {
+  if (!raw || typeof raw !== 'object') return raw;
+  if (raw.structuredContent && typeof raw.structuredContent === 'object') return raw.structuredContent;
+  const txt = Array.isArray(raw.content) && raw.content[0] && typeof raw.content[0].text === 'string' ? raw.content[0].text : '';
+  if (txt) {
+    try { return JSON.parse(txt); } catch { return { text: txt }; }
+  }
+  return raw;
+}
+async function localProviderList() {
+  const [wsProv, wsKeys] = await Promise.all([api('/api/workspace/providers'), api('/api/workspace/provider-keys')]);
+  const hints = (wsKeys && wsKeys.keys) || {};
+  return {
+    providers: (wsProv.providers || []).map((p) => ({
+      id: p.id,
+      label: p.label,
+      available: Boolean(p.available || (hints[p.id] && hints[p.id].configured)),
+      connected: Boolean(p.configured || (hints[p.id] && hints[p.id].configured)),
+      enabled: Boolean(p.configured || (hints[p.id] && hints[p.id].configured)),
+      confidential: p.privacy === 'confidential',
+      privacy: p.privacy === 'confidential' ? 'Confidential-safe' : 'Public or engineering-safe only',
+      privacy_terms: 'https://ai.google.dev/gemini-api/terms',
+      source: 'https://ai.google.dev/pricing',
+      free_terms: p.id === 'cloudflare' ? 'Optional Cloudflare Workers AI binding (never required).' : p.id === 'local-deterministic' ? 'Runs locally with zero API quota.' : 'Free tier only — zero billing required.',
+      used_today: { requests: 0 },
+      daily_requests: p.id === 'local-deterministic' ? 99999 : 1000,
+      hint: (hints[p.id] && hints[p.id].hint) || '',
+      optional: Boolean(p.id === 'cloudflare'),
+    })),
+    never_available: {
+      openai: 'Paid API disabled by AXIOM zero-billing policy.',
+      anthropic: 'Paid API disabled by AXIOM zero-billing policy.',
+    },
+  };
+}
+async function localToolFallback(name, args) {
+  if (name === 'capabilities') return { roles: (await api('/api/workspace/roles')).roles || [] };
+  if (name === 'provider_list') return localProviderList();
+  if (name === 'task_list') {
+    const q = args && args.status ? '?status=' + encodeURIComponent(args.status) : '';
+    const r = await api('/api/workspace/tasks' + q);
+    return { tasks: (r.tasks || []).map((x) => Object.assign({}, x, { updated: x.updated_at, created: x.created_at, next_run: x.next_run || null })), source: r.source };
+  }
+  if (name === 'task_create') return api('/api/workspace/tasks', args || {});
+  if (name === 'task_get') {
+    const x = await api('/api/workspace/tasks/' + encodeURIComponent(args.id));
+    return Object.assign({}, x, { updated: x.updated_at, created: x.created_at });
+  }
+  if (name === 'task_cancel') return api('/api/workspace/tasks/' + encodeURIComponent(args.id) + '/cancel', {});
+  if (name === 'task_retry') return api('/api/workspace/tasks/' + encodeURIComponent(args.id) + '/retry', {});
+  if (name === 'schedule_list') return api('/api/workspace/schedules');
+  if (name === 'schedule_save') return api('/api/workspace/schedules/toggle', { id: args.id, enabled: args.enabled });
+  if (name === 'memory_read') {
+    const r = await api('/api/workspace/memories');
+    if (args && args.key) {
+      const m = (r.memories || []).find((x) => x.key === args.key);
+      return { value: m ? m.value : '', entries: m ? [m] : [] };
+    }
+    return { entries: (r.memories || []).map((m) => Object.assign({}, m, { author: 'owner', updated: m.updated_at })) };
+  }
+  if (name === 'memory_save') return api('/api/workspace/memories', { key: args.key, value: args.value, category: args.category || 'general' });
+  if (name === 'memory_delete') return api('/api/workspace/memories/delete', { key: args.key });
+  if (name === 'log_read') return api('/api/owner/audit');
+  if (name === 'approval_list') return { approvals: [] };
+  if (name === 'project_list') return { projects: [] };
+  if (name === 'backup_list') return { backups: [] };
+  if (name === 'connection_status') return { connections: { github_app: false, telegram: false, google: false } };
+  if (name === 'ai_ask') return api('/api/workspace/ai', args || {});
+  if (name === 'status') {
+    const tList = await api('/api/workspace/tasks').catch(() => ({ tasks: [] }));
+    const counts = {};
+    for (const x of (tList.tasks || [])) counts[x.status] = (counts[x.status] || 0) + 1;
+    return {
+      emergency_stop: null,
+      scheduler: { healthy: false, waiting_for_first_run: false, runtime_today_min: 0, runtime_limit_min: 90, last_trigger_run: null, repositories_synced: null },
+      approvals_waiting: 0,
+      last_backup: null,
+      tasks: counts,
+      connections: { github_app: false, telegram: false },
+      source: prodMcpStatus && prodMcpStatus.configured ? 'prod_mcp' : 'local_d1',
+    };
+  }
+  throw new Error(name + ' needs the paired Google Apps Script engine or an authorized live MCP connection.');
+}
+const tool = async (name, args, opts) => {
+  if (overview && overview.engine) return (await api('/api/v1/tools/' + name, args || {})).result;
+  const allowRo = prodMcpStatus && prodMcpStatus.configured && Array.isArray(prodMcpStatus.allowed_tools) && prodMcpStatus.allowed_tools.includes(name);
+  const allowWk = opts && opts.confirm === true && prodMcpStatus && prodMcpStatus.configured && !prodMcpStatus.production_writes_blocked && Array.isArray(prodMcpStatus.allowed_work_tools) && prodMcpStatus.allowed_work_tools.includes(name);
+  if (allowRo || allowWk) {
+    try {
+      const r = await api('/__dev/mcp/call', { name, arguments: args || {}, confirm: Boolean(allowWk) });
+      return unwrapMcpResult(r.result);
+    } catch (err) {
+      if (allowRo && ['status', 'capabilities', 'provider_list', 'task_list', 'schedule_list', 'memory_read', 'approval_list', 'project_list', 'backup_list', 'log_read'].includes(name)) {
+        return localToolFallback(name, args);
+      }
+      throw err;
+    }
+  }
+  return localToolFallback(name, args);
+};
 async function stretch(pass, state) {
   const enc = new TextEncoder();
   const k = await crypto.subtle.importKey('raw', enc.encode(pass.normalize('NFKC')), 'PBKDF2', false, ['deriveBits']);
@@ -127,8 +235,15 @@ const rights = (p) => PERMISSIONS.filter(([k]) => p[k]).map(([, n]) => t(n)).joi
 
 // ---- the team ----
 let roles = null;
-/** Role list from the engine. It changes only with a new version, so it is read once. */
-const roleList = async () => roles || (roles = Object.fromEntries((await tool('capabilities')).roles.map((r) => [r.id, r])));
+/** Role list from the engine or local bundled 31-role registry. It changes only with a new version, so it is read once. */
+const roleList = async () => {
+  if (roles) return roles;
+  let list = null;
+  try { list = (await tool('capabilities')).roles; } catch { /* fallback below */ }
+  if (!Array.isArray(list) || !list.length) list = (await api('/api/workspace/roles')).roles || [];
+  roles = Object.fromEntries(list.map((r) => [r.id, r]));
+  return roles;
+};
 const LIVE = ['queued', 'running', 'paused', 'waiting_approval'];
 const PART = { done: 'Done', working: 'Working', next: 'Next' };
 /** A role counts as working only while its task really runs. */
@@ -227,29 +342,36 @@ const PAGES = {
   },
   async operations() {
     const [s, p, o, list] = await Promise.all([tool('status'), tool('provider_list'), api('/api/owner/overview'), tool('task_list', { limit: 100 }), roleList().catch(() => null)]);
-    const live = list.tasks.filter((x) => LIVE.includes(x.status) && x.kind !== 'external');
+    const live = (list.tasks || []).filter((x) => LIVE.includes(x.status) && x.kind !== 'external');
     overview = o;
+    const isPaired = Boolean(o && o.engine);
+    const mcpLive = Boolean(prodMcpStatus && prodMcpStatus.configured);
     const who = select([['ai_agent', t('One agent, uses less quota')], ['ai_team', t('Expert team, checked')]]);
     const goal = h('textarea', { rows: 3, 'aria-label': t('Give the AI a task'), placeholder: t('For example: research free hosting options and save a report') });
     const w = o.watchdog;
     return [
-      h('h1', {}, 'AXIOM'),
+      h('h1', {}, 'AXIOM Operations'),
       s.emergency_stop ? card(h('h2', {}, t('Everything is stopped')), h('p', {}, when(s.emergency_stop.at) + ' · ' + s.emergency_stop.by), act(t('Resume work'), async () => { await tool('emergency_resume'); refresh(); }))
-        : h('p', { class: 'state ' + (s.scheduler.healthy || s.scheduler.waiting_for_first_run ? 'good' : 'warn') }, s.scheduler.waiting_for_first_run ? t('Connected. Google starts the first run within 5 minutes.') : s.scheduler.healthy ? t('Running on Google, even when your phone is off') : t('Google has not run the schedule in the last 15 minutes')),
-      ...o.services.filter((x) => x.problem || (x.connected && x.ends_at && x.ends_at < Date.now() + 3 * 864e5)).map((x) => h('p', { class: 'err' }, x.label + ': ' + (x.problem || t('access ends') + ' ' + when(x.ends_at)) + ' ', h('a', { href: x.page }, t('Open')))),
+        : h('p', { class: 'state ' + (isPaired && (s.scheduler.healthy || s.scheduler.waiting_for_first_run) ? 'good' : mcpLive ? 'good' : 'warn') },
+            isPaired
+              ? (s.scheduler.waiting_for_first_run ? t('Connected. Google starts the first run within 5 minutes.') : s.scheduler.healthy ? t('Running on Google, even when your phone is off') : t('Google has not run the schedule in the last 15 minutes'))
+              : (mcpLive ? 'Connected to live Production MCP (' + prodMcpStatus.allowed_tool_count + ' read-only tools)' : 'Running standalone on local D1 (pair Apps Script or configure MCP token for live sync)')),
+      ...(o.services || []).filter((x) => x.problem || (x.connected && x.ends_at && x.ends_at < Date.now() + 3 * 864e5)).map((x) => h('p', { class: 'err' }, x.label + ': ' + (x.problem || t('access ends') + ' ' + when(x.ends_at)) + ' ', h('a', { href: x.page }, t('Open')))),
       o.gateway_approvals > 0 && h('a', { class: 'button wide', href: '/connect/approvals' }, t('Emails waiting for you') + ' (' + o.gateway_approvals + ')'),
       s.approvals_waiting > 0 && h('a', { class: 'button wide', href: '#approvals' }, t('Decide now') + ' (' + s.approvals_waiting + ')'),
       card(h('h2', {}, t('Give the AI a task')), goal, field(t('Who does it'), who), act(t('Start'), async () => {
         if (!goal.value.trim()) throw new Error(t('Write what should be done.'));
-        const r = await tool('task_create', { kind: who.value, title: goal.value.trim().split('\n')[0].slice(0, 100), input: { prompt: goal.value.trim() } });
+        const r = isPaired
+          ? await tool('task_create', { kind: who.value, title: goal.value.trim().split('\n')[0].slice(0, 100), input: { prompt: goal.value.trim() } })
+          : await api('/api/workspace/tasks', { kind: who.value, title: goal.value.trim().split('\n')[0].slice(0, 100), input: { prompt: goal.value.trim() } });
         location.hash = 'task/' + r.id;
-      }), h('p', { class: 'soft' }, t('It starts within 5 minutes and uses only free AI quota.'))),
+      }), h('p', { class: 'soft' }, isPaired ? t('It starts within 5 minutes and uses only free AI quota.') : 'Queued in local D1 workspace (zero paid quota).')),
       card(h('h2', {}, t('Working now')), live.length ? liveList(live.slice(0, 6)) : empty(t('Nothing is running. Scheduled work starts by itself.')), live.length > 6 && h('a', { href: '#tasks' }, t('Show all') + ' (' + live.length + ')')),
-      card(h('h2', {}, t('Free limits today')), meter(t('Google run time'), s.scheduler.runtime_today_min, s.scheduler.runtime_limit_min, 'min'), ...p.providers.filter((x) => x.enabled).map((x) => meter(x.label, x.used_today.requests, x.daily_requests, t('requests'), x.blocked_until && t('Used up. Returns') + ' ' + when(x.blocked_until))),
-        h('a', { href: '#providers' }, t('Manage providers')), h('p', {}, h('a', { href: '#engines' }, 'CLI & MCP engines'))),
-      card(h('h2', {}, t('Health')), fact(t('Last scheduled run'), when(s.scheduler.last_trigger_run)), fact(t('Last backup'), when(s.last_backup)), ...Object.entries(s.tasks).map(([k, v]) => fact(t(STATUS[k] || k), v))),
+      card(h('h2', {}, t('Free limits today')), meter(t('Google run time'), (s.scheduler && s.scheduler.runtime_today_min) || 0, (s.scheduler && s.scheduler.runtime_limit_min) || 90, 'min'), ...(p.providers || []).filter((x) => x.enabled).map((x) => meter(x.label, (x.used_today && x.used_today.requests) || 0, x.daily_requests || 1000, t('requests'), x.blocked_until && t('Used up. Returns') + ' ' + when(x.blocked_until))),
+        h('div', { class: 'row' }, h('a', { href: '#providers' }, t('Manage providers')), h('a', { href: '#engines' }, 'CLI & MCP engines'), h('a', { href: '#mcphub' }, 'MCP Hub'))),
+      card(h('h2', {}, t('Health')), fact('Mode', isPaired ? 'Paired Apps Script' : mcpLive ? 'Live Production MCP' : 'Standalone Local D1'), fact(t('Last scheduled run'), when(s.scheduler && s.scheduler.last_trigger_run)), fact(t('Last backup'), when(s.last_backup)), ...Object.entries(s.tasks || {}).map(([k, v]) => fact(t(STATUS[k] || k), v))),
       w && w.ok === false && h('p', { class: 'err' }, t('The last check of the Google engine failed') + ': ' + w.error),
-      !s.emergency_stop && careful(t('Emergency stop'), async () => { await tool('emergency_stop', { reason: 'dashboard' }); refresh(); }),
+      isPaired && !s.emergency_stop && careful(t('Emergency stop'), async () => { await tool('emergency_stop', { reason: 'dashboard' }); refresh(); }),
     ];
   },
   /** Every number here comes from tasks of the last 14 days. A role that never worked says so. */
@@ -290,8 +412,11 @@ const PAGES = {
   },
   async schedules() {
     const r = await tool('schedule_list');
-    return [back('tasks', t('Tasks')), h('h1', {}, t('Recurring work')), ...r.schedules.map((x) => card(h('h2', {}, x.title), fact(t('Every'), x.every_minutes >= 60 ? x.every_minutes / 60 + ' h' : x.every_minutes + ' min'), fact(t('Last run'), when(x.last_run)), fact(t('Next run'), x.enabled ? when(x.next_run) : t('Off')),
-      act(x.enabled ? t('Turn off') : t('Turn on'), async () => { await tool('schedule_save', { id: x.id, enabled: !x.enabled }); refresh(); }, 'quiet')))];
+    const items = r.schedules || [];
+    return [back('tasks', t('Tasks')), h('h1', {}, t('Recurring work')),
+      !items.length && empty('No schedules configured.'),
+      ...items.map((x) => card(h('h2', {}, x.title), fact(t('Every'), x.every_minutes >= 60 ? (x.every_minutes / 60).toFixed(x.every_minutes % 60 ? 1 : 0) + ' h' : x.every_minutes + ' min'), fact(t('Last run'), when(x.last_run)), fact(t('Next run'), x.enabled ? when(x.next_run) : t('Off')),
+        act(x.enabled ? t('Turn off') : t('Turn on'), async () => { await tool('schedule_save', { id: x.id, enabled: !x.enabled }); refresh(); }, 'quiet')))];
   },
   async approvals() {
     const [r, o] = await Promise.all([tool('approval_list'), api('/api/owner/overview')]);
@@ -366,28 +491,112 @@ const PAGES = {
   },
   async file(id) { const f = await tool('drive_read', { id }); return [back('files/' + f.folder, f.folder), h('h1', {}, f.name), h('p', {}, h('a', { href: f.url, target: '_blank', rel: 'noopener' }, t('Open in Google Drive'))), code(f.content)]; },
   async studio() {
-    const p=await tool('provider_list');
-    const model=select(p.providers.map(x=>[x.id,x.label]));
-    const prompt=h('textarea',{rows:5,placeholder:'Enter a non-sensitive test prompt'});
-    const result=h('div',{'aria-live':'polite'});
-    return [h('h1',{},'AI Studio'),h('p',{},'Live free-provider playground. Test prompts are public and consume quota.'),...p.providers.map(x=>card(fact(x.label,x.available?'Available':'Unavailable'),fact('Requests today',x.used_today.requests+' / '+x.daily_requests),x.last_error&&h('p',{class:'err'},x.last_error))),model,prompt,act('Run public test',async()=>{if(!prompt.value.trim())throw new Error('Enter a test prompt');const start=Date.now();result.textContent='Running…';try{const r=await tool('ai_ask',{prompt:prompt.value,provider:model.value,privacy:'public',tier:'small'});result.replaceChildren(responseMarkup(r.text),fact('Provider',r.provider),fact('Model',r.model),fact('Elapsed',Date.now()-start+' ms'),fact('Cached',r.cached?'Yes':'No'),fact('Tokens',String(r.tokens)));}catch(e){result.textContent=e.message;}}),result];
+    const p = await tool('provider_list');
+    const model = select([['', 'Auto (Free Failover)'], ...(p.providers || []).map((x) => [x.id, x.label])]);
+    const modeSel = select([['quick', 'Quick'], ['research', 'Research'], ['coding', 'Coding'], ['team', 'Team'], ['writing', 'Writing'], ['education', 'Education'], ['translate', 'Translate'], ['dictionary', 'Dictionary']]);
+    const privacySel = select([['confidential', 'Confidential (default)'], ['public', 'Public (non-sensitive only)']]);
+    const prompt = h('textarea', { rows: 5, placeholder: 'Enter a prompt to test free-tier routing and failover' });
+    const result = h('div', { 'aria-live': 'polite' });
+    return [back('more', t('More')), h('h1', {}, 'AI Studio'),
+      h('p', { class: 'soft' }, 'Free-provider playground with deterministic local math first, then privacy-gated free failover. Zero billing enforced.'),
+      card(...(p.providers || []).map((x) => fact(x.label + (x.optional ? ' (optional)' : ''), (x.available ? 'Configured' : 'Unset') + (x.hint ? ' · ' + x.hint : '')))),
+      card(field('Provider', model), field('Mode', modeSel), field('Privacy', privacySel), prompt,
+        act('Run test', async () => {
+          if (!prompt.value.trim()) throw new Error('Enter a test prompt');
+          const start = Date.now();
+          result.textContent = 'Running…';
+          try {
+            const local = (await api('/api/workspace/intel', { query: prompt.value })).kind !== 'requires_provider'
+              ? await api('/api/workspace/intel', { query: prompt.value })
+              : null;
+            const r = local && (!model.value || model.value === 'local-deterministic')
+              ? { text: local.answer, provider: 'local-deterministic', model: local.source, tokens: 0, live: true, elapsed_ms: Date.now() - start }
+              : (overview && overview.engine
+                ? await tool('ai_ask', { prompt: prompt.value, provider: model.value || undefined, privacy: privacySel.value, tier: 'small' })
+                : await api('/api/workspace/ai', { prompt: prompt.value, provider: model.value, mode: modeSel.value, privacy: privacySel.value, engineering_scope: modeSel.value === 'coding' }));
+            result.replaceChildren(responseMarkup(r.text || ''), fact('Provider', r.provider || 'local'), fact('Model', r.model || '—'), fact('Elapsed', (r.elapsed_ms || (Date.now() - start)) + ' ms'), fact('Tokens', String(r.tokens ?? 0)), Array.isArray(r.skipped) && r.skipped.length ? h('p', { class: 'fine' }, 'Skipped: ' + r.skipped.map((s) => s.id + ' (' + s.reason + ')').join(', ')) : null);
+          } catch (e) { result.textContent = e.message; }
+        }), result)];
   },
   async missions() {
-    const r=await tool('task_list',{limit:100});
-    const goal=h('textarea',{rows:4,placeholder:'Describe the entire outcome, constraints and acceptance criteria'});
-    const result=h('p',{'aria-live':'polite'});
-    return [h('h1',{},'Mission control'),h('p',{},'Queue a complete goal for the existing background specialist team. Review actual task status and checkpoints below.'),goal,act('Start background mission',async()=>{const q=goal.value.trim();if(!q)throw new Error('Enter a mission');const task=await tool('task_create',{kind:'ai_team',title:q.slice(0,150),input:{goal:q,privacy:'confidential'}});result.replaceChildren(h('a',{href:'#task/'+task.id},'Open mission '+task.id));}),result,act('Refresh status',refresh),...r.tasks.map(x=>card(h('a',{href:'#task/'+x.id},x.title),fact('Status',x.status),fact('Updated',when(x.updated)),x.error&&h('p',{class:'err'},String(x.error.message||x.error))))];
+    const r = await tool('task_list', { limit: 100 });
+    const goal = h('textarea', { rows: 4, placeholder: 'Describe the entire outcome, constraints and acceptance criteria' });
+    const result = h('p', { 'aria-live': 'polite' });
+    const isPaired = Boolean(overview && overview.engine);
+    return [back('more', t('More')), h('h1', {}, 'Mission control'),
+      h('p', { class: 'soft' }, isPaired ? 'Queue a complete goal for the existing background specialist team.' : 'Queue a goal into your local D1 workspace task board across the 31-role plan (syncs to Apps Script when paired).'),
+      card(goal, act('Start mission', async () => {
+        const q = goal.value.trim();
+        if (!q) throw new Error('Enter a mission');
+        const task = isPaired
+          ? await tool('task_create', { kind: 'ai_team', title: q.slice(0, 150), input: { goal: q, privacy: 'confidential' } })
+          : await api('/api/workspace/tasks', { kind: 'ai_team', title: q.slice(0, 150), input: { goal: q, privacy: 'confidential' } });
+        result.replaceChildren(h('a', { href: '#task/' + task.id }, 'Open mission ' + task.id));
+      }), result),
+      act('Refresh status', refresh, 'quiet'),
+      ...(r.tasks || []).map((x) => card(h('a', { href: '#task/' + x.id }, h('b', {}, x.title)), fact('Status', x.status), fact('Updated', when(x.updated || x.updated_at)), x.error && h('p', { class: 'err' }, String(x.error.message || x.error))))];
   },
   async workspace() {
-    const modules=[['home','Chat and creative writing'],['studio','AI Studio and provider testing'],['projects','Repositories and code files'],['engines','CLI and MCP engines'],['missions','Mission control'],['tasks','Execution and tasks'],['team','Specialist agents'],['schedules','Recurring workflows'],['files','Google Drive files'],['memory','Shared memory'],['backups','Backup and restore'],['check','System health'],['approvals','Approval queue'],['operations','Operations dashboard']];
-    return [h('h1',{},'AXIOM Workspace'),h('p',{},'Connected tools and cloud operations'),...modules.map(([k,n])=>card(h('a',{href:'#'+k},n)))];
+    const modules = [
+      ['home', 'Chat & Creative Studio'],
+      ['operations', 'Operations Dashboard'],
+      ['search', 'Global FTS5 Search'],
+      ['brain', 'Agent Brain & Mistake Journal'],
+      ['tasks', 'Tasks'],
+      ['schedules', 'Recurring Schedules'],
+      ['team', 'Specialist Team (31 Roles)'],
+      ['missions', 'Mission Control'],
+      ['approvals', 'Approvals Queue'],
+      ['projects', 'Projects & GitHub'],
+      ['studio', 'AI Studio Playground'],
+      ['engines', 'CLI & MCP Engines'],
+      ['mcphub', 'Personal MCP Hub'],
+      ['accounts', 'Public Edition Accounts'],
+      ['files', 'Google Drive Files'],
+      ['memory', 'Shared Memory'],
+      ['backups', 'Backup & Restore'],
+      ['providers', 'AI Providers (Zero-Cost)'],
+      ['connect', 'Connect AI Apps (OAuth / API Keys)'],
+      ['services', 'GitHub, Telegram & Google Cloud'],
+      ['check', 'System Test & 18/18 Benchmark'],
+      ['reconnect', 'Reconnect Google Engine'],
+      ['recovery', 'Account Recovery'],
+      ['log', 'Activity Log'],
+      ['security', 'Security Log'],
+      ['system', 'System & Theme'],
+    ];
+    return [back('more', t('More')), h('h1', {}, 'AXIOM Workspace'), h('p', { class: 'soft' }, 'Complete unified control surface — every module accessible on mobile and desktop.'),
+      h('ul', { class: 'list' }, modules.map(([k, n]) => h('li', {}, h('a', { href: '#' + k }, h('b', {}, n)))))];
   },
   async recovery() {
-    const state=await api('/api/auth/state');const pass=h('input',{type:'password',autocomplete:'current-password'}),out=h('div',{});
-    return [h('h1',{},'Account recovery'),h('p',{},'Create a single-use recovery code. Store it offline; generating another invalidates the previous code.'),field('Current passphrase',pass),act('Generate recovery code',async()=>{const r=await api('/api/auth/recovery-create',{key:await stretch(pass.value,state)});pass.value='';out.replaceChildren(h('pre',{},r.code),act('Copy code',async()=>navigator.clipboard.writeText(r.code)));}),out];
+    const state = await api('/api/auth/state');
+    const pass = h('input', { type: 'password', autocomplete: 'current-password' }), out = h('div', {});
+    return [back('more', t('More')), h('h1', {}, 'Account recovery'), h('p', {}, 'Create a single-use recovery code. Store it offline; generating another invalidates the previous code.'), field('Current passphrase', pass), act('Generate recovery code', async () => { const r = await api('/api/auth/recovery-create', { key: await stretch(pass.value, state) }); pass.value = ''; out.replaceChildren(h('pre', {}, r.code), act('Copy code', async () => navigator.clipboard.writeText(r.code))); }), out];
   },
   async more() {
-    const l = [['recovery','Account recovery'],['workspace','Unified workspace'],['studio','AI Studio'],['files', 'Files in Google Drive'], ['memory', 'Memory'], ['backups', 'Backups'], ['providers', 'AI providers'], ['connect', 'Connect AI apps'], ['services', 'GitHub, Telegram and Google Cloud'], ['check', 'System test'], ['reconnect', 'Reconnect Google'], ['log', 'Activity log'], ['security', 'Security log']];
+    const l = [
+      ['operations', 'Operations dashboard'],
+      ['workspace', 'Unified workspace'],
+      ['search', 'Global search (FTS5)'],
+      ['brain', 'Agent brain & mistake journal'],
+      ['mcphub', 'MCP Hub (personal endpoint & servers)'],
+      ['accounts', 'Public Edition accounts'],
+      ['studio', 'AI Studio'],
+      ['missions', 'Mission control'],
+      ['engines', 'CLI & MCP engines'],
+      ['files', 'Files in Google Drive'],
+      ['memory', 'Memory'],
+      ['backups', 'Backups'],
+      ['providers', 'AI providers'],
+      ['connect', 'Connect AI apps'],
+      ['services', 'GitHub, Telegram and Google Cloud'],
+      ['check', 'System test & benchmark'],
+      ['reconnect', 'Reconnect Google'],
+      ['recovery', 'Account recovery'],
+      ['log', 'Activity log'],
+      ['security', 'Security log'],
+      ['system', 'System & theme'],
+    ];
     return [h('h1', {}, t('More')), h('ul', { class: 'list' }, l.map(([k, n]) => h('li', {}, h('a', { href: '#' + k }, h('b', {}, t(n)))))),
       h('div', { class: 'row' }, h('button', { class: 'quiet', type: 'button', onclick: () => { lang = lang === 'hi' ? 'en' : 'hi'; localStorage.lang = lang; frame(); route(); } }, lang === 'hi' ? 'English' : 'हिन्दी'),
         act(t('Sign out'), async () => { await api('/api/auth/logout', {}); location.hash = ''; start(); }, 'quiet'), careful(t('Sign out everywhere'), async () => { await api('/api/auth/logout', { everywhere: true }); location.hash = ''; start(); }))];
@@ -406,16 +615,47 @@ const PAGES = {
       h('div', { class: 'row' }, act(t('Check'), async () => { await tool('backup_verify', { id: x.id }); refresh(); }, 'quiet'), careful(t('Restore'), async (b) => { const d = await tool('backup_restore', { id: x.id }); b.textContent = d.url ? t('Restored to a new branch') : t('Restored'); })))), !r.backups.length && empty(t('No backups yet. The first one runs with the schedule.'))];
   },
   async providers() {
-    const r = await tool('provider_list');
-    return [back('more', t('More')), h('h1', {}, t('AI providers')), h('p', {}, t('Only free quota is used. When it runs out, work pauses and continues after the reset.')), ...r.providers.map((p) => {
-      const key = input({ type: 'password', autocomplete: 'off' }), ok = h('input', { type: 'checkbox' });
-      return card(h('h2', {}, p.label), h('p', {}, p.free_terms + ' ', h('a', { href: p.source, target: '_blank', rel: 'noopener' }, t('Source'))), h('p', {}, t(p.confidential ? 'Approved for confidential work' : 'Only for public questions') + '. ' + p.privacy + ' ', h('a', { href: p.privacy_terms, target: '_blank', rel: 'noopener' }, t('Source'))), fact(t('Today'), p.used_today.requests + ' / ' + p.daily_requests), p.last_error && h('p', { class: 'err' }, p.last_error),
-        p.connected ? act(p.enabled ? t('Turn off') : t('Turn on'), async () => { await tool('provider_set', { id: p.id, enabled: !p.enabled }); refresh(); }, 'quiet')
-          : h('details', {}, h('summary', {}, t('Add a key')), field(t('API key'), key), h('label', { class: 'pick' }, ok, h('span', {}, t('This key belongs to an account without billing, so it can never cost money.'))), act(t('Save'), async () => {
-            if (!ok.checked) throw new Error(t('Please confirm that no billing is linked.'));
-            await tool('connector_set', { name: p.id, value: { key: key.value.trim() } }); await tool('provider_set', { id: p.id, enabled: true, no_billing_confirmed: true }); refresh();
-          })));
-    }), ...Object.entries(r.never_available).map(([k, why]) => card(h('h2', {}, k === 'openai' ? 'OpenAI API' : 'Anthropic API'), h('p', {}, why)))];
+    if (overview && overview.engine) {
+      const r = await tool('provider_list');
+      return [back('more', t('More')), h('h1', {}, t('AI providers')), h('p', {}, t('Only free quota is used. When it runs out, work pauses and continues after the reset.')), ...r.providers.map((p) => {
+        const key = input({ type: 'password', autocomplete: 'off' }), ok = h('input', { type: 'checkbox' });
+        return card(h('h2', {}, p.label), h('p', {}, p.free_terms + ' ', h('a', { href: p.source, target: '_blank', rel: 'noopener' }, t('Source'))), h('p', {}, t(p.confidential ? 'Approved for confidential work' : 'Only for public questions') + '. ' + p.privacy + ' ', h('a', { href: p.privacy_terms, target: '_blank', rel: 'noopener' }, t('Source'))), fact(t('Today'), p.used_today.requests + ' / ' + p.daily_requests), p.last_error && h('p', { class: 'err' }, p.last_error),
+          p.connected ? act(p.enabled ? t('Turn off') : t('Turn on'), async () => { await tool('provider_set', { id: p.id, enabled: !p.enabled }); refresh(); }, 'quiet')
+            : h('details', {}, h('summary', {}, t('Add a key')), field(t('API key'), key), h('label', { class: 'pick' }, ok, h('span', {}, t('This key belongs to an account without billing, so it can never cost money.'))), act(t('Save'), async () => {
+              if (!ok.checked) throw new Error(t('Please confirm that no billing is linked.'));
+              await tool('connector_set', { name: p.id, value: { key: key.value.trim() } }); await tool('provider_set', { id: p.id, enabled: true, no_billing_confirmed: true }); refresh();
+            })));
+      }), ...Object.entries(r.never_available).map(([k, why]) => card(h('h2', {}, k === 'openai' ? 'OpenAI API' : 'Anthropic API'), h('p', {}, why)))];
+    }
+    const r = await api('/api/workspace/provider-keys');
+    const keys = r.keys || {};
+    const specs = [
+      ['gemini', 'Google Gemini (Free tier)', 'Confidential-eligible free tier. Keys are encrypted at rest with AES-256-GCM.', 'https://aistudio.google.com/apikey'],
+      ['groq', 'Groq (Free tier)', 'Public or engineering-safe prompts only. Ultra-fast Llama failover.', 'https://console.groq.com/keys'],
+      ['openrouter', 'OpenRouter (:free models)', 'Public or engineering-safe prompts only. Zero-cost :free model failover.', 'https://openrouter.ai/keys'],
+    ];
+    return [back('more', t('More')), h('h1', {}, t('AI providers')),
+      h('p', { class: 'soft' }, 'Zero-billing enforced. Deterministic math runs locally first; open-ended queries route automatically across your configured free keys.'),
+      card(h('h2', {}, 'Local Deterministic Engine'), fact('Status', 'Always ready (zero quota)'), h('p', { class: 'soft' }, 'Exact fractions, algebra, calculus, chemistry, geography, Hindi/English percentages, unit conversions, and cron validation.')),
+      ...specs.map(([id, label, desc, link]) => {
+        const info = keys[id] || { configured: false, hint: '' };
+        const keyIn = input({ type: 'password', autocomplete: 'off', placeholder: 'Paste free-tier API key' });
+        const ok = h('input', { type: 'checkbox' });
+        return card(h('h2', {}, label), h('p', { class: 'soft' }, desc, ' ', h('a', { href: link, target: '_blank', rel: 'noopener' }, 'Get key')),
+          fact('Status', info.configured ? 'Configured (' + info.hint + ')' : 'Not set'),
+          h('details', {}, h('summary', {}, info.configured ? 'Replace key' : 'Add free-tier key'),
+            field(t('API key'), keyIn),
+            h('label', { class: 'pick' }, ok, h('span', {}, 'No billing is linked to this API key.')),
+            act(t('Save'), async () => {
+              if (!ok.checked) throw new Error('Please confirm no billing is linked.');
+              await api('/api/workspace/provider-keys', { provider: id, key: keyIn.value.trim(), no_billing_confirmed: true });
+              keyIn.value = '';
+              refresh();
+            })),
+          info.configured && info.hint !== 'env' && careful('Remove key', async () => { await api('/api/workspace/provider-keys', { provider: id, delete: true }); refresh(); }));
+      }),
+      card(h('h2', {}, 'Cloudflare Workers AI (Optional)'), fact('Status', r.cloudflare_bound ? 'Bound (optional)' : 'Not bound (not required)'), h('p', { class: 'soft' }, 'Optional fallback only. AXIOM runs cleanly without Cloudflare Workers AI.')),
+      card(h('h2', {}, 'OpenAI / Anthropic paid APIs'), h('p', { class: 'soft' }, 'Disabled by AXIOM zero-billing policy.'))];
   },
   async connect() {
     const o = overview = await api('/api/owner/overview');
@@ -426,11 +666,24 @@ const PAGES = {
       card(h('h2', {}, t('Connected')), ...o.identities.filter((i) => !i.disabled).map((i) => h('div', { class: 'item' }, h('div', {}, h('b', {}, i.name), h('p', { class: 'soft' }, i.role + ' · ' + t('last used') + ' ' + when(i.last_used_at))), careful(t('Remove'), async () => { await api('/api/owner/identities/remove', { id: i.id }); refresh(); }))), !o.identities.some((i) => !i.disabled) && empty(t('No app is connected yet.')))];
   },
   async check() {
-    const { projects } = await tool('project_list');
-    const repo = select([['', t('Without GitHub')]].concat(projects.filter((p) => p.repo && p.can_branch && p.can_pr && !p.hidden).map((p) => [p.repo, p.repo])));
-    return [back('more', t('More')), h('h1', {}, t('System test')), h('p', {}, t('Tests Drive, backup and restore, and Google Cloud with your real account. It also runs by itself every week.')),
-      card(field(t('Repository'), repo), h('p', { class: 'soft' }, t('With a repository it makes a test branch and a pull request, then closes and deletes them. Your default branch is not touched.')),
-        act(t('Start'), async () => { const r = await tool('task_create', { kind: 'self_test', title: 'System test', input: repo.value ? { repo: repo.value } : {}, max_attempts: 1 }); location.hash = 'task/' + r.id; }))];
+    const benchOut = h('pre', { class: 'code' }, 'Run the fixed 18-case holdout benchmark to measure exact local accuracy.');
+    const mcpOut = h('pre', { class: 'code' }, prodMcpStatus ? JSON.stringify(prodMcpStatus, null, 2) : 'Standalone gateway (no dev MCP status route).');
+    const items = [back('more', t('More')), h('h1', {}, t('System test')),
+      card(h('h2', {}, 'Local Holdout Benchmark (18 cases)'),
+        act('Run holdout benchmark', async () => {
+          const b = await api('/api/workspace/benchmark', {});
+          benchOut.textContent = 'Suite: ' + b.suite + '\nPassed: ' + b.passed + '/' + b.total + ' (' + Math.round(b.accuracy * 100) + '%)\nDuration: ' + b.duration_ms + ' ms\nFailed: ' + b.failed;
+        }), benchOut),
+      card(h('h2', {}, 'Production MCP Adapter Status'),
+        act('Refresh MCP status', async () => { await loadProdMcpStatus(); mcpOut.textContent = prodMcpStatus ? JSON.stringify(prodMcpStatus, null, 2) : 'Not available'; }, 'quiet'),
+        mcpOut)];
+    if (overview && overview.engine) {
+      const { projects } = await tool('project_list');
+      const repo = select([['', t('Without GitHub')]].concat(projects.filter((p) => p.repo && p.can_branch && p.can_pr && !p.hidden).map((p) => [p.repo, p.repo])));
+      items.push(card(h('h2', {}, 'Live Google Engine Self-Test'), field(t('Repository'), repo), h('p', { class: 'soft' }, t('With a repository it makes a test branch and a pull request, then closes and deletes them. Your default branch is not touched.')),
+        act(t('Start'), async () => { const r = await tool('task_create', { kind: 'self_test', title: 'System test', input: repo.value ? { repo: repo.value } : {}, max_attempts: 1 }); location.hash = 'task/' + r.id; })));
+    }
+    return items;
   },
   async reconnect() { overview = await api('/api/owner/overview'); return [back('more', t('More')), ...engineSetup()]; },
   async services() {
@@ -445,6 +698,8 @@ const PAGES = {
   search() { return unifiedSearchPage(); },
   brain() { return unifiedBrainPage(); },
   system() { return unifiedSystemPage(); },
+  mcphub() { return mcpHubPage(); },
+  accounts() { return publicAccountsPage(); },
 };
 const logList = (rows) => h('ul', { class: 'list' }, rows.map(([ts, who, what, outcome, detail]) => h('li', { class: 'item' }, h('div', {}, h('b', {}, what), h('p', { class: 'soft' }, when(ts) + ' · ' + who + ' · ' + outcome), detail && h('p', { class: 'text soft' }, detail)))));
 
@@ -460,6 +715,9 @@ async function unifiedChatPage() {
   let full = await api('/api/workspace/chats/' + activeWsChatId);
   let msgs = full.messages || [];
   let mode = full.mode || 'quick';
+  let chosenProvider = '';
+  let privacyMode = 'confidential';
+  let engSafe = false;
 
   const chipRow = h('div', { class: 'chip-row' });
   const msgBox = h('div', { class: 'conversation', role: 'log', 'aria-live': 'polite' });
@@ -484,18 +742,30 @@ async function unifiedChatPage() {
   renderMsgs();
 
   const drawer = h('dialog', { class: 'chat-settings' });
+  const drawSearch = h('input', { type: 'search', placeholder: 'Filter conversations…' });
   const drawDrawer = () => {
+    const q = drawSearch.value.trim().toLowerCase();
+    const shown = chats.filter((c) => !q || String(c.title || '').toLowerCase().includes(q));
     drawer.replaceChildren(
       h('h2', {}, t('Conversations')),
-      act('+ ' + t('New chat'), async () => {
-        const c = await api('/api/workspace/chats', { title: 'New chat', mode });
-        chats.unshift(c);
-        activeWsChatId = c.id;
-        msgs = [];
-        renderMsgs();
-        drawer.close();
-      }),
-      h('ul', { class: 'list' }, chats.map((c) => h('li', { class: 'item' },
+      drawSearch,
+      h('div', { class: 'row' },
+        act('+ ' + t('New chat'), async () => {
+          const c = await api('/api/workspace/chats', { title: 'New chat', mode });
+          chats.unshift(c);
+          activeWsChatId = c.id;
+          msgs = [];
+          renderMsgs();
+          drawer.close();
+        }),
+        act('Export JSON', async () => {
+          const data = await api('/api/workspace/chats/' + activeWsChatId + '/export');
+          const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+          const a = h('a', { href: url, download: 'axiom-' + activeWsChatId + '.json' });
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }, 'quiet')),
+      h('ul', { class: 'list' }, shown.map((c) => h('li', { class: 'item' },
         act(c.title, async () => {
           activeWsChatId = c.id;
           full = await api('/api/workspace/chats/' + c.id);
@@ -510,9 +780,48 @@ async function unifiedChatPage() {
           drawer.close();
           refresh();
         })))),
-      act(t('Close'), async () => drawer.close(), 'quiet'),
+      h('div', { class: 'row' },
+        act('Rename current', async () => {
+          const inp = h('input', { type: 'text', value: (chats.find((x) => x.id === activeWsChatId) || {}).title || '' });
+          drawer.replaceChildren(h('h2', {}, 'Rename chat'), inp, h('div', { class: 'row' },
+            act('Save', async () => {
+              const title = inp.value.trim();
+              if (!title) return;
+              await api('/api/workspace/chats/' + activeWsChatId + '/rename', { title });
+              const cur = chats.find((x) => x.id === activeWsChatId);
+              if (cur) cur.title = title;
+              drawDrawer();
+            }),
+            act('Cancel', async () => drawDrawer(), 'quiet')));
+        }, 'quiet'),
+        act(t('Close'), async () => drawer.close(), 'quiet')),
     );
   };
+  drawSearch.addEventListener('input', drawDrawer);
+
+  const provSel = select([
+    ['', 'Auto (Free Failover)'],
+    ['local-deterministic', 'Local Engine (No AI)'],
+    ['gemini', 'Gemini (Free Tier)'],
+    ['groq', 'Groq (Free Tier)'],
+    ['openrouter', 'OpenRouter (:free)'],
+    ['cloudflare', 'Cloudflare AI (Optional)'],
+  ], { onchange: (e) => { chosenProvider = e.target.value; } });
+  const privSel = select([
+    ['confidential', 'Confidential (default)'],
+    ['public', 'Public (non-sensitive only)'],
+  ], { onchange: (e) => { privacyMode = e.target.value; } });
+  const engCheck = h('input', { type: 'checkbox', onchange: (e) => { engSafe = e.target.checked; } });
+  const settingsDlg = h('dialog', { class: 'chat-settings' },
+    h('h2', {}, 'Chat settings'),
+    field('AI Provider', provSel),
+    field('Privacy policy', privSel),
+    h('label', { class: 'pick' }, engCheck, h('span', {}, 'Allow engineering-safe code prompts on free failover providers')),
+    h('div', { class: 'row' },
+      h('a', { href: '#providers', class: 'button quiet', onclick: () => settingsDlg.close() }, 'Manage AI keys'),
+      h('a', { href: '#brain', class: 'button quiet', onclick: () => settingsDlg.close() }, 'Memory & Brain'),
+      act(t('Close'), async () => settingsDlg.close())),
+  );
 
   const qIn = h('textarea', {
     rows: 1,
@@ -521,14 +830,30 @@ async function unifiedChatPage() {
     placeholder: t('Ask AXIOM…'),
   });
   qIn.addEventListener('input', () => { qIn.style.height = 'auto'; qIn.style.height = Math.min(qIn.scrollHeight, 120) + 'px'; });
+  const attIn = h('input', { type: 'file', hidden: true, accept: '.txt,.md,.csv,.json,.log,.js,.ts,.py,.sql', 'aria-label': 'Attach text file' });
+  const attLabel = h('span', { class: 'soft chat-file' });
+  attIn.addEventListener('change', () => { attLabel.textContent = attIn.files[0] ? 'Attached: ' + attIn.files[0].name : ''; });
   const errEl = h('p', { class: 'err', role: 'alert' });
 
   const submit = async (text) => {
-    const clean = String(text || '').trim();
+    let clean = String(text || '').trim();
+    const f = attIn.files[0];
+    if (f) {
+      if (f.size > 40000) { errEl.textContent = 'Attachment must be under 40 KB.'; return; }
+      clean = (clean ? clean + '\n\n' : '') + 'Attached (' + f.name + '):\n' + await f.text();
+      attIn.value = '';
+      attLabel.textContent = '';
+    }
     if (!clean) return;
     errEl.textContent = '';
     try {
-      const r = await api('/api/workspace/chats/' + activeWsChatId + '/messages', { content: clean });
+      const r = await api('/api/workspace/chats/' + activeWsChatId + '/messages', {
+        content: clean,
+        mode,
+        provider: chosenProvider,
+        privacy: privacyMode,
+        engineering_scope: engSafe || mode === 'coding',
+      });
       if (r.user) msgs.push(r.user);
       if (r.assistant) msgs.push(r.assistant);
       const cur = chats.find((c) => c.id === activeWsChatId);
@@ -540,7 +865,7 @@ async function unifiedChatPage() {
   };
 
   const modeBar = h('div', { class: 'mode-bar', role: 'group', 'aria-label': t('Mode') },
-    ['quick', 'research', 'coding', 'team'].map((m) => {
+    ['quick', 'research', 'coding', 'team', 'writing', 'education', 'translate', 'dictionary'].map((m) => {
       const b = h('button', { type: 'button', class: 'quiet', 'aria-pressed': String(mode === m), onclick: () => { mode = m; for (const x of modeBar.querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b)); } }, m[0].toUpperCase() + m.slice(1));
       return b;
     }));
@@ -556,29 +881,42 @@ async function unifiedChatPage() {
 
   chipRow.replaceChildren(...chips.map((c) => h('button', { type: 'button', class: 'quiet', onclick: () => submit(c) }, c)));
 
+  const mcpBadge = prodMcpStatus && prodMcpStatus.configured
+    ? h('span', { class: 'mcp-badge' }, 'Live MCP · ' + prodMcpStatus.allowed_tool_count + ' read-only tools')
+    : h('span', { class: 'mcp-badge soft' }, 'Local D1 · FTS5');
+
   return [
     h('section', { class: 'chat-shell' },
       h('header', { class: 'chat-header' },
         act('☰', async () => { drawDrawer(); drawer.showModal(); }, 'quiet'),
         h('b', {}, 'AXIOM'),
         h('a', { href: '#search', class: 'button quiet' }, t('Search')),
-        act(t('New chat'), async () => {
+        act('⚙', async () => settingsDlg.showModal(), 'quiet'),
+        act(t('New'), async () => {
           const c = await api('/api/workspace/chats', { title: 'New chat', mode });
           chats.unshift(c);
           activeWsChatId = c.id;
           msgs = [];
           renderMsgs();
         }, 'quiet')),
+      h('div', { class: 'chat-meta' }, mcpBadge, h('a', { href: '#team', class: 'fine' }, '31 roles')),
       modeBar,
       msgBox,
       chipRow,
       drawer,
+      settingsDlg,
       errEl,
-      h('form', { class: 'composer', onsubmit: (ev) => { ev.preventDefault(); submit(qIn.value); } },
-        h('div', { class: 'chat-input-row' }, qIn, h('button', { type: 'submit', 'aria-label': t('Send') }, '↑')),
+      h('form', { class: 'composer compact-composer', onsubmit: (ev) => { ev.preventDefault(); submit(qIn.value); } },
+        attLabel,
+        attIn,
+        h('div', { class: 'chat-input-row' },
+          h('button', { type: 'button', class: 'quiet', 'aria-label': 'Attach file', onclick: () => attIn.click() }, '+'),
+          qIn,
+          h('button', { type: 'submit', 'aria-label': t('Send') }, '↑')),
         h('div', { class: 'chat-footer' },
-          h('span', {}, t('Durable D1 + FTS5 · Zero-cost local engine')),
-          h('a', { href: '#system' }, t('System'))))),
+          h('a', { href: '#workspace' }, 'Workspace'),
+          h('a', { href: '#mcphub' }, 'MCP Hub'),
+          h('a', { href: '#providers' }, 'Providers')))),
   ];
 }
 
@@ -683,6 +1021,210 @@ function unifiedSystemPage() {
   ];
 }
 
+let pubToken = '';
+async function pubApi(path, body) {
+  const headers = { 'content-type': 'application/json' };
+  if (pubToken) headers.authorization = 'Bearer ' + pubToken;
+  const r = await fetch(path, body === undefined ? { headers: pubToken ? { authorization: 'Bearer ' + pubToken } : {} } : { method: 'POST', headers, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({ message: 'HTTP ' + r.status }));
+  if (!r.ok) { const e = new Error(j.message || 'Request failed'); e.code = j.error; throw e; }
+  return j;
+}
+
+async function mcpHubPage() {
+  const data = await (pubToken ? pubApi('/api/mcphub/overview') : api('/api/mcphub/overview'));
+  const callHub = (path, body) => (pubToken ? pubApi(path, body) : api(path, body));
+  const tokName = input({ placeholder: 'e.g. Claude Mobile / CLI Agent', maxlength: 80 });
+  const tokMode = select([['readonly', 'Read-only (recommended)'], ['working', 'Working (create chat/memory/task)'], ['granular', 'Granular tool selection']]);
+  const tokDays = input({ type: 'number', value: '30', min: '1', max: '365' });
+  const granWrap = h('div', { class: 'inline-checks', hidden: true });
+  const allToolNames = Array.from(new Set([...(data.available_hub_tools.working || []), ...(data.custom_tools || []).map((c) => c.name)]));
+  const granBoxes = allToolNames.map((tn) => {
+    const cb = h('input', { type: 'checkbox', value: tn });
+    return [cb, h('label', { class: 'pick' }, cb, h('span', {}, tn))];
+  });
+  granWrap.append(...granBoxes.map((x) => x[1]));
+  tokMode.addEventListener('change', () => { granWrap.hidden = tokMode.value !== 'granular'; });
+  const tokOut = h('div', {});
+
+  const srvName = input({ placeholder: 'Server name', maxlength: 80 });
+  const srvUrl = input({ type: 'text', placeholder: 'https://example.com/mcp' });
+  const srvAuth = select([['none', 'No authentication'], ['api_key', 'Bearer API key (AES-GCM encrypted)'], ['oauth', 'OAuth metadata']]);
+  const srvKey = input({ type: 'password', autocomplete: 'off', placeholder: 'Optional API key / token' });
+  const srvMarket = { id: '' };
+
+  const ctName = input({ placeholder: 'e.g. summarize_spec', maxlength: 48 });
+  const ctDesc = input({ placeholder: 'Short description of what this tool does', maxlength: 240 });
+  const ctPerm = select([['readonly', 'Read-only'], ['working', 'Working']]);
+  const ctType = select([['template', 'Prompt template'], ['intel', 'Local math / intel'], ['webhook', 'HTTPS webhook']]);
+  const ctBody = h('textarea', { rows: 2, placeholder: 'Template with {{input}} or https:// endpoint for webhook' });
+
+  return [
+    back('more', t('More')),
+    h('h1', {}, 'MCP Hub'),
+    h('p', { class: 'soft' }, 'Your tenant-scoped MCP endpoint (' + data.tenant_id + '). Manage scoped tokens, external HTTPS MCP servers, verified marketplace entries, custom tools, and audit history.'),
+    card(h('h2', {}, 'Personal MCP Endpoint'),
+      code(data.personal_endpoint),
+      act('Copy endpoint', async (b) => { await navigator.clipboard.writeText(data.personal_endpoint); b.textContent = 'Copied'; }, 'quiet'),
+      h('p', { class: 'fine' }, 'Authenticate with Authorization: Bearer amh_… using a scoped token created below.')),
+    card(h('h2', {}, 'Create Scoped Hub Token'),
+      field('Token name', tokName),
+      field('Permission mode', tokMode),
+      granWrap,
+      field('Expires in (days)', tokDays),
+      act('Create token', async () => {
+        const chosen = tokMode.value === 'granular' ? granBoxes.filter((x) => x[0].checked).map((x) => x[0].value) : [];
+        const k = await callHub('/api/mcphub/tokens', { name: tokName.value.trim(), mode: tokMode.value, days: Number(tokDays.value) || 30, allowed_tools: chosen });
+        tokOut.replaceChildren(h('p', { class: 'soft' }, 'Copy this token now — it is hashed with SHA-256 and never shown again:'), code(k.token), act('Copy token', async (b) => { await navigator.clipboard.writeText(k.token); b.textContent = 'Copied'; }, 'quiet'));
+        tokName.value = '';
+      }),
+      tokOut),
+    card(h('h2', {}, 'Active & Revoked Tokens (' + (data.tokens || []).length + ')'),
+      ...(data.tokens || []).map((tk) => h('div', { class: 'item' },
+        h('div', {}, h('b', {}, tk.name + ' (' + tk.token_hint + ')'),
+          h('p', { class: 'soft' }, tk.mode + ' · ' + tk.call_count + ' calls · ' + (tk.revoked ? 'Revoked' : 'Active until ' + when(tk.expires_at)))),
+        !tk.revoked && careful('Revoke', async () => { await callHub('/api/mcphub/tokens/revoke', { id: tk.id }); refresh(); }))),
+      !(data.tokens || []).length && empty('No hub tokens created yet.')),
+    card(h('h2', {}, 'Verified MCP Marketplace'),
+      ...(data.marketplace || []).map((m) => h('div', { class: 'item' },
+        h('div', {}, h('b', {}, m.name + (m.verified ? ' ✓' : '')),
+          h('p', { class: 'soft' }, m.category + ' · ' + m.description)),
+        act('Use', async () => { srvName.value = m.name; srvUrl.value = m.url; srvAuth.value = m.auth_type; srvMarket.id = m.id; srvName.scrollIntoView({ behavior: 'smooth' }); }, 'quiet')))),
+    card(h('h2', {}, 'Add External HTTPS MCP Server'),
+      field('Name', srvName),
+      field('HTTPS URL', srvUrl),
+      field('Authentication', srvAuth),
+      field('API Key (stored encrypted, optional)', srvKey),
+      act('Save server', async () => {
+        await callHub('/api/mcphub/servers', { name: srvName.value.trim(), url: srvUrl.value.trim(), auth_type: srvAuth.value, api_key: srvKey.value.trim(), marketplace_id: srvMarket.id });
+        srvKey.value = '';
+        refresh();
+      }),
+      h('p', { class: 'fine' }, 'Private IPs, http://, credentials in URLs, and redirects are blocked automatically.')),
+    card(h('h2', {}, 'Connected External Servers (' + (data.servers || []).length + ')'),
+      ...(data.servers || []).map((sv) => h('div', { class: 'card' },
+        h('b', {}, sv.name),
+        h('p', { class: 'soft' }, sv.url),
+        fact('Status', sv.last_status + (sv.secret_hint ? ' · key ' + sv.secret_hint : '')),
+        sv.last_error && h('p', { class: 'err' }, sv.last_error),
+        Array.isArray(sv.discovered_tools) && sv.discovered_tools.length > 0 && h('div', { class: 'tool-tags' }, ...sv.discovered_tools.map((dt) => h('span', { class: 'tool-tag' }, dt.name))),
+        h('div', { class: 'row' },
+          act('Test & Discover Tools', async () => { await callHub('/api/mcphub/servers/test', { id: sv.id }); refresh(); }, 'quiet'),
+          careful('Delete', async () => { await callHub('/api/mcphub/servers/delete', { id: sv.id }); refresh(); })))),
+      !(data.servers || []).length && empty('No external MCP servers connected yet.')),
+    card(h('h2', {}, 'Register Custom Tool'),
+      field('Tool name (lowercase_underscores)', ctName),
+      field('Description', ctDesc),
+      field('Permission', ctPerm),
+      field('Handler type', ctType),
+      field('Template or HTTPS webhook URL', ctBody),
+      act('Add custom tool', async () => {
+        const isHook = ctType.value === 'webhook';
+        await callHub('/api/mcphub/custom-tools', { name: ctName.value.trim(), description: ctDesc.value.trim(), permission: ctPerm.value, handler_type: ctType.value, endpoint: isHook ? ctBody.value.trim() : '', template: isHook ? '' : ctBody.value });
+        refresh();
+      }),
+      ...(data.custom_tools || []).map((ct) => h('div', { class: 'item' },
+        h('div', {}, h('b', {}, ct.name), h('p', { class: 'soft' }, ct.handler_type + ' · ' + ct.permission + ' · ' + ct.call_count + ' calls — ' + ct.description)),
+        careful('Delete', async () => { await callHub('/api/mcphub/custom-tools/delete', { id: ct.id }); refresh(); })))),
+    card(h('h2', {}, 'MCP Hub Audit Log'),
+      (data.audit || []).length ? logList((data.audit || []).map((a) => [a.ts, a.actor, a.action + ' ' + a.target, a.outcome, a.detail])) : empty('No MCP Hub events logged yet.')),
+  ];
+}
+
+async function publicAccountsPage() {
+  const adminData = await api('/api/public/invites').catch(() => null);
+  const invLabel = input({ placeholder: 'e.g. Research colleague', maxlength: 80 });
+  const invDays = input({ type: 'number', value: '7', min: '1', max: '90' });
+  const invOut = h('div', {});
+
+  const regCode = input({ placeholder: 'inv_…' });
+  const regEmail = input({ type: 'email', placeholder: 'member@example.com' });
+  const regName = input({ placeholder: 'Display name' });
+  const regPass = input({ type: 'password', autocomplete: 'new-password', placeholder: 'Min 10 characters' });
+  const logEmail = input({ type: 'email', placeholder: 'member@example.com' });
+  const logPass = input({ type: 'password', autocomplete: 'current-password' });
+  const authOut = h('div', {});
+
+  let me = null;
+  if (pubToken) {
+    try { me = await pubApi('/api/public/me'); } catch { pubToken = ''; }
+  }
+
+  const out = [
+    back('more', t('More')),
+    h('h1', {}, 'Public Edition Accounts'),
+    h('p', { class: 'soft' }, 'Invite-only, strictly isolated multi-tenant accounts. Member accounts have personal chats, memories, encrypted BYOK keys, and a personal MCP Hub — zero access to owner secrets or production MCP.'),
+  ];
+
+  if (adminData) {
+    out.push(
+      card(h('h2', {}, 'Owner: Generate Invite Code'),
+        field('Label', invLabel),
+        field('Valid for (days)', invDays),
+        act('Create invite', async () => {
+          const r = await api('/api/public/invites', { label: invLabel.value.trim(), days: Number(invDays.value) || 7 });
+          invOut.replaceChildren(h('p', { class: 'soft' }, 'Single-use invite code (copy now):'), code(r.invite_code), act('Copy invite', async (b) => { await navigator.clipboard.writeText(r.invite_code); b.textContent = 'Copied'; }, 'quiet'));
+          invLabel.value = '';
+        }),
+        invOut),
+      card(h('h2', {}, 'Member Directory (' + (adminData.members || []).length + ')'),
+        h('p', { class: 'fine' }, 'Aggregate account metadata only. Member chats, memories, and API keys are strictly isolated.'),
+        ...(adminData.members || []).map((m) => h('div', { class: 'item' },
+          h('div', {}, h('b', {}, m.display_name + ' (' + m.email + ')'), h('p', { class: 'soft' }, (m.disabled ? 'Disabled' : 'Active') + ' · joined ' + when(m.created_at))),
+          act(m.disabled ? 'Enable' : 'Disable', async () => { await api('/api/public/accounts/disable', { account_id: m.id, disabled: !m.disabled }); refresh(); }, 'quiet'))),
+        !(adminData.members || []).length && empty('No Public Edition member accounts yet.')),
+    );
+  }
+
+  if (me && me.account) {
+    const pName = input({ value: me.account.display_name || '' });
+    const pDrive = input({ value: me.account.drive_folder_hint || '', placeholder: 'Optional personal Drive folder ID' });
+    const pGh = input({ value: me.account.github_repo_hint || '', placeholder: 'Optional owner/repo hint' });
+    const keyName = select([['gemini', 'Gemini Free API Key'], ['groq', 'Groq Free API Key'], ['openrouter', 'OpenRouter :free API Key'], ['github_token', 'Personal GitHub Token'], ['telegram_bot', 'Personal Telegram Bot Token']]);
+    const keyVal = input({ type: 'password', autocomplete: 'off', placeholder: 'Secret stored AES-256-GCM encrypted' });
+    const noBill = h('input', { type: 'checkbox' });
+    const memK = input({ placeholder: 'Memory key' }), memV = input({ placeholder: 'Memory value' });
+    out.push(
+      card(h('h2', {}, 'Signed in as Member: ' + me.account.email),
+        fact('Tenant ID', me.account.id),
+        fact('Isolated Chats', me.counts.chats),
+        fact('Isolated Memories', me.counts.memories),
+        h('div', { class: 'row' },
+          h('a', { href: '#mcphub', class: 'button quiet' }, 'Open Personal MCP Hub'),
+          act('Sign out member', async () => { await pubApi('/api/public/logout', {}); pubToken = ''; refresh(); }, 'quiet'))),
+      card(h('h2', {}, 'Personal Profile & Integration Hints'),
+        field('Display name', pName), field('Google Drive folder hint', pDrive), field('GitHub repo hint', pGh),
+        act('Save profile', async () => { await pubApi('/api/public/profile', { display_name: pName.value, drive_folder_hint: pDrive.value, github_repo_hint: pGh.value }); refresh(); })),
+      card(h('h2', {}, 'Personal Encrypted BYOK Keys'),
+        field('Integration', keyName), field('Value', keyVal),
+        h('label', { class: 'pick' }, noBill, h('span', {}, 'For AI keys: confirm no billing is linked.')),
+        act('Save key', async () => { await pubApi('/api/public/keys', { name: keyName.value, value: keyVal.value.trim(), no_billing_confirmed: noBill.checked }); keyVal.value = ''; refresh(); }),
+        ...Object.entries(me.integrations || {}).map(([k, v]) => fact(k, v.hint))),
+      card(h('h2', {}, 'Save Personal Isolated Memory'),
+        field('Key', memK), field('Value', memV),
+        act('Save', async () => { await pubApi('/api/public/memories', { key: memK.value, value: memV.value }); refresh(); })),
+    );
+  } else {
+    out.push(
+      card(h('h2', {}, 'Member Sign-Up (Invite-Only)'),
+        field('Invite code', regCode), field('Email', regEmail), field('Display name', regName), field('Password (min 10 chars)', regPass),
+        act('Create member account', async () => {
+          const r = await pubApi('/api/public/register', { invite_code: regCode.value.trim(), email: regEmail.value.trim(), display_name: regName.value.trim(), password: regPass.value });
+          pubToken = r.token;
+          refresh();
+        })),
+      card(h('h2', {}, 'Member Sign-In'),
+        field('Email', logEmail), field('Password', logPass),
+        act('Sign in as member', async () => {
+          const r = await pubApi('/api/public/login', { email: logEmail.value.trim(), password: logPass.value });
+          pubToken = r.token;
+          refresh();
+        }), authOut),
+    );
+  }
+  return out;
+}
+
 const ICONS = {
   home: 'M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z',
   tasks: 'M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2',
@@ -703,9 +1245,7 @@ let body = null, visit = 0;
 function frame() {
   document.documentElement.lang = lang;
   body = h('div', { id: 'page', 'aria-live': 'polite' });
-  const navItems = overview && overview.engine
-    ? [['home', 'Home'], ['tasks', 'Tasks'], ['team', 'Team'], ['approvals', 'Approvals'], ['projects', 'Projects'], ['more', 'More']]
-    : [['home', 'Chat'], ['search', 'Search'], ['brain', 'Brain'], ['system', 'System']];
+  const navItems = [['home', 'Home'], ['tasks', 'Tasks'], ['team', 'Team'], ['approvals', 'Approvals'], ['projects', 'Projects'], ['more', 'More']];
   show(body, h('nav', { 'aria-label': 'Workspace navigation' }, navItems.map(([k, n]) => h('a', { href: '#' + k, 'data-k': k }, icon(k), h('span', {}, t(n))))));
 }
 async function route() {
@@ -713,9 +1253,7 @@ async function route() {
   const mine = ++visit;
   const [name, ...rest] = (location.hash.slice(1) || 'home').split('/').map(decodeURIComponent);
   const key = Object.hasOwn(PAGES, name) ? name : 'home';
-  const tab = overview && overview.engine
-    ? ({ task: 'tasks', schedules: 'tasks', repo: 'projects', project: 'projects' }[key] || (['home', 'tasks', 'team', 'approvals', 'projects'].includes(key) ? key : 'more'))
-    : (['home', 'search', 'brain', 'system'].includes(key) ? key : 'home');
+  const tab = ({ task: 'tasks', schedules: 'tasks', repo: 'projects', project: 'projects' }[key] || (['home', 'tasks', 'team', 'approvals', 'projects'].includes(key) ? key : 'more'));
   for (const a of root.querySelectorAll('nav a')) if (a.dataset.k === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   body.classList.add('busy');
   if (!body.firstChild) body.append(h('p', { class: 'soft' }, t('Loading…')));
@@ -763,6 +1301,7 @@ async function start() {
     if (!s.claimed) return show(h('h1', {}, 'AI Workspace'), h('p', {}, t('This workspace waits for its owner. Open the setup link you received.')));
     if (!s.signed_in) return passForm(s);
     overview = await api('/api/owner/overview');
+    await loadProdMcpStatus();
     route();
   } catch (e) { show(h('h1', {}, 'AI Workspace'), h('p', { class: 'err' }, e.message), act(t('Try again'), start)); }
 }

@@ -66,6 +66,9 @@ const bindings = {
     : {}),
   ...(process.env.CI_OWNER_ID ? { CI_OWNER_ID: process.env.CI_OWNER_ID } : {}),
   ...(process.env.BUILD ? { BUILD: process.env.BUILD } : {}),
+  ...(process.env.GEMINI_API_KEY ? { GEMINI_API_KEY: process.env.GEMINI_API_KEY } : {}),
+  ...(process.env.GROQ_API_KEY ? { GROQ_API_KEY: process.env.GROQ_API_KEY } : {}),
+  ...(process.env.OPENROUTER_API_KEY ? { OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY } : {}),
 };
 
 const mf = new Miniflare({
@@ -86,7 +89,7 @@ const existingSettings = await db
   .first();
 
 if (!existingSettings) {
-  const migrationSql = ['0001_init', '0002_providers', '0003_workspace']
+  const migrationSql = ['0001_init', '0002_providers', '0003_workspace', '0004_platform']
     .map((name) =>
       readFileSync(new URL(`./gateway/migrations/${name}.sql`, root), 'utf8'),
     )
@@ -98,6 +101,20 @@ if (!existingSettings) {
 
   for (const stmt of migrationSql) {
     await db.prepare(stmt).run();
+  }
+} else {
+  const hasPlatform = await db
+    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='mcp_hub_tokens'")
+    .first();
+  if (!hasPlatform) {
+    const additiveSql = ['0003_workspace', '0004_platform']
+      .map((name) => readFileSync(new URL(`./gateway/migrations/${name}.sql`, root), 'utf8'))
+      .join('\n')
+      .replace(/^--.*$/gm, '')
+      .split(/;\s*\n(?!SELECT)/)
+      .map((stmt) => stmt.trim().replace(/;$/, ''))
+      .filter(Boolean);
+    for (const stmt of additiveSql) await db.prepare(stmt).run();
   }
 }
 
@@ -478,7 +495,9 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { ok: false, error: 'invalid_json', message: 'Invalid JSON body' });
       }
       try {
-        const result = await prodMcp.callReadOnlyTool(parsed?.name, parsed?.arguments ?? {});
+        const result = parsed?.confirm === true
+          ? await prodMcp.callAuthorizedTool(parsed?.name, parsed?.arguments ?? {}, { confirm: true })
+          : await prodMcp.callReadOnlyTool(parsed?.name, parsed?.arguments ?? {});
         return sendJson(res, 200, { ok: true, result });
       } catch (err) {
         const status = err instanceof AdapterError ? err.status : 502;
@@ -765,4 +784,6 @@ server.listen(PORT, HOST, () => {
       ? 'Owner setup: link-based claim enabled via INITIAL_CLAIM_CODE'
       : 'Owner setup: first-run inline preview setup active until claimed',
   );
+  const mcpInfo = prodMcp.status();
+  console.log(`Production MCP: ${mcpInfo.configured ? `configured (${mcpInfo.mode}, ${mcpInfo.allowed_tool_count} read-only tools)` : 'standalone-local (no token in env)'}`);
 });

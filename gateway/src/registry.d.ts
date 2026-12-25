@@ -26,5 +26,10 @@ declare module "*/shared/intel.js" {
   export function computeStats(nums: number[]): { ok: boolean; count?: number; sum?: number; mean?: number; median?: number; min?: number; max?: number; range?: number; stddev?: number; error?: string };
   export function molarMass(formula: string): { ok: boolean; formula?: string; mass?: number; parts?: string[]; error?: string };
 }
+declare module "*/shared/roles.json" {
+  export interface RoleDef { name: string; chief: string | null; duty: string; tools: string[]; covers: string[]; }
+  const roles: Record<string, RoleDef>;
+  export default roles;
+}
 declare module "*.txt" { const s: string; export default s; }
 declare module "*.gs" { const s: string; export default s; }
