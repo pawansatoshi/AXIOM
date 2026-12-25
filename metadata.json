@@ -1,0 +1,5 @@
+{
+  "name": "Universal AI Autonomous Workspace",
+  "description": "Google-first autonomous AI workspace with an MCP and REST gateway.",
+  "requestFramePermissions": []
+}
