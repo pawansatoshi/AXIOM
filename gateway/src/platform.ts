@@ -123,8 +123,11 @@ export async function ensurePlatformSchema(db: D1Database): Promise<void> {
     `CREATE INDEX IF NOT EXISTS mcp_ctool_tenant ON mcp_custom_tools(tenant_id)`,
     `CREATE TABLE IF NOT EXISTS mcp_hub_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL DEFAULT '', outcome TEXT NOT NULL DEFAULT 'ok', detail TEXT NOT NULL DEFAULT '', ts INTEGER NOT NULL)`,
     `CREATE INDEX IF NOT EXISTS mcp_audit_tenant ON mcp_hub_audit(tenant_id, ts DESC)`,
+    `CREATE TABLE IF NOT EXISTS pub_oidc_states (state TEXT PRIMARY KEY, nonce TEXT NOT NULL, verifier TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL)`,
   ];
   for (const sql of stmts) await db.prepare(sql).run();
+  // Safe additive column migration for existing DBs
+  try { await db.prepare("ALTER TABLE pub_accounts ADD COLUMN google_sub TEXT").run(); } catch { /* already exists */ }
   platformSchemaReady = true;
 }
 
@@ -325,9 +328,152 @@ export async function publicRoutes(req: Request, env: Env, p: string, url: URL, 
     return json({ ok: true }, 200, { "set-cookie": `${PUB_COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0` });
   }
 
+  // ---- Genuine Continue with Google (OIDC, login strictly separate from Drive/Gmail scopes) ----
+  const googleRedirectUri = `${env.PUBLIC_ORIGIN.replace(/\/+$/, "")}/api/public/auth/google/callback`;
+  const googleConfigured = Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
+  if (p === "/api/public/auth/google/status" && method === "GET") {
+    return json({
+      configured: googleConfigured,
+      redirect_uri: googleRedirectUri,
+      scopes: ["openid", "email", "profile"],
+      setup_steps: googleConfigured ? [] : [
+        "Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in your deployment environment (zero billing required).",
+        `Add Authorized redirect URI in Google Cloud Console: ${googleRedirectUri}`,
+        "Keep Gmail/Drive/YouTube scopes separate from login — connect personal Drive only when you opt in.",
+      ],
+    });
+  }
+  if (p === "/api/public/auth/google/start" && method === "GET") {
+    if (!googleConfigured) {
+      return json({
+        error: "google_oauth_not_configured",
+        message: "Google sign-in is not yet configured on this server.",
+        redirect_uri: googleRedirectUri,
+        setup_steps: [
+          "Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in server environment.",
+          `Register authorized redirect URI: ${googleRedirectUri}`,
+        ],
+      }, 503);
+    }
+    const state = random(20);
+    const nonce = random(20);
+    const verifier = random(32);
+    const challengeHash = new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(verifier)));
+    const challenge = b64url(challengeHash);
+    const ts = now();
+    await db.prepare("DELETE FROM pub_oidc_states WHERE expires_at<?").bind(ts).run();
+    await db.prepare("INSERT INTO pub_oidc_states (state, nonce, verifier, created_at, expires_at) VALUES (?,?,?,?,?)")
+      .bind(state, nonce, verifier, ts, ts + 600_000).run();
+    const authUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+    authUrl.searchParams.set("client_id", env.GOOGLE_CLIENT_ID!);
+    authUrl.searchParams.set("redirect_uri", googleRedirectUri);
+    authUrl.searchParams.set("response_type", "code");
+    authUrl.searchParams.set("scope", "openid email profile");
+    authUrl.searchParams.set("state", state);
+    authUrl.searchParams.set("nonce", nonce);
+    authUrl.searchParams.set("code_challenge", challenge);
+    authUrl.searchParams.set("code_challenge_method", "S256");
+    authUrl.searchParams.set("prompt", "select_account");
+    return new Response(null, { status: 302, headers: { location: authUrl.toString(), "cache-control": "no-store" } });
+  }
+  if (p === "/api/public/auth/google/callback" && method === "GET") {
+    if (!googleConfigured) throw new AppError(503, "google_oauth_not_configured", "Google sign-in is not configured");
+    const code = url.searchParams.get("code") || "";
+    const state = url.searchParams.get("state") || "";
+    if (!code || !state) throw new AppError(400, "invalid_callback", "Missing OAuth code or state");
+    const row = await db.prepare("DELETE FROM pub_oidc_states WHERE state=? AND expires_at>? RETURNING nonce, verifier")
+      .bind(state, now()).first<{ nonce: string; verifier: string }>();
+    if (!row) throw new AppError(403, "invalid_state", "OAuth state expired or already used");
+    const tokRes = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        code,
+        client_id: env.GOOGLE_CLIENT_ID!,
+        client_secret: env.GOOGLE_CLIENT_SECRET!,
+        redirect_uri: googleRedirectUri,
+        grant_type: "authorization_code",
+        code_verifier: row.verifier,
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!tokRes.ok) throw new AppError(502, "google_token_error", "Google token exchange failed");
+    const tokData: any = await tokRes.json();
+    const idToken = String(tokData?.id_token || "");
+    if (!idToken) throw new AppError(502, "missing_id_token", "Google did not return an ID token");
+    const verifyRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`, {
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!verifyRes.ok) throw new AppError(401, "invalid_id_token", "Google ID token verification failed");
+    const claims: any = await verifyRes.json();
+    const validIss = claims.iss === "https://accounts.google.com" || claims.iss === "accounts.google.com";
+    const expMs = Number(claims.exp || 0) * 1000;
+    if (!validIss || claims.aud !== env.GOOGLE_CLIENT_ID || expMs <= now() || claims.email_verified !== "true" || !claims.sub) {
+      throw new AppError(401, "invalid_claims", "Google account verification claims failed");
+    }
+    if (claims.nonce && claims.nonce !== row.nonce) throw new AppError(401, "nonce_mismatch", "OIDC nonce mismatch");
+    const gSub = String(claims.sub);
+    const email = String(claims.email || "").trim().toLowerCase();
+    const dispName = clip(String(claims.name || email.split("@")[0] || "Member"), 80);
+    let acctRow = await db.prepare("SELECT id, disabled FROM pub_accounts WHERE google_sub=?").bind(gSub).first<{ id: string; disabled: number }>();
+    if (!acctRow && email) {
+      const byEmail = await db.prepare("SELECT id, disabled FROM pub_accounts WHERE email=?").bind(email).first<{ id: string; disabled: number }>();
+      if (byEmail) {
+        await db.prepare("UPDATE pub_accounts SET google_sub=? WHERE id=?").bind(gSub, byEmail.id).run();
+        acctRow = byEmail;
+      }
+    }
+    let acctId = acctRow?.id || "";
+    if (!acctRow) {
+      acctId = id("acct");
+      const ts = now();
+      const salt = random(16);
+      const unusableHash = await hashPassword(random(32), salt);
+      await db.prepare(
+        "INSERT INTO pub_accounts (id, email, display_name, password_salt, password_hash, role, disabled, google_sub, created_at, last_login_at) VALUES (?,?,?,?,?,'member',0,?,?,?)",
+      ).bind(acctId, email, dispName, salt, unusableHash, gSub, ts, ts).run();
+    } else if (acctRow.disabled) {
+      throw new AppError(403, "account_disabled", "This account is disabled");
+    } else {
+      await db.prepare("UPDATE pub_accounts SET last_login_at=? WHERE id=?").bind(now(), acctId).run();
+    }
+    const sess = await createPublicSession(env, acctId);
+    return new Response(null, {
+      status: 302,
+      headers: {
+        location: `${env.PUBLIC_ORIGIN.replace(/\/+$/, "")}/#accounts`,
+        "set-cookie": sess.cookie,
+        "cache-control": "no-store",
+      },
+    });
+  }
+
   // All remaining /api/public/* routes require a valid Public Edition account session (strictly tenant-scoped)
   const acct = await getPublicSession(env, req);
   if (!acct) throw new AppError(401, "unauthorized", "Sign in to your Public Edition account");
+  const pubHasBearer = /^Bearer axp_/.test(req.headers.get("authorization") ?? "");
+  if (!pubHasBearer && method === "POST" && req.headers.get("x-csrf") !== acct.csrf) {
+    throw new AppError(403, "csrf", "Invalid CSRF token");
+  }
+
+  if (p === "/api/public/password" && method === "POST") {
+    const b = await readJson(req, 4000);
+    const curPw = String(b.current_password || "");
+    const nextPw = String(b.new_password || "");
+    if (nextPw.length < 10) throw new AppError(400, "weak_password", "New password must be at least 10 characters");
+    const row = await db.prepare("SELECT password_salt, password_hash FROM pub_accounts WHERE id=?").bind(acct.account_id).first<{ password_salt: string; password_hash: string }>();
+    if (!row || !(await safeEqual(await hashPassword(curPw, row.password_salt), row.password_hash))) {
+      throw new AppError(401, "bad_login", "Current password is incorrect");
+    }
+    const newSalt = random(16);
+    const newHash = await hashPassword(nextPw, newSalt);
+    await db.batch([
+      db.prepare("UPDATE pub_accounts SET password_salt=?, password_hash=? WHERE id=?").bind(newSalt, newHash, acct.account_id),
+      db.prepare("DELETE FROM pub_sessions WHERE account_id=?").bind(acct.account_id),
+    ]);
+    const sess = await createPublicSession(env, acct.account_id);
+    return json({ ok: true, token: sess.token, csrf: sess.csrf }, 200, { "set-cookie": sess.cookie });
+  }
 
   if (p === "/api/public/me" && method === "GET") {
     const profile = await db.prepare("SELECT id, email, display_name, role, drive_folder_hint, github_repo_hint, created_at FROM pub_accounts WHERE id=?").bind(acct.account_id).first();

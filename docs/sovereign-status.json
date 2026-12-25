@@ -1,0 +1,60 @@
+{
+  "schema": "axiom-sovereign-status-v1",
+  "updated_at": "2026-12-25T06:42:00Z",
+  "repository": "https://github.com/pawansatoshi/AXIOM",
+  "branch": "main",
+  "production_url": "https://uaiw.pawansatoshi.workers.dev/",
+  "fetched_commit": "7367e8172cd089faccfad7ad7ae202984d4626ff",
+  "phases": {
+    "P0": {
+      "name": "Dev Preview, Auth, Secrets & Isolation",
+      "status": "tested",
+      "notes": "Isolated Miniflare/D1 dev server on port 3000 with fresh dev-only secrets, PBKDF2 owner auth, CSRF checks on POST/DELETE cookie mutations across owner/public/mcphub/workspace routes, and no billing or Cloud SQL."
+    },
+    "P1": {
+      "name": "Full Feature Restoration & Live Production MCP",
+      "status": "live_mcp_verified",
+      "notes": "All 6 tabs, 31 specialist roles, and 21 More screens restored. Preview server connects to live Production MCP read-only (33 allowed tools, writes blocked by default)."
+    },
+    "P2": {
+      "name": "Deterministic Independent Intelligence Engine",
+      "status": "tested",
+      "notes": "Unicode/Devanagari & Hindi/English math normalization (888 × 999 कितना है? -> 887112, ८८८ × ९९९ कितना है? -> 887112, 12 ÷ 4 कितना होता है? -> 3, 400 का 25% -> 100), trailing-? arithmetic, combinatorics, compound interest, calculus, stats, chemistry, physics, cron, and 18/18 fixed holdout benchmark."
+    },
+    "P3": {
+      "name": "Durable Memory, Vault Backup/Restore & Offline Queue",
+      "status": "tested",
+      "notes": "D1/FTS5 conversations, archive/unarchive, per-reply Retry, localStorage offline idempotent outbox, portable axiom-vault-v1 export/import with contains_credentials=false, secret filtering, and tombstone check."
+    },
+    "P4": {
+      "name": "Automatic Free AI Failover & Tenant Key Isolation",
+      "status": "tested",
+      "notes": "Privacy-aware Auto (Free Failover) default with per-provider circuit breaker & Retry-After cooldowns. Deterministic local first -> zero-key live research -> Gemini -> optional Cloudflare AI (owner only) -> Groq -> OpenRouter (:free). Secrets/personal sensitive data fail closed."
+    },
+    "P5": {
+      "name": "Public Edition Multi-Tenant Isolation & Personal MCP Hub",
+      "status": "tested",
+      "notes": "Invite-only PBKDF2 accounts, password rotation revoking prior sessions, genuine Google OIDC routes (/api/public/auth/google/* with state, nonce, PKCE, tokeninfo checks), per-tenant /api/workspace/* isolation, scoped amh_* MCP Hub tokens, and SSRF guards."
+    },
+    "P6": {
+      "name": "Scheduler Reliability, Real Metrics & Mobile UX",
+      "status": "tested",
+      "notes": "Script-locked ensureTrigger() and idempotent legacy migration in engine/Engine.gs, real measured D1 metrics endpoint (/api/workspace/metrics) shown in Operations & System screens, verified responsive layout on 320/360/1440."
+    },
+    "P7": {
+      "name": "Zero-Key Live Knowledge, Large Attachments & Default Failover",
+      "status": "tested",
+      "notes": "Fetched directly from public main commit 7367e8172cd089faccfad7ad7ae202984d4626ff. Implemented keyless Wikipedia EN/HI, Google News RSS, Open-Meteo weather, Crossref papers with D1 caching & citations; removed 40 KB cutoff in favor of 256 KB chunked uploads up to 25 MB with segment retrieval & tenant isolation; Hindi/Unicode math; privacy-aware Auto default; Google OIDC endpoints with honest setup checklist."
+    },
+    "P7.1": {
+      "name": "ChatGPT-Style Attachment UX & Removal Controls",
+      "status": "tested",
+      "notes": "Multi-file picker, image thumbnail previews (blob: CSP), filename/size/progress bar, accessible 44x44px × remove button (aborts upload, deletes partial server record, revokes blob URL), Retry on error, Clear all, and draft preservation."
+    }
+  },
+  "external_blockers": [
+    "GitHub main push/sync requires a GitHub token or .git repository access inside this container (none present — read-only public fetch succeeded).",
+    "Cloudflare Workers production deploy requires Cloudflare credentials outside this container.",
+    "Live Google OIDC sign-in requires GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the deployment environment (consolidated checklist rendered inside More → Public Edition)."
+  ]
+}

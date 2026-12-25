@@ -72,10 +72,27 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     }
     const pubSess = await getPublicSession(env, req);
     if (!pubSess) throw new AppError(401, "login_required", "Please sign in");
+    const hasBearer = /^Bearer axp_/.test(req.headers.get("authorization") ?? "");
+    if (!hasBearer && req.method === "POST" && req.headers.get("x-csrf") !== pubSess.csrf) {
+      throw new AppError(403, "csrf", "Invalid CSRF token");
+    }
     return mcpHubRoutes(req, env, p, url, pubSess.account_id, false);
   }
   if (p.startsWith("/api/auth/")) return authRoutes(req, env, p, ip);
-  if (p.startsWith("/api/workspace/")) { await requireSession(env, req); return workspaceRoutes(req, env, p, url, "owner"); }
+  if (p.startsWith("/api/workspace/")) {
+    const ownerSess = await session(env, req);
+    if (ownerSess) {
+      await requireSession(env, req);
+      return workspaceRoutes(req, env, p, url, "owner");
+    }
+    const pubSess = await getPublicSession(env, req);
+    if (!pubSess) throw new AppError(401, "login_required", "Please sign in");
+    const hasBearer = /^Bearer axp_/.test(req.headers.get("authorization") ?? "");
+    if (!hasBearer && (req.method === "POST" || req.method === "DELETE") && req.headers.get("x-csrf") !== pubSess.csrf) {
+      throw new AppError(403, "csrf", "Invalid CSRF token");
+    }
+    return workspaceRoutes(req, env, p, url, pubSess.account_id);
+  }
   if (p.startsWith("/api/owner/")) { await requireSession(env, req); return ownerRoutes(req, env, p, url); }
   if (p.startsWith("/api/v1/") || p === "/openapi.json") return apiRoutes(req, env, p, url);
   if (req.method === "GET" || req.method === "HEAD") { const a = asset(p, req, p === "/" ? await proofTag(env) : ""); if (a) return a; }

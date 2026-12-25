@@ -17,6 +17,9 @@ export interface Env {
   GEMINI_API_KEY?: string;
   GROQ_API_KEY?: string;
   OPENROUTER_API_KEY?: string;
+  /** Optional Google OIDC credentials for Public Edition Continue with Google sign-in. */
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
 }
 export type Role = "owner" | "agent" | "ci" | "reader";
 export interface Principal { id: string; name: string; role: Role; repos: string[]; /** Scopes of connected services the owner gave this app. */ grants: string[] }

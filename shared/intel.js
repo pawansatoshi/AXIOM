@@ -597,8 +597,74 @@ export function runLocalIntel(rawQuery) {
     return { ok: true, kind: 'text', source: 'local-deterministic', answer: out };
   }
 
-  if (/^[0-9+\-*/^().%\s]+$/.test(q)) {
-    const res = safeEvalMath(q);
+  const comb = /^(\d+)\s*([CP])\s*(\d+)\s*\??$/i.exec(q);
+  if (comb) {
+    const n = Number(comb[1]);
+    const r = Number(comb[3]);
+    if (!Number.isInteger(n) || !Number.isInteger(r) || n < 0 || r < 0 || r > n || n > 170) {
+      return { ok: false, kind: 'math', source: 'local-deterministic', answer: 'Enter integers with 0 ≤ r ≤ n ≤ 170.' };
+    }
+    const isC = comb[2].toUpperCase() === 'C';
+    let res = 1;
+    const k = isC ? Math.min(r, n - r) : r;
+    for (let i = 1; i <= k; i++) res = isC ? (res * (n - k + i)) / i : res * (n - i + 1);
+    return { ok: true, kind: 'math', source: 'local-deterministic', answer: String(Math.round(res)) };
+  }
+
+  const ci = /^(?:compound(?:\s+interest)?|ci):\s*(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)%\s+(\d+(?:\.\d+)?)(?:\s+(\d+))?\s*\??$/i.exec(q);
+  if (ci) {
+    const principal = Number(ci[1]);
+    const rate = Number(ci[2]) / 100;
+    const years = Number(ci[3]);
+    const freq = ci[4] ? Number(ci[4]) : 1;
+    if (principal < 0 || rate < 0 || years < 0 || freq < 1 || years > 500 || freq > 365) {
+      return { ok: false, kind: 'finance', source: 'local-deterministic', answer: 'Enter valid non-negative principal, rate %, years (≤500), and optional compounding frequency (1–365).' };
+    }
+    const amount = principal * Math.pow(1 + rate / freq, freq * years);
+    const interest = amount - principal;
+    return { ok: true, kind: 'finance', source: 'local-deterministic', answer: `Total: ${Number(amount.toPrecision(12))}\nInterest: ${Number(interest.toPrecision(12))}\n(P=${principal}, r=${ci[2]}%, t=${years}, n=${freq})` };
+  }
+
+  // Unicode & Devanagari natural-language math normalization (zero eval, zero hardcoded answers).
+  const devaMap = { '०': '0', '१': '1', '२': '2', '३': '3', '४': '4', '५': '5', '६': '6', '७': '7', '८': '8', '९': '9' };
+  const normNatMath = (raw) => {
+    let s = String(raw || '')
+      .replace(/[०-९]/g, (d) => devaMap[d] || d)
+      .replace(/[×✕✖·]/g, '*')
+      .replace(/[÷]/g, '/')
+      .replace(/[−–—]/g, '-')
+      .replace(/²/g, '^2')
+      .replace(/³/g, '^3')
+      .replace(/√\s*\(([^)]+)\)/g, '($1)^0.5')
+      .replace(/√\s*(\d+(?:\.\d+)?)/g, '($1)^0.5')
+      .replace(/(\d+)\s*(?:गुणा|into|times)\s*(\d+)/gi, '$1 * $2')
+      .replace(/(\d+)\s*(?:भाग|divided by)\s*(\d+)/gi, '$1 / $2')
+      .replace(/(\d+)\s*(?:जोड़|plus)\s*(\d+)/gi, '$1 + $2')
+      .replace(/(\d+)\s*(?:घटा|minus)\s*(\d+)/gi, '$1 - $2')
+      .replace(/^\s*(?:what\s+is|calculate|evaluate|compute|find|how\s+much\s+is|solve)\s+/i, '')
+      .replace(/\s*(?:कितना\s+(?:है|होता\s+है|होगा|आएगा|बनेगा)|का\s+मान\s+(?:क्या\s+है|निकालो|बताओ)|क्या\s+है|क्या\s+होगा|बताओ|निकालो)\s*[?।!.]*\s*$/i, '')
+      .replace(/[?।!.]+\s*$/, '')
+      .trim();
+    // Handle comma-grouped thousands like 1,000 + 2,500
+    s = s.replace(/(\d),(?=\d{3}\b)/g, '$1');
+    return s;
+  };
+
+  // Hindi/English percentage natural wording after Devanagari normalization
+  const normQ = normNatMath(q);
+  const pctAlt = /^(\d+(?:\.\d+)?)\s*%\s*(?:of|का|के)\s*(\d+(?:\.\d+)?)$/i.exec(normQ);
+  if (pctAlt) {
+    const val = (Number(pctAlt[1]) / 100) * Number(pctAlt[2]);
+    return { ok: true, kind: 'math', source: 'local-deterministic', answer: String(Number(val.toPrecision(12))) };
+  }
+  const pctHi = /^(\d+(?:\.\d+)?)\s*(?:का|के|of)\s*(\d+(?:\.\d+)?)\s*%$/i.exec(normQ);
+  if (pctHi) {
+    const val = (Number(pctHi[1]) * Number(pctHi[2])) / 100;
+    return { ok: true, kind: 'math', source: 'local-deterministic', answer: String(Number(val.toPrecision(12))) };
+  }
+
+  if (normQ && /\d/.test(normQ) && /^[0-9+\-*/^().%\s]+$/.test(normQ)) {
+    const res = safeEvalMath(normQ);
     return res.ok
       ? { ok: true, kind: 'math', source: 'local-deterministic', answer: String(res.value) }
       : { ok: false, kind: 'math', source: 'local-deterministic', answer: res.error };
@@ -608,7 +674,7 @@ export function runLocalIntel(rawQuery) {
     ok: false,
     kind: 'requires_provider',
     source: 'local-deterministic',
-    answer: 'Open-ended questions require an authorized AI provider or paired Apps Script engine. Supported deterministic commands: math, "frac: 1/3 + 1/6", "solve: 2x + 4 = 10", "solve: 1x^2 - 5x + 6 = 0", "deriv: x^2 + 3x at x=2", "integral: x^2 from 0 to 3", "stats: 2, 4, 6, 8", "molar mass: H2O", "ohm: V=12 R=4", "kinetic: m=2 v=5", "constant: c", "time: Asia/Kolkata", "400 ka 25%", "2 GB to MB", "37 C to F", "factor 360", "gcd(24, 36)", "cron: 23 */3 * * *", "word count: ...", "unicode bold: ...".',
+    answer: 'Open-ended questions require live retrieval or an authorized free AI provider. Supported deterministic commands: math (including Hindi/Unicode like "888 × 999 कितना है?"), "frac: 1/3 + 1/6", "solve: 2x + 4 = 10", "solve: 1x^2 - 5x + 6 = 0", "deriv: x^2 + 3x at x=2", "integral: x^2 from 0 to 3", "5C2", "5P2", "compound: 1000 10% 2", "stats: 2, 4, 6, 8", "molar mass: H2O", "ohm: V=12 R=4", "kinetic: m=2 v=5", "constant: c", "time: Asia/Kolkata", "400 ka 25%", "2 GB to MB", "37 C to F", "factor 360", "gcd(24, 36)", "cron: 23 */3 * * *", "word count: ...", "unicode bold: ...".',
   };
 }
 

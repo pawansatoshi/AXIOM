@@ -9,5 +9,5 @@ export function asset(path: string, req: Request, head = ""): Response | null {
   if (a) return new Response(req.method === "HEAD" ? null : a[0], { headers: { "content-type": `${a[1]}; charset=utf-8`, "cache-control": "no-cache" } });
   if (!["/", "/login", "/setup"].includes(path)) return null;
   return new Response(req.method === "HEAD" ? null : SHELL.replace("</title>", () => `</title>${head}`), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
-    "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" } });
+    "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' blob: data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" } });
 }

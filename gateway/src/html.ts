@@ -57,11 +57,28 @@ nav{z-index:20;background:var(--card);box-shadow:0 -4px 24px #00000008}nav a{min
 .tool-tag{font:12px/1.3 ui-monospace,monospace;padding:.18rem .45rem;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
 .chat-header .button.quiet,.chat-header button.quiet{background:none;color:var(--ink);border:1px solid var(--line)}
 input[type=email]{width:100%;padding:.75rem;border:1px solid var(--line);border-radius:14px;background:var(--card);color:inherit;font:inherit;font-size:16px}
-input[type=number]{width:100%;padding:.75rem;border:1px solid var(--line);border-radius:14px;background:var(--card);color:inherit;font:inherit;font-size:16px}`;
+input[type=number]{width:100%;padding:.75rem;border:1px solid var(--line);border-radius:14px;background:var(--card);color:inherit;font:inherit;font-size:16px}
+.att-tray{display:flex;flex-wrap:wrap;gap:.5rem;padding:.35rem .25rem .45rem;max-height:11rem;overflow:auto}
+.att-tray[hidden]{display:none!important}
+.att-chip{display:flex;align-items:center;gap:.45rem;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:.3rem .3rem .3rem .45rem;max-width:100%;min-width:0;flex:0 1 auto}
+.att-thumb{width:40px;height:40px;border-radius:8px;object-fit:cover;flex:none;background:var(--wash);display:flex;align-items:center;justify-content:center;font-size:1.1rem}
+.att-info{display:flex;flex-direction:column;min-width:0;max-width:155px;gap:.1rem}
+.att-name{font-size:.82rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.att-sub{font-size:.72rem;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.att-prog{height:3px;width:100%;background:var(--line);border-radius:3px;overflow:hidden;margin-top:2px}
+.att-prog>i{display:block;height:100%;background:var(--go);transition:width .15s}
+.att-err{color:var(--bad);font-size:.72rem}
+.att-rm{min-width:44px!important;min-height:44px!important;padding:0!important;border-radius:10px!important;background:transparent!important;color:var(--ink)!important;border:1px solid var(--line)!important;font-size:1.05rem!important;line-height:1;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.att-clear{min-height:36px!important;padding:.25rem .65rem!important;font-size:.78rem!important;align-self:center}
+.att-manifest{display:flex;flex-wrap:wrap;gap:.35rem;margin-bottom:.35rem}
+.att-pill{font-size:.76rem;padding:.18rem .5rem;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+.citations{margin-top:.55rem;padding-top:.45rem;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:.25rem}
+.citations a{font-size:.82rem;word-break:break-word}
+.citations .fine{font-size:.74rem}`;
 
 /** A small server-rendered page. Scripts are allowed only by hash or from this origin. */
 export function page(title: string, body: string, status = 200, formTarget = "", script = "", head = ""): Response {
   return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>${head}<style>${CSS}.chat-shell .conversation{flex:1 1 0;min-height:0;overscroll-behavior:contain}.compact-composer{flex:0 0 auto;padding:.5rem;margin:0}.chat-input-row{display:flex;align-items:flex-end;gap:.4rem}.chat-input-row textarea{flex:1;min-width:0;min-height:44px;max-height:120px;padding:.65rem .4rem;line-height:1.4}.chat-input-row button{min-width:44px;min-height:44px;padding:.5rem;flex:none}.chat-footer{display:flex;justify-content:space-between;font-size:.75rem;padding:.2rem .5rem}.chat-file:empty{display:none}.chat-settings{width:min(92vw,440px);max-height:80dvh;overflow:auto;border:1px solid var(--line);border-radius:18px;background:var(--card);color:var(--ink);padding:1rem}.chat-settings::backdrop{background:#0007}.chat-header{flex:none}.chat-header button{white-space:nowrap}.chat-shell .conversation button{min-height:32px;font-size:.8rem;padding:.4rem .6rem}.chat-shell .conversation .composer-actions{justify-content:flex-start;flex-wrap:wrap}.compact-composer input[hidden]{display:none!important}</style></head><body><main><h1>${esc(title)}</h1>${body}</main>${script ? `<script src="${script}"></script>` : ""}</body></html>`,
     { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
-      "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; form-action 'self' ${formTarget}; frame-ancestors 'none'; base-uri 'none'` } });
+      "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; img-src 'self' blob: data:; form-action 'self' ${formTarget}; frame-ancestors 'none'; base-uri 'none'` } });
 }
