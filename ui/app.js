@@ -282,7 +282,10 @@ const PAGES = {
       card(h('h2',{},'Registered engines'), ...registry.entries.map(e=>h('div',{class:'item'},h('div',{},h('b',{},e.name),h('p',{},e.kind+' · '+e.status+' · disabled'),h('p',{class:'soft'},e.target)),careful('Remove',async()=>{await api('/api/owner/engines',{remove:e.id});refresh();}))),!registry.entries.length&&empty('No custom engines registered.'))];
   },
   async home() {
-    if (!overview || !overview.engine) return unifiedChatPage();
+    return unifiedChatPage();
+  },
+  // Retain the legacy Drive-backed chat for migration and recovery only.
+  async legacyChat() {
     const chat = h('div',{'aria-live':'polite',class:'conversation'});
     const question = h('textarea',{rows:1,placeholder:'Ask anything…','aria-label':'Chat message',style:'width:100%;font-size:16px'});
     const welcome=h('div',{class:'chat-welcome'},h('h1',{},'How can I help you?'),h('p',{class:'soft'},'Research. Create. Build. Solve.')); chat.append(welcome);
