@@ -248,6 +248,89 @@ export function planSources(analysis: QueryAnalysis, mode = "quick"): SourceId[]
   return ranked.slice(0, 4);
 }
 
+export interface CapabilityPlan {
+  mode: "quick" | "research" | "coding" | "team" | "writing" | "education" | "translate" | "dictionary";
+  roles: string[];
+  needsLiveWeb: boolean;
+  needsVision: boolean;
+  needsDocs: boolean;
+}
+
+/**
+ * Automatically selects the right underlying AXIOM mode, specialist role perspective,
+ * and retrieval strategy from the user's natural message and attachments — with no
+ * manual mode buttons required and zero hardcoded question/answer pairs.
+ */
+export function inferCapabilityPlan(
+  rawQuery: string,
+  opts: { hasAttachments?: boolean; hasImages?: boolean } = {},
+): CapabilityPlan {
+  const q = String(rawQuery || "").trim();
+  const hasImages = Boolean(opts.hasImages);
+  const hasDocs = Boolean(opts.hasAttachments);
+
+  // Translation request (English & multilingual phrasing)
+  if (/^(?:translate|translation|anuvaad)\b/i.test(q) ||
+      /\b(?:translate\s+(?:this|the|into|to)|in\s+(?:hindi|english|spanish|french|german|tamil|bengali|japanese|arabic|marathi|gujarati|telugu|urdu)\s*:)\b/i.test(q) ||
+      /(?:अनुवाद\s+करो|अनुवाद\s+कीजिए|में\s+अनुवाद)/.test(q)) {
+    return { mode: "translate", roles: ["translator", "editor"], needsLiveWeb: false, needsVision: hasImages, needsDocs: hasDocs };
+  }
+
+  // Dictionary / vocabulary definition
+  if (/^(?:define|meaning\s+of|synonym|antonym|pronunciation\s+of)\b/i.test(q) ||
+      /(?:का\s+(?:अर्थ|मतलब)|पर्यायवाची|विलोम)/.test(q)) {
+    return { mode: "dictionary", roles: ["linguist", "editor"], needsLiveWeb: true, needsVision: hasImages, needsDocs: hasDocs };
+  }
+
+  // Drafting / letters / emails / essays / creative copy (avoid cluttering with unrelated web snippets)
+  const isDrafting = /\b(?:write|draft|compose|rewrite|proofread|polish)\s+(?:a|an|me|the|my|this)?\s*(?:[\p{L}-]+\s+){0,3}(?:letter|application|email|mail|essay|speech|resume|note|poem|story|message|notice|report|invitation|caption|post|proposal|bio|apology)\b/iu.test(q) ||
+    /(?:पत्र\s+लिख|प्रार्थना\s+पत्र|आवेदन\s+पत्र|ईमेल\s+लिख|निबंध\s+लिख|कहानी\s+लिख|कविता\s+लिख|संदेश\s+लिख)/.test(q);
+  if (isDrafting) {
+    return { mode: "writing", roles: ["writing", "editor", "quality"], needsLiveWeb: false, needsVision: hasImages, needsDocs: hasDocs };
+  }
+
+  // Software engineering / code / debugging / architecture
+  const isCoding = /\b(?:code|function|class|script|api|sql|query|regex|bug|debug|error|exception|stack\s*trace|refactor|compile|deploy|docker|kubernetes|typescript|javascript|python|rust|golang|react|html|css|database|postgresql|sqlite|redis|algorithm|complexity|git|ci\/cd)\b/i.test(q) ||
+    /```/.test(q);
+  if (isCoding) {
+    return { mode: "coding", roles: ["engineering", "debugger", "verification"], needsLiveWeb: !/^\s*(?:write|fix|debug|refactor)\b/i.test(q), needsVision: hasImages, needsDocs: hasDocs };
+  }
+
+  // Multi-step planning / team coordination / project strategy
+  const isPlanning = /\b(?:roadmap|plan\s+a|project\s+plan|architecture|migration\s+plan|strategy|milestone|checklist|workflow|design\s+system|launch\s+plan|budget\s+plan)\b/i.test(q) ||
+    /(?:योजना\s+बनाओ|रोडमैप|रणनीति)/.test(q);
+  if (isPlanning) {
+    return { mode: "team", roles: ["coordinator", "strategy", "optimization", "quality"], needsLiveWeb: false, needsVision: hasImages, needsDocs: hasDocs };
+  }
+
+  // Tutoring / step-by-step learning
+  const isEducation = /\b(?:teach\s+me|step\s+by\s+step|explain\s+(?:like|simply|how)|homework|practice\s+problems|quiz\s+me|derive|prove|difference\s+between|how\s+does\s+.+\s+work)\b/i.test(q) ||
+    /(?:आसान\s+भाषा\s+में|उदाहरण\s+सहित|समझाइए|समझाओ|कैसे\s+काम\s+करता)/.test(q);
+  if (isEducation) {
+    return { mode: "education", roles: ["education", "research", "evidence_checker"], needsLiveWeb: true, needsVision: hasImages, needsDocs: hasDocs };
+  }
+
+  // Deep research / current affairs / academic papers
+  const analysis = analyzeQuery(q, "quick");
+  if (analysis.isAcademic || analysis.isTemporal) {
+    return { mode: "research", roles: ["research", "evidence_checker", "analyst"], needsLiveWeb: true, needsVision: hasImages, needsDocs: hasDocs };
+  }
+
+  // Casual greetings / short conversational turns shouldn't trigger web lookup
+  const isGreeting = /^(?:hi|hello|hey|namaste|good\s+(?:morning|afternoon|evening|night)|thanks|thank\s+you|bye|ok|okay|नमस्ते|हैलो|हाय|धन्यवाद|शुक्रिया|अलविदा)(?:[,!\s]+(?:how\s+are\s+you|friend|there|axiom|everyone|team|आप\s+कैसे\s+हैं))?[!.,?\s]*$/iu.test(q);
+  if (isGreeting) {
+    return { mode: "quick", roles: ["coordinator"], needsLiveWeb: false, needsVision: hasImages, needsDocs: hasDocs };
+  }
+
+  return {
+    mode: hasDocs ? "research" : "quick",
+    roles: hasImages ? ["coordinator", "vision"] : hasDocs ? ["research", "analyst"] : ["coordinator", "research"],
+    needsLiveWeb: !hasImages && !analysis.isCodeTransform && q.length >= 3,
+    needsVision: hasImages,
+    needsDocs: hasDocs,
+  };
+}
+
 const stripXml = (s: string) =>
   String(s || "")
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
@@ -571,8 +654,15 @@ export function composeExtractiveAnswer(evidence: EvidenceItem[], analysis: Quer
     const items = evidence.slice(0, 4).map((e, i) => `${i + 1}. **${e.title}** — *${e.source_name}*${e.published_at ? ` (${e.published_at})` : ""}`);
     return `${heading}\n\n${items.join("\n")}`;
   }
+const clipWord = (s: string, max: number) => {
+    const clean = String(s || "").trim();
+    if (clean.length <= max) return clean;
+    const cut = clean.slice(0, max);
+    const sp = cut.lastIndexOf(" ");
+    return `${(sp > max * 0.6 ? cut.slice(0, sp) : cut).replace(/[.,;:\s-]+$/, "")}…`;
+  };
   if (lead.source_id === "openalex" || lead.source_id === "crossref") {
-    const items = evidence.slice(0, 4).map((e, i) => `${i + 1}. **${e.title}**${e.published_at ? ` (${e.published_at})` : ""} · *${e.source_name}*\n   ${e.snippet.slice(0, 260)}`);
+    const items = evidence.slice(0, 4).map((e, i) => `${i + 1}. **${e.title}**${e.published_at ? ` (${e.published_at})` : ""} · *${e.source_name}*\n   ${clipWord(e.snippet, 260)}`);
     return `Relevant research literature for **${analysis.cleanQuery}**:\n\n${items.join("\n\n")}`;
   }
 
@@ -583,7 +673,7 @@ export function composeExtractiveAnswer(evidence: EvidenceItem[], analysis: Quer
     .filter((e) => e.url !== lead.url && e.snippet.length > 20 && !lead.snippet.toLowerCase().includes(e.snippet.toLowerCase().slice(0, 40)));
   if (extras.length) {
     const relatedLabel = analysis.lang === "hi" ? "अतिरिक्त संदर्भ:" : "Related evidence:";
-    parts.push(`${relatedLabel}\n${extras.map((e) => `- **${e.title}** (*${e.source_name}*): ${e.snippet.slice(0, 240)}`).join("\n")}`);
+    parts.push(`${relatedLabel}\n${extras.map((e) => `- **${e.title}** (*${e.source_name}*): ${clipWord(e.snippet, 240)}`).join("\n")}`);
   }
   return parts.join("\n\n");
 }

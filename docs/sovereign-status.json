@@ -55,6 +55,11 @@
       "name": "General-Purpose Dynamic Intelligence & RAG Failover",
       "status": "tested",
       "notes": "Removed narrow keyword-only regex gating and benchmark-specific branches. Implemented Unicode script/language auto-detection, structural multi-source planning (Wikipedia across languages, Wikidata, OpenAlex, Crossref, Google News RSS, Open-Meteo, GitHub), relevance scoring with low-confidence noise rejection, unified orchestrateWorkspaceTurn() injecting live evidence and verified mistake-journal lessons into auto-failover AI providers, and 105/105 passing tests."
+    },
+    "P7.3": {
+      "name": "Unified Mode-Less Chat, Streaming, Voice & Clean Answers",
+      "status": "tested",
+      "notes": "Removed manual mode buttons and reply diagnostics from the universal chat view. Added automatic capability/role planning (inferCapabilityPlan), SSE token streaming (/api/workspace/chats/:id/messages/stream) with Stop/abort support, browser-native voice input with SVG mic icon where supported, image attachment vision forwarding, word-boundary evidence snippet trimming, and background routing/failover logs (ws_activity_log / Settings). Verified 106/106 tests and 1440×900 / 360×800 browser checks (0 console errors, 0 overflow)."
     }
   },
   "external_blockers": [

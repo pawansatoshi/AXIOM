@@ -74,7 +74,19 @@ input[type=number]{width:100%;padding:.75rem;border:1px solid var(--line);border
 .att-pill{font-size:.76rem;padding:.18rem .5rem;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
 .citations{margin-top:.55rem;padding-top:.45rem;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:.25rem}
 .citations a{font-size:.82rem;word-break:break-word}
-.citations .fine{font-size:.74rem}`;
+.citations .fine{font-size:.74rem}
+.chat-input-row .icon-btn{width:44px;height:44px;min-width:44px;min-height:44px;padding:0;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;font-size:1.1rem;line-height:1}
+.chat-input-row .icon-btn svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.chat-input-row .send-btn{background:var(--go);color:var(--goink);border:0;font-weight:700}
+.chat-input-row .stop-btn{background:var(--ink);color:var(--bg);border:0}
+.chat-input-row .mic-on{background:var(--go)!important;color:var(--goink)!important;border-color:var(--go)!important;box-shadow:0 0 0 3px color-mix(in srgb,var(--go) 28%,transparent)}
+.chat-reply-status{margin:0;font-size:.86rem;color:var(--soft);font-style:italic}
+.settings-links{display:flex;flex-wrap:wrap;gap:.45rem;margin:.65rem 0}
+.settings-links .button{min-height:40px;padding:.4rem .7rem;font-size:.84rem;display:inline-flex;align-items:center}
+.act-details{margin:.75rem 0;border-top:1px solid var(--line);padding-top:.55rem}
+.act-details summary{cursor:pointer;font-size:.88rem;font-weight:600;padding:.25rem 0}
+.act-log{list-style:none;margin:.45rem 0 0;padding:0;display:flex;flex-direction:column;gap:.4rem;max-height:12rem;overflow:auto}
+.act-log li{font-size:.8rem;line-height:1.35;padding:.35rem .5rem;border:1px solid var(--line);border-radius:10px;background:var(--bg);overflow-wrap:anywhere}`;
 
 /** A small server-rendered page. Scripts are allowed only by hash or from this origin. */
 export function page(title: string, body: string, status = 200, formTarget = "", script = "", head = ""): Response {

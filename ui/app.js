@@ -766,16 +766,19 @@ async function unifiedChatPage() {
   const list = await wsApi('/api/workspace/chats?archived=0');
   let chats = list.conversations || [];
   if (!chats.length) {
-    const c = await wsApi('/api/workspace/chats', { title: 'Main workspace chat', mode: 'quick' });
+    const c = await wsApi('/api/workspace/chats', { title: 'Main workspace chat', mode: 'auto' });
     chats = [c];
   }
   if (!activeWsChatId || !chats.some((c) => c.id === activeWsChatId)) activeWsChatId = chats[0].id;
   let full = await wsApi('/api/workspace/chats/' + activeWsChatId);
   let msgs = full.messages || [];
-  let mode = full.mode || 'quick';
   let chosenProvider = '';
   let privacyMode = 'auto';
   let engSafe = false;
+  let activeAbort = null;
+  let isGenerating = false;
+  let recognition = null;
+  let isListening = false;
 
   const chipRow = h('div', { class: 'chip-row' });
   const msgBox = h('div', { class: 'conversation', role: 'log', 'aria-live': 'polite' });
@@ -800,6 +803,30 @@ async function unifiedChatPage() {
     );
   };
 
+  const sendBtn = h('button', { type: 'submit', class: 'icon-btn send-btn', 'aria-label': t('Send'), title: t('Send') }, '↑');
+  const setGenerating = (on) => {
+    isGenerating = on;
+    if (on) {
+      sendBtn.type = 'button';
+      sendBtn.textContent = '■';
+      sendBtn.setAttribute('aria-label', 'Stop generating');
+      sendBtn.title = 'Stop generating';
+      sendBtn.classList.add('stop-btn');
+    } else {
+      sendBtn.type = 'submit';
+      sendBtn.textContent = '↑';
+      sendBtn.setAttribute('aria-label', t('Send'));
+      sendBtn.title = t('Send');
+      sendBtn.classList.remove('stop-btn');
+    }
+  };
+  sendBtn.addEventListener('click', (ev) => {
+    if (isGenerating && activeAbort) {
+      ev.preventDefault();
+      try { activeAbort.abort(); } catch {}
+    }
+  });
+
   let submit = async () => {};
   const renderMsgs = () => {
     chipRow.hidden = msgs.length > 0;
@@ -807,24 +834,32 @@ async function unifiedChatPage() {
       msgBox.replaceChildren(
         h('div', { class: 'chat-welcome' },
           h('h1', {}, 'AXIOM'),
-          h('p', { class: 'soft' }, useMemberWs ? 'Isolated member workspace · personal D1 storage' : t('Research. Create. Build. Solve.'))),
+          h('p', { class: 'soft' }, useMemberWs ? 'Isolated member workspace' : 'One chat. Any question.')),
       );
       return;
     }
     msgBox.replaceChildren(...msgs.map((m, idx) => {
       if (m.role === 'user') return h('div', { class: 'chat-bubble' }, m.content);
       const prevUser = [...msgs.slice(0, idx)].reverse().find((x) => x.role === 'user');
-      const pipe = m.pipeline;
-      const metaLabel = pipe && pipe.language && pipe.language !== 'en'
-        ? 'AXIOM · ' + m.source + ' · ' + pipe.language
-        : 'AXIOM · ' + m.source;
-      return h('div', { class: 'chat-reply' },
-        h('p', { class: 'fine' }, metaLabel),
-        responseMarkup(m.content),
-        !(m.content || '').includes('\n\nSources:\n') && renderCitations(m.citations),
-        h('div', { class: 'row' },
-          act(t('Copy'), async (b) => { await navigator.clipboard.writeText(m.content); b.textContent = t('Copied'); }, 'quiet'),
+      const bodyNodes = [];
+      if (m.streaming && !m.content) {
+        bodyNodes.push(h('p', { class: 'chat-reply-status' }, m.statusLabel || 'Thinking…'));
+      } else {
+        bodyNodes.push(responseMarkup(m.content || ''));
+        if (m.streaming && m.statusLabel) {
+          bodyNodes.push(h('p', { class: 'chat-reply-status' }, m.statusLabel));
+        }
+      }
+      if (!m.streaming && !(m.content || '').includes('\n\nSources:\n')) {
+        const cNode = renderCitations(m.citations);
+        if (cNode) bodyNodes.push(cNode);
+      }
+      if (!m.streaming) {
+        bodyNodes.push(h('div', { class: 'row' },
+          m.content && act(t('Copy'), async (b) => { await navigator.clipboard.writeText(m.content); b.textContent = t('Copied'); }, 'quiet'),
           prevUser && act(t('Retry'), async () => { await submit(prevUser.content); }, 'quiet')));
+      }
+      return h('div', { class: 'chat-reply' }, ...bodyNodes);
     }));
     msgBox.scrollTop = msgBox.scrollHeight;
   };
@@ -846,7 +881,7 @@ async function unifiedChatPage() {
       drawSearch,
       h('div', { class: 'row' },
         act('+ ' + t('New chat'), async () => {
-          const c = await wsApi('/api/workspace/chats', { title: 'New chat', mode });
+          const c = await wsApi('/api/workspace/chats', { title: 'New chat', mode: 'auto' });
           showArchived = false;
           await reloadList();
           if (!chats.some((x) => x.id === c.id)) chats.unshift(c);
@@ -869,6 +904,7 @@ async function unifiedChatPage() {
         }, 'quiet')),
       shown.length ? h('ul', { class: 'list' }, shown.map((c) => h('li', { class: 'item' },
         act(c.title, async () => {
+          if (activeAbort) { try { activeAbort.abort(); } catch {} }
           activeWsChatId = c.id;
           full = await wsApi('/api/workspace/chats/' + c.id);
           msgs = full.messages || [];
@@ -921,16 +957,46 @@ async function unifiedChatPage() {
     ['public', 'Public (non-sensitive only)'],
   ], { onchange: (e) => { privacyMode = e.target.value; } });
   const engCheck = h('input', { type: 'checkbox', onchange: (e) => { engSafe = e.target.checked; } });
+  const actList = h('ul', { class: 'act-log' }, h('li', { class: 'fine' }, 'Loading activity…'));
+  const actDetails = h('details', { class: 'act-details' },
+    h('summary', {}, 'Recent activity & failover log'),
+    actList);
+  const loadActivity = async () => {
+    try {
+      const r = await wsApi('/api/workspace/activity?limit=25');
+      const items = r.entries || [];
+      if (!items.length) {
+        actList.replaceChildren(h('li', { class: 'fine' }, 'No background routing events recorded yet.'));
+        return;
+      }
+      actList.replaceChildren(...items.map((e) => h('li', {},
+        h('b', {}, (e.event || 'route') + ' · ' + (e.provider || e.stage || 'auto')),
+        e.detail ? h('span', { class: 'fine' }, ' — ' + e.detail) : null)));
+    } catch {
+      actList.replaceChildren(h('li', { class: 'fine' }, 'Activity log unavailable right now.'));
+    }
+  };
+  actDetails.addEventListener('toggle', () => { if (actDetails.open) loadActivity(); });
+
+  const mcpStatusLine = !useMemberWs && prodMcpStatus && prodMcpStatus.configured
+    ? h('p', { class: 'fine' }, 'Live MCP: ' + prodMcpStatus.allowed_tool_count + ' read-only tools connected.')
+    : null;
+
   const settingsDlg = h('dialog', { class: 'chat-settings' },
-    h('h2', {}, 'Chat settings'),
+    h('h2', {}, 'Settings'),
     field('AI Provider', provSel),
     field('Privacy policy', privSel),
     h('label', { class: 'pick' }, engCheck, h('span', {}, 'Allow engineering-safe code prompts on free failover providers')),
-    h('p', { class: 'fine' }, 'Secrets and sensitive personal data are automatically blocked from external providers and public research.'),
-    h('div', { class: 'row' },
-      h('a', { href: '#providers', class: 'button quiet', onclick: () => settingsDlg.close() }, 'Manage AI keys'),
+    h('p', { class: 'fine' }, 'Intents, languages, specialist roles, live web sources, and free AI failover are selected automatically.'),
+    mcpStatusLine,
+    h('div', { class: 'row settings-links' },
+      h('a', { href: '#providers', class: 'button quiet', onclick: () => settingsDlg.close() }, 'AI Providers'),
       h('a', { href: '#brain', class: 'button quiet', onclick: () => settingsDlg.close() }, 'Memory & Brain'),
-      act(t('Close'), async () => settingsDlg.close())),
+      h('a', { href: '#team', class: 'button quiet', onclick: () => settingsDlg.close() }, '31 Specialist Roles'),
+      h('a', { href: '#mcphub', class: 'button quiet', onclick: () => settingsDlg.close() }, 'MCP Hub'),
+      h('a', { href: '#workspace', class: 'button quiet', onclick: () => settingsDlg.close() }, 'Workspace')),
+    actDetails,
+    h('div', { class: 'row' }, act(t('Close'), async () => settingsDlg.close())),
   );
 
   const qIn = h('textarea', {
@@ -940,11 +1006,66 @@ async function unifiedChatPage() {
     placeholder: t('Ask AXIOM…'),
   });
   qIn.addEventListener('input', () => { qIn.style.height = 'auto'; qIn.style.height = Math.min(qIn.scrollHeight, 120) + 'px'; });
+  qIn.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && !window.matchMedia('(pointer: coarse)').matches) {
+      ev.preventDefault();
+      if (!isGenerating) submit(qIn.value);
+    }
+  });
+
+  // Optional browser-native voice input (rendered only when supported)
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let micBtn = null;
+  if (SpeechRec) {
+    micBtn = h('button', {
+      type: 'button',
+      class: 'quiet icon-btn',
+      'aria-label': 'Voice input',
+      title: 'Voice input',
+      onclick: () => {
+        if (isListening && recognition) {
+          try { recognition.stop(); } catch {}
+          return;
+        }
+        try {
+          recognition = new SpeechRec();
+          recognition.interimResults = true;
+          recognition.maxAlternatives = 1;
+          const base = qIn.value ? qIn.value.trimEnd() + ' ' : '';
+          recognition.onstart = () => {
+            isListening = true;
+            micBtn.classList.add('mic-on');
+            micBtn.setAttribute('aria-pressed', 'true');
+            micBtn.setAttribute('aria-label', 'Stop listening');
+          };
+          recognition.onresult = (ev) => {
+            let transcript = '';
+            for (let i = 0; i < ev.results.length; i++) transcript += ev.results[i][0].transcript;
+            qIn.value = base + transcript;
+            qIn.style.height = 'auto';
+            qIn.style.height = Math.min(qIn.scrollHeight, 120) + 'px';
+          };
+          recognition.onerror = () => {
+            errEl.textContent = 'Voice input could not start. Check microphone permission.';
+          };
+          recognition.onend = () => {
+            isListening = false;
+            micBtn.classList.remove('mic-on');
+            micBtn.setAttribute('aria-pressed', 'false');
+            micBtn.setAttribute('aria-label', 'Voice input');
+          };
+          recognition.start();
+        } catch {
+          errEl.textContent = 'Voice input is unavailable in this browser.';
+        }
+      },
+    }, icon('mic'));
+  }
 
   // Multi-file chunked attachment manager (removes arbitrary 40 KB cap; full P7.1 UX)
   const attIn = h('input', { type: 'file', hidden: true, multiple: true, accept: '*/*', 'aria-label': 'Attach files or images' });
   const attTray = h('div', { class: 'att-tray', hidden: true, role: 'region', 'aria-label': 'Pending attachments' });
-  const pendingAtts = []; // { localId, file, previewUrl, status, progress, serverId, error, abortCtrl, analyzedStatus }
+  const pendingAtts = [];
 
   const chunkAuthHeaders = (extra = {}) => {
     const hdrs = { ...extra };
@@ -1110,7 +1231,17 @@ async function unifiedChatPage() {
     renderMsgs();
   };
 
+  const clearSentAttachments = (readyAtts) => {
+    for (const sent of readyAtts) {
+      const idx = pendingAtts.indexOf(sent);
+      if (idx >= 0) pendingAtts.splice(idx, 1);
+      if (sent.previewUrl) { try { URL.revokeObjectURL(sent.previewUrl); } catch {} }
+    }
+    renderTray();
+  };
+
   submit = async (text) => {
+    if (isGenerating) return;
     let clean = String(text || '').trim();
     if (pendingAtts.some((a) => a.status === 'uploading')) {
       errEl.textContent = 'Wait for attachments to finish uploading (or remove pending file with ×).';
@@ -1120,44 +1251,147 @@ async function unifiedChatPage() {
     if (!clean && !readyAtts.length) return;
     if (!clean && readyAtts.length) clean = 'Please summarize and analyze the attached file(s).';
     errEl.textContent = '';
+
     const payload = {
       content: clean,
-      mode,
+      mode: 'auto',
       provider: chosenProvider,
       privacy: privacyMode,
-      engineering_scope: engSafe || mode === 'coding',
+      engineering_scope: engSafe,
       idempotency_key: newIdemKey(),
       attachment_ids: readyAtts.map((a) => a.serverId),
     };
+
+    const userTemp = { role: 'user', content: readyAtts.length ? clean + '\n\n[Attached: ' + readyAtts.map((a) => a.file.name).join(', ') + ']' : clean };
+    const asstTemp = { role: 'assistant', content: '', streaming: true, statusLabel: 'Thinking…', citations: [] };
+    msgs.push(userTemp, asstTemp);
+    qIn.value = '';
+    qIn.style.height = 'auto';
+    renderMsgs();
+
+    activeAbort = new AbortController();
+    setGenerating(true);
+    let streamStarted = false;
     try {
-      const r = await wsApi('/api/workspace/chats/' + activeWsChatId + '/messages', payload);
-      if (r.user) msgs.push(r.user);
-      if (r.assistant) msgs.push(Object.assign({}, r.assistant, { citations: r.citations || [], pipeline: r.pipeline || null }));
+      const hdrs = chunkAuthHeaders({ 'content-type': 'application/json', accept: 'text/event-stream' });
+      const res = await fetch('/api/workspace/chats/' + activeWsChatId + '/messages/stream', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: hdrs,
+        body: JSON.stringify(payload),
+        signal: activeAbort.signal,
+      });
+      if (!res.ok || !res.body) {
+        if (res.status >= 400 && res.status < 500) {
+          const j = await res.json().catch(() => ({}));
+          throw new Error(j.message || ('Request failed (' + res.status + ')'));
+        }
+        throw new Error('__fallback_json__');
+      }
+      streamStarted = true;
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      let doneData = null;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let sep;
+        while ((sep = buf.indexOf('\n\n')) >= 0) {
+          const block = buf.slice(0, sep);
+          buf = buf.slice(sep + 2);
+          let evName = 'message';
+          const dataLines = [];
+          for (const line of block.split('\n')) {
+            if (line.startsWith('event:')) evName = line.slice(6).trim();
+            else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+          }
+          if (!dataLines.length) continue;
+          let d;
+          try { d = JSON.parse(dataLines.join('\n')); } catch { continue; }
+          if (evName === 'status' && d.label) {
+            asstTemp.statusLabel = d.label;
+            renderMsgs();
+          } else if (evName === 'delta' && d.text) {
+            asstTemp.statusLabel = '';
+            asstTemp.content += d.text;
+            renderMsgs();
+          } else if (evName === 'error' && d.message) {
+            errEl.textContent = d.message;
+          } else if (evName === 'done') {
+            doneData = d;
+          }
+        }
+      }
+      if (doneData) {
+        const uIdx = msgs.indexOf(userTemp);
+        if (uIdx >= 0 && doneData.user) msgs[uIdx] = doneData.user;
+        const aIdx = msgs.indexOf(asstTemp);
+        if (aIdx >= 0 && doneData.assistant) {
+          msgs[aIdx] = Object.assign({}, doneData.assistant, { citations: doneData.citations || [] });
+        }
+      } else {
+        asstTemp.streaming = false;
+        asstTemp.statusLabel = '';
+      }
       const cur = chats.find((c) => c.id === activeWsChatId);
       if (cur && cur.title === 'New chat') cur.title = clean.split('\n')[0].slice(0, 80);
-      // Clear submitted attachments (revoke preview URLs) while leaving any failed items visible
-      for (const sent of readyAtts) {
-        const idx = pendingAtts.indexOf(sent);
-        if (idx >= 0) pendingAtts.splice(idx, 1);
-        if (sent.previewUrl) { try { URL.revokeObjectURL(sent.previewUrl); } catch {} }
-      }
-      renderTray();
-      qIn.value = '';
-      qIn.style.height = 'auto';
+      clearSentAttachments(readyAtts);
       renderMsgs();
     } catch (e) {
-      const offline = !navigator.onLine || (e instanceof TypeError);
-      if (offline) {
-        const items = readOutbox();
-        items.push({ chatId: activeWsChatId, member: Boolean(useMemberWs && pubToken), payload, queued_at: Date.now() });
-        writeOutbox(items);
-        qIn.value = '';
-        qIn.style.height = 'auto';
-        renderOutbox();
-        errEl.textContent = 'Offline: message saved to retry queue and will send when online.';
+      if (e && e.name === 'AbortError') {
+        asstTemp.streaming = false;
+        asstTemp.statusLabel = '';
+        if (!asstTemp.content) {
+          const aIdx = msgs.indexOf(asstTemp);
+          if (aIdx >= 0) msgs.splice(aIdx, 1);
+        }
+        renderMsgs();
+      } else if (!streamStarted && e && e.message === '__fallback_json__') {
+        try {
+          const r = await wsApi('/api/workspace/chats/' + activeWsChatId + '/messages', payload);
+          const uIdx = msgs.indexOf(userTemp);
+          if (uIdx >= 0 && r.user) msgs[uIdx] = r.user;
+          const aIdx = msgs.indexOf(asstTemp);
+          if (aIdx >= 0 && r.assistant) msgs[aIdx] = Object.assign({}, r.assistant, { citations: r.citations || [] });
+          clearSentAttachments(readyAtts);
+          renderMsgs();
+        } catch (err2) {
+          const uIdx = msgs.indexOf(userTemp);
+          if (uIdx >= 0) msgs.splice(uIdx, 1);
+          const aIdx = msgs.indexOf(asstTemp);
+          if (aIdx >= 0) msgs.splice(aIdx, 1);
+          errEl.textContent = (err2 && err2.message) ? err2.message : 'Unable to send right now.';
+          renderMsgs();
+        }
       } else {
-        errEl.textContent = e.message;
+        const offline = !navigator.onLine || (e instanceof TypeError && !streamStarted);
+        if (offline) {
+          const items = readOutbox();
+          items.push({ chatId: activeWsChatId, member: Boolean(useMemberWs && pubToken), payload, queued_at: Date.now() });
+          writeOutbox(items);
+          const uIdx = msgs.indexOf(userTemp);
+          if (uIdx >= 0) msgs.splice(uIdx, 1);
+          const aIdx = msgs.indexOf(asstTemp);
+          if (aIdx >= 0) msgs.splice(aIdx, 1);
+          renderOutbox();
+          renderMsgs();
+          errEl.textContent = 'Offline: message saved to retry queue and will send when online.';
+        } else {
+          asstTemp.streaming = false;
+          asstTemp.statusLabel = '';
+          if (!asstTemp.content) {
+            const aIdx = msgs.indexOf(asstTemp);
+            if (aIdx >= 0) msgs.splice(aIdx, 1);
+          }
+          errEl.textContent = (e && e.message) ? e.message : 'Unable to finish reply. Tap Retry.';
+          renderMsgs();
+        }
       }
+    } finally {
+      activeAbort = null;
+      setGenerating(false);
     }
   };
 
@@ -1166,16 +1400,10 @@ async function unifiedChatPage() {
   }
   window.addEventListener('online', () => { flushOutbox().catch(() => {}); }, { once: true });
 
-  const modeBar = h('div', { class: 'mode-bar', role: 'group', 'aria-label': t('Mode') },
-    ['quick', 'research', 'coding', 'team', 'writing', 'education', 'translate', 'dictionary'].map((m) => {
-      const b = h('button', { type: 'button', class: 'quiet', 'aria-pressed': String(mode === m), onclick: () => { mode = m; for (const x of modeBar.querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b)); } }, m[0].toUpperCase() + m.slice(1));
-      return b;
-    }));
-
   const chips = [
     'Explore a science topic',
     'Research recent developments',
-    'Compare two technologies',
+    'Draft a clear letter or note',
     'Solve an equation step by step',
     'Check live weather anywhere',
     'Plan a multi-step project',
@@ -1183,11 +1411,11 @@ async function unifiedChatPage() {
 
   chipRow.replaceChildren(...chips.map((c) => h('button', { type: 'button', class: 'quiet', onclick: () => { qIn.value = c; qIn.focus(); } }, c)));
 
-  const mcpBadge = useMemberWs
-    ? h('span', { class: 'mcp-badge' }, 'Isolated Member Space')
-    : (prodMcpStatus && prodMcpStatus.configured
-        ? h('span', { class: 'mcp-badge' }, 'Live MCP · ' + prodMcpStatus.allowed_tool_count + ' read-only tools')
-        : h('span', { class: 'mcp-badge soft' }, 'Auto Free · Multilingual Research'));
+  const memberBar = useMemberWs
+    ? h('div', { class: 'chat-meta' },
+        h('span', { class: 'mcp-badge' }, 'Isolated Member Space'),
+        act('Owner chat', async () => { useMemberWs = false; activeWsChatId = null; refresh(); }, 'quiet'))
+    : null;
 
   return [
     h('section', { class: 'chat-shell' },
@@ -1195,22 +1423,18 @@ async function unifiedChatPage() {
         act('☰', async () => { await reloadList(); drawDrawer(); drawer.showModal(); }, 'quiet'),
         h('b', {}, 'AXIOM'),
         h('a', { href: '#search', class: 'button quiet' }, t('Search')),
-        act('⚙', async () => settingsDlg.showModal(), 'quiet'),
         act(t('New'), async () => {
-          const c = await wsApi('/api/workspace/chats', { title: 'New chat', mode });
+          if (activeAbort) { try { activeAbort.abort(); } catch {} }
+          const c = await wsApi('/api/workspace/chats', { title: 'New chat', mode: 'auto' });
           showArchived = false;
           chats.unshift(c);
           activeWsChatId = c.id;
           msgs = [];
           renderMsgs();
-        }, 'quiet')),
-      h('div', { class: 'chat-meta' },
-        mcpBadge,
-        useMemberWs
-          ? act('Owner chat', async () => { useMemberWs = false; activeWsChatId = null; refresh(); }, 'quiet')
-          : h('a', { href: '#team', class: 'fine' }, '31 roles')),
+        }, 'quiet'),
+        act('⚙', async () => { settingsDlg.showModal(); }, 'quiet')),
+      memberBar,
       outboxBar,
-      modeBar,
       msgBox,
       chipRow,
       drawer,
@@ -1220,13 +1444,10 @@ async function unifiedChatPage() {
         attTray,
         attIn,
         h('div', { class: 'chat-input-row' },
-          h('button', { type: 'button', class: 'quiet', 'aria-label': 'Attach files or photos', onclick: () => attIn.click() }, '+'),
+          h('button', { type: 'button', class: 'quiet icon-btn', 'aria-label': 'Attach files or photos', title: 'Attach', onclick: () => attIn.click() }, '+'),
           qIn,
-          h('button', { type: 'submit', 'aria-label': t('Send') }, '↑')),
-        h('div', { class: 'chat-footer' },
-          h('a', { href: '#workspace' }, 'Workspace'),
-          h('a', { href: '#mcphub' }, 'MCP Hub'),
-          h('a', { href: '#providers' }, 'Providers')))),
+          micBtn,
+          sendBtn))),
   ];
 }
 
@@ -1584,6 +1805,7 @@ const ICONS = {
   search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zm5 12l4 4',
   brain: 'M12 4a4 4 0 0 0-4 4v8a4 4 0 0 0 8 0V8a4 4 0 0 0-4-4zm-6 8h12',
   system: 'M12 3v3m0 12v3M4.9 4.9l2.1 2.1m10 10l2.1 2.1M3 12h3m12 0h3',
+  mic: 'M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zm-7 8a7 7 0 0 0 14 0M12 18v3M8 21h8',
 };
 function icon(k) {
   const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path');

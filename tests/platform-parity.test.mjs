@@ -189,7 +189,7 @@ test('Full platform parity: 31 roles, D1 tasks/schedules, Public Edition strict 
     const openReply = await owner.json(`/api/workspace/chats/${chat.data.id}/messages`, { content: 'Draft a custom roadmap for our internal Q3 product launch', mode: 'coding', privacy: 'public' });
     assert.equal(openReply.status, 201);
     assert.equal(openReply.data.assistant.kind, 'router_notice');
-    assert.match(openReply.data.assistant.content, /No external free AI provider key/);
+    assert.match(openReply.data.assistant.content, /connect a free provider in Settings/i);
 
     // Provider key requires no_billing_confirmed and stores masked hint only
     const badKey = await owner.json('/api/workspace/provider-keys', { provider: 'gemini', key: 'AIzaSyFakeKeyValue123456', no_billing_confirmed: false });
@@ -523,7 +523,7 @@ test('P7 & P7.1: Unicode/Hindi math, >40KB chunked attachments with cross-tenant
     assert.equal(msg.status, 201);
     assert.equal(msg.data.attachments.length, 1);
     assert.equal(msg.data.attachments[0].id, attId);
-    assert.match(msg.data.assistant.content, /without the 40 KB cutoff/);
+    assert.match(msg.data.assistant.content, /saved securely and indexed/i);
 
     // Cross-tenant member CANNOT download or delete owner attachment
     const inv = await owner.json('/api/public/invites', { label: 'AttIso', days: 2 });
