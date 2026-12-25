@@ -43,11 +43,11 @@
    "status": "tested",
    "review": "One\u2011sentence review: the original code mixes start values with helpers, uses an overly loose tolerance and may miss nearby bases; the fixed version only returns well\u2011supported helpers, tightens the er",
    "result": {
-    "saved": 5,
-    "puzzles": 30,
-    "shorter": 10,
-    "longer": 20,
-    "change_percent": 9.57,
+    "saved": 1,
+    "puzzles": 32,
+    "shorter": 12,
+    "longer": 19,
+    "change_percent": 8.45,
     "error": null,
     "covers": 726
    }
@@ -59,11 +59,11 @@
    "code": "import math, collections\n\ndef helpers(start, targets, limit):\n    # ----- cluster by log2 magnitude (\u00b11.5 bits) -----\n    logs = [t.bit_length() for t in targets]\n    clusters = {}\n    for t, l in zip(targets, logs):\n        key = int(l // 2)          # coarse bucket\n        clusters.setdefault(key, []).append(t)\n\n    cand_cnt = collections.Counter()\n\n    # ----- generate candidate bases inside each cluster -----\n    for bucket in clusters.values():\n        for t in bucket:\n            # obvious numeric roots\n            cand_cnt[int(math.isqrt(t))] += 1\n            cand_cnt[int(round(t ** (1/3)))] += 1\n            # division by small k\n            for k in range(2, 9):\n                if t % k == 0:\n                    cand_cnt[t // k] += 1\n\n    # ----- keep only well\u2011supported candidates -----\n    # a candidate is \u201cwell supported\u201d if it appears for \u22652 different targets\n    # and is within the allowed range.\n    good = [c for c, cnt in cand_cnt.items()\n            if cnt >= 2 and 1 < c < limit and c not in start]\n\n    # ----- rank by support, break ties by smaller value -----\n    good.sort(key=lambda c: (-cand_cnt[c], c))\n\n    # ----- limit to 24 helpers -----\n    return good[:24] if good else []",
    "status": "tested",
    "result": {
-    "saved": 15,
-    "puzzles": 29,
-    "shorter": 18,
-    "longer": 11,
-    "change_percent": 1.55,
+    "saved": 22,
+    "puzzles": 28,
+    "shorter": 21,
+    "longer": 7,
+    "change_percent": 0.71,
     "error": null,
     "covers": 621
    }
@@ -76,11 +76,11 @@
    "code": "import math, itertools, collections\n\ndef helpers(start, targets, limit):\n    start = set(start)\n    cand = set(start)\n\n    # ---- one\u2011step results from start values --------------------\n    for a, b in itertools.combinations_with_replacement(start, 2):\n        # addition / subtraction\n        for v in (a + b, a - b, b - a):\n            if 1 <= v <= limit:\n                cand.add(v)\n        # multiplication\n        v = a * b\n        if 1 <= v <= limit:\n            cand.add(v)\n        # exact division (integer only)\n        if b != 0 and a % b == 0:\n            v = a // b\n            if 1 <= v <= limit:\n                cand.add(v)\n        if a != 0 and b % a == 0:\n            v = b // a\n            if 1 <= v <= limit:\n                cand.add(v)\n\n    # ---- common gcds of target pairs ---------------------------\n    for x, y in itertools.combinations(targets, 2):\n        g = math.gcd(x, y)\n        if 1 <= g <= limit:\n            cand.add(g)\n\n    # ---- small factors of each target -------------------------\n    for t in targets:\n        r = int(t**0.5) + 1\n        for d in range(2, min(r, 2000)):          # limit factor search\n            if t % d == 0:\n                if d <= limit:\n                    cand.add(d)\n                q = t // d\n                if q <= limit:\n                    cand.add(q)\n\n    # ---- quotients by tiny multipliers -------------------------\n    for t in targets:\n        for k in range(2, 9):\n            if t % k == 0:\n                q = t // k\n                if q <= limit:\n                    cand.add(q)\n\n    # ---- scoring ------------------------------------------------\n    score = collections.Counter()\n    mult_range = range(1, 9)          # multipliers to try for \u201cnear\u2011multiple\u201d\n    off_limit = 2000                  # allowed offset\n\n    for h in cand:\n        if h > limit or h < 1:\n            continue\n        for t in targets:\n            # direct divisor\n            if t % h == 0:\n                score[h] += 1\n                continue\n            # near\u2011multiple with small multiplier\n            for m in mult_range:\n                diff = t - h * m\n                if abs(diff) <= off_limit:\n                    score[h] += 1\n                    break\n\n    # ---- selection ----------------------------------------------\n    best = [h for h, _ in score.most_common(24) if score[h] > 1]\n    return best[:24] if best else []",
    "status": "tested",
    "result": {
-    "saved": 55,
+    "saved": 123,
     "puzzles": 40,
-    "shorter": 24,
-    "longer": 15,
-    "change_percent": -0.76,
+    "shorter": 23,
+    "longer": 13,
+    "change_percent": -1.55,
     "error": null,
     "covers": 996
    }
