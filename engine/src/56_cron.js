@@ -4,31 +4,43 @@
 // this can start nothing the owner has not already allowed to run on a schedule.
 const HOME_REPO = 'pawansatoshi/AXIOM';
 // parseCronField is provided by shared/intel.js (bundled ahead of engine/src).
-/** True when a five-field cron expression names this minute (UTC). Understands *, lists, ranges and steps. */
-function cronMatches(cron, ms) {
-  if (typeof cron !== 'string') return false;
-  const d = new Date(ms);
-  const at = [d.getUTCMinutes(), d.getUTCHours(), d.getUTCDate(), d.getUTCMonth() + 1, d.getUTCDay()];
+function compileCron(cron) {
+  if (typeof cron !== 'string') return null;
   const bounds = [[0, 59, false], [0, 23, false], [1, 31, false], [1, 12, false], [0, 7, true]];
   const fields = cron.trim().split(/\s+/);
-  if (fields.length !== 5) return false;
-  const hit = [];
+  if (fields.length !== 5) return null;
+  const sets = [];
   for (let i = 0; i < 5; i++) {
     const b = bounds[i];
     const ranges = parseCronField(fields[i], b[0], b[1], b[2]);
-    if (!ranges) return false;
-    hit.push(ranges.some((r) => {
-      const v = b[2] && at[4] === 0 && r[0] <= 7 && r[1] === 7 ? 7 : at[i];
-      return v >= r[0] && v <= r[1] && (v - r[0]) % r[2] === 0;
-    }));
+    if (!ranges) return null;
+    const set = new Set();
+    for (const r of ranges) {
+      if (![r[0], r[1], r[2]].every(Number.isSafeInteger) || r[2] < 1) return null;
+      for (let v = r[0]; v <= r[1]; v += r[2]) set.add(b[2] && v === 7 ? 0 : v);
+    }
+    sets.push(set);
   }
+  return { sets, eitherDay: fields[2] !== '*' && fields[4] !== '*' };
+}
+function compiledCronMatches(c, ms) {
+  if (!c || !Number.isFinite(ms)) return false;
+  const d = new Date(ms);
+  if (!Number.isFinite(d.getTime())) return false;
+  const at = [d.getUTCMinutes(), d.getUTCHours(), d.getUTCDate(), d.getUTCMonth() + 1, d.getUTCDay()];
+  const hit = c.sets.map((s, i) => s.has(at[i]));
   // Cron's own rule: with both a day of the month and a weekday, either is enough.
-  const days = fields[2] !== '*' && fields[4] !== '*' ? hit[2] || hit[4] : hit[2] && hit[4];
-  return hit[0] && hit[1] && hit[3] && days;
+  return hit[0] && hit[1] && hit[3] && (c.eitherDay ? hit[2] || hit[4] : hit[2] && hit[4]);
+}
+/** True when a five-field cron expression names this minute (UTC). Understands *, lists, ranges and steps. */
+function cronMatches(cron, ms) {
+  return compiledCronMatches(compileCron(cron), ms);
 }
 /** The newest of the workflow's times that lies after `from` and up to `to`. Looks back one day at most. */
 function cronDue(crons, from, to) {
-  for (let t = Math.floor(to / 60000) * 60000; t > Math.max(from, to - 864e5); t -= 60000) if (crons.some((c) => cronMatches(c, t))) return t;
+  const compiled = crons.map(compileCron).filter(Boolean);
+  if (!compiled.length) return null;
+  for (let t = Math.floor(to / 60000) * 60000; t > Math.max(from, to - 864e5); t -= 60000) if (compiled.some((c) => compiledCronMatches(c, t))) return t;
   return null;
 }
 KINDS.repo_schedules = function () {

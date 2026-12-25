@@ -1,0 +1,118 @@
+{
+  "version": 1,
+  "updated_at": "2026-12-25T12:12:00Z",
+  "repository": "https://github.com/pawansatoshi/AXIOM",
+  "refs": {
+    "main": "9e3dc067d5145f3098f91c87db34af3761edb449",
+    "integration_sovereign_verified": "e6c2d160d2ea69cb9c1a5b180a8badbdc5ea78b4",
+    "prior_checkpoint": "8f2d5bd8f31496dcd03c4fbafe787a72fda2fd1a"
+  },
+  "phases": [
+    {
+      "id": "P0",
+      "acceptance": "Audit and reconcile main + 14 open PRs",
+      "status": "tested_in_preview",
+      "notes": "Audited latest main (#76, 9e3dc067), integration/sovereign-verified (e6c2d160), and all 14 open PRs (#27, #44, #45, #46, #47, #48, #54, #58, #60, #61, #62, #65, #68, #75). Reconciled missing reliability fixes without blindly merging conflicting PR #54."
+    },
+    {
+      "id": "P1",
+      "acceptance": "Portable runtime and restart",
+      "status": "partial",
+      "notes": "Local Miniflare/D1 preview runtime, atomic store.py temp-file cleanup & strict Project name checks, and offline_backup.py verified by unit tests. Independent owner-controlled runtime host outside AI Studio preview is not yet deployed or verified."
+    },
+    {
+      "id": "P2",
+      "acceptance": "Vault export/import and encryption",
+      "status": "partial",
+      "notes": "axiom-vault-v1 export/import, secret filtering, atomic checksummed offline_backup.py (save/restore to new directory only), and Python 3.11.2 safe tar extraction verified in tests. Full end-to-end encrypted cross-device production restore remains unverified."
+    },
+    {
+      "id": "P3",
+      "acceptance": "Autonomous agents and bounded scheduler",
+      "status": "partial",
+      "notes": "31 specialist roles, compileCron/compiledCronMatches strict validation & Sunday 7->0 normalization (#44), 24k role / 48k task token_budget guards preserving checkpoints (#46), ensureTrigger() after engine update (#75), jobs.py finite/positive cost & <= lease expiry (#47), and quota.py fail-closed 1000-run guard (#47) verified in tests. Live Apps Script trigger deployment pending."
+    },
+    {
+      "id": "P4",
+      "acceptance": "Real local model inference and free model discovery",
+      "status": "partial",
+      "notes": "Deterministic independent engine (shared/intel.js + engine/src/50_kinds.js) verified with zero keys. GET /api/owner/free-models (#60) strictly filters :free and all-zero pricing. compute/engine/cli_runner.py (#58) probe reports gemini, qwen, opencode, aider, goose, ollama are NOT installed inside this container; no local model weights installed/verified."
+    },
+    {
+      "id": "P5",
+      "acceptance": "Mobile studio real edit/test",
+      "status": "open",
+      "notes": "Unified responsive chat, attachments, GitHub MCP read-only inspection, and task live polling (#61) exist. A full in-browser mobile coding studio with live code editor, isolated execution sandbox, test runner, and preview inside AXIOM is not yet completed and verified end-to-end."
+    },
+    {
+      "id": "P6",
+      "acceptance": "Authenticated alternate runtime failover",
+      "status": "open",
+      "notes": "AskAI cache isolation ai:v2: (#45), targeted provider_test probe (#62), automatic failover (Gemini -> Groq -> OpenRouter -> Cloudflare -> owner-only AXIOM Live Engine), and intent-first routing (P7.5) pass unit/mock tests. Authenticated live end-to-end provider failover in production with real deployed credentials remains unverified."
+    },
+    {
+      "id": "P7",
+      "acceptance": "Rendered mobile and desktop verification",
+      "status": "partial",
+      "notes": "Unified chat UI synced to main #76 (home() routes connected production owners to unifiedChatPage while preserving legacyChat). Prior preview rounds checked 360x800 and 1440x900 with 0 console errors / 0 overflow; post-merge live production browser verification on physical devices (including POCO C51) remains open."
+    },
+    {
+      "id": "P8",
+      "acceptance": "Integrated reproducible evaluation",
+      "status": "partial",
+      "notes": "Reproducible local Node (115/115) and Python unit tests (66 total, 0 failures after Python 3.11.2 fixes, 2 optional ortools skips) pass. Live unseen production evaluation across deployed external providers and local weights remains open."
+    },
+    {
+      "id": "P9",
+      "acceptance": "Fresh environment restore",
+      "status": "partial",
+      "notes": "Fresh-directory atomic offline_backup.save/restore checksum verification, refuse-existing-dest, and backup.py task_finish-before-pointer verified locally. Production restore into a completely independent cloud/local environment remains unverified."
+    },
+    {
+      "id": "P10",
+      "acceptance": "Release and rollback",
+      "status": "open",
+      "notes": "Container has no .git directory or GitHub push token; Cloudflare Workers deploy and Apps Script engine update require owner action outside this container."
+    }
+  ],
+  "pr_audit": [
+    { "id": "main#76", "title": "Route connected production owners to the unified chat interface", "status": "integrated", "notes": "home() always returns unifiedChatPage(); legacy Drive chat retained as legacyChat()." },
+    { "id": "#27", "title": "agent/next-cron", "status": "skipped_superseded", "notes": "Superseded by shared/intel.js + engine/src/56_cron.js + #44." },
+    { "id": "#44", "title": "fix/sovereign-cron-validation", "status": "integrated", "notes": "Added compileCron, compiledCronMatches, Number.isFinite(ms), Sunday 7->0 normalization, cronDue pre-compile, and tests." },
+    { "id": "#45", "title": "fix/sovereign-inference-cache", "status": "integrated", "notes": "Upgraded askAI cache key to ai:v2: including scopeTag, tier, maxTokens, !!opt.json, onlyProvider, and tests." },
+    { "id": "#46", "title": "fix/sovereign-agent-budget", "status": "integrated", "notes": "Added 24k role / 48k task token_budget guard preserving checkpoints in 30_tasks.js, 50_kinds.js, 52_team.js, and tests." },
+    { "id": "#47", "title": "fix/sovereign-portable-store", "status": "integrated", "notes": "Integrated store.py, backup.py (plus Python 3.11.2 safe tar extraction fix), jobs.py, quota.py, offline_backup.py, and Python tests." },
+    { "id": "#48", "title": "integration/sovereign-verified", "status": "selectively_reconciled", "notes": "Reconciled #44-#47 reliability fixes, offline_backup.py, and this completion ledger; skipped duplicate knowledge/UI modules." },
+    { "id": "#54", "title": "claude/project-thread-a3sd6z", "status": "skipped_conflicting", "notes": "142-file omnibus branch would overwrite/regress unified mode-less chat, live MCP bridge, SSE streaming, intent-first routing, and chunked attachments." },
+    { "id": "#58", "title": "feat/cli-runner-bootstrap", "status": "integrated", "notes": "Added opt-in fail-closed compute/engine/cli_runner.py (probe + isolated public-qwen) and unit tests." },
+    { "id": "#60", "title": "feat/free-model-discovery", "status": "integrated", "notes": "Added GET /api/owner/free-models (strict :free + all-zero pricing) and Engines UI card." },
+    { "id": "#61", "title": "feat/live-task-activity", "status": "integrated", "notes": "Added 15s live polling activity card in task(id) view when engine is connected." },
+    { "id": "#62", "title": "feat/provider-targeted-tests", "status": "integrated", "notes": "onlyProvider was already in 40_services.js; added input.provider_test in 50_kinds.js (placed before localTaskAnswer shortcut) and UI test buttons." },
+    { "id": "#65", "title": "feat/chat-response-tools", "status": "already_present", "notes": "Markdown, copy controls, unit conversions, percentages, and settings shortcut already present in unified chat." },
+    { "id": "#68", "title": "fix/chat-polish", "status": "skipped_legacy", "notes": "Applies only to legacy Drive chat (legacyChat after #76); skipped to avoid modifying unifiedChatPage." },
+    { "id": "#75", "title": "fix/trigger-install-reconciliation", "status": "integrated", "notes": "Added ensureTrigger() call after install_(b.code, b.sha) on b.op === 'update' in engine/src/70_api.js." }
+  ],
+  "evidence": {
+    "node_tests": "115/115 passed (includes tests/sovereign-audit.test.mjs)",
+    "python_tests": "66 discovered (test_sovereign_hardening 7/7 + test_frontieror 15/15 re-run after Python 3.11.2 fixes; 2 optional ortools skips in test_engine)",
+    "typecheck": "tsc --noEmit -p gateway/tsconfig.json passed",
+    "syntax_check": "node --check ui/app.js && node --check server.mjs passed",
+    "cli_probe_in_container": {
+      "gemini": { "installed": false, "authenticated": "unverified", "free_quota": "unverified" },
+      "qwen": { "installed": false, "authenticated": "unverified", "free_quota": "unverified" },
+      "opencode": { "installed": false, "authenticated": "unverified", "free_quota": "unverified" },
+      "aider": { "installed": false, "authenticated": "unverified", "free_quota": "unverified" },
+      "goose": { "installed": false, "authenticated": "unverified", "free_quota": "unverified" },
+      "ollama": { "installed": false, "authenticated": "unverified", "free_quota": "unverified" }
+    }
+  },
+  "blockers": [
+    "No .git directory or GitHub push token inside this container; owner must sync/push via the GitHub action.",
+    "Production Cloudflare Worker deploy and Apps Script engine/src update require owner credentials outside this container.",
+    "Live Google OIDC sign-in requires GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the deployment environment.",
+    "Owner-controlled independent compute host and installed local AI CLI/model weights are not available or verified in this container.",
+    "Authenticated live end-to-end provider failover in production and mobile coding studio real edit/test/preview remain open.",
+    "Preview owner passphrase remains unclaimed by design so the owner sets their own credential."
+  ],
+  "next": "Push synced changes via GitHub action, run CI, deploy updated Cloudflare Worker + Apps Script engine with real secrets, verify live authenticated failover, and complete mobile coding studio execution sandbox."
+}

@@ -246,7 +246,7 @@ function askAI(messages, opt) {
   const messagesSafe = messages.map((m) => ({ role: m.role, content: redact(m.content) }));
   const engFallbackAllowed = opt.engineering_scope === true && opt.allow_engineering_fallback === true && classifyEngineeringScope(messagesSafe);
   const scopeTag = opt.privacy === 'public' ? 'public' : engFallbackAllowed ? 'engineering' : 'confidential';
-  const cacheKey = opt.cache && 'ai:' + sha256(tier + ':' + scopeTag + ':' + (opt.onlyProvider || 'auto') + JSON.stringify(messagesSafe));
+  const cacheKey = opt.cache && 'ai:v2:' + sha256(JSON.stringify([scopeTag, tier, opt.maxTokens || 1500, !!opt.json, opt.onlyProvider || 'auto', messagesSafe]));
   const cache = CacheService.getScriptCache();
   const hit = cacheKey && cache.get(cacheKey);
   if (hit) return Object.assign(JSON.parse(hit), { cached: true, tokens: 0 });

@@ -74,6 +74,12 @@ function runAgent(st, o, ctx) {
       o.save('Owner decision on ' + p.tool);
     }
     if (st.step >= o.limit) { if (o.partial) return o.partial(); throw new AppError('forbidden', 'Stopped after ' + o.limit + ' steps without finishing'); }
+    // Reported usage includes prompt and completion tokens; one in-flight request can exceed this threshold.
+    if ((st.tokens || 0) >= 24000 || (ctx.task.tokens || 0) >= 48000) {
+      o.save('AI token budget reached; preserving checkpoint');
+      if ((ctx.task.tokens || 0) < 48000 && o.partial && !o.check) return o.partial();
+      throw new AppError('token_budget', 'AI token budget reached; checkpoint preserved');
+    }
     if (now() > ctx.deadline - 60000) throw new Yield();
     st.messages = compact(st.messages);
     const left = o.limit - st.step;
@@ -184,6 +190,13 @@ const KINDS = {
     return summary;
   },
   ai_prompt(input, ctx) {
+    if (input.provider_test) {
+      if (!Object.prototype.hasOwnProperty.call(PROVIDERS, input.provider_test)) throw new AppError('invalid_arguments', 'Unknown provider');
+      const began = now();
+      const r = askAI([{ role: 'user', content: 'Public synthetic connectivity test. Reply with the number 391.' }], { tier: 'small', cache: false, privacy: 'public', maxTokens: 256, onlyProvider: input.provider_test });
+      ctx.save('Provider test: ' + r.provider + ' (' + r.model + ') · ' + (now() - began) + ' ms · ' + r.tokens + ' tokens');
+      return JSON.stringify({ provider: r.provider, model: r.model, latency_ms: now() - began, tokens: r.tokens, answer: r.text, passed: r.text.trim() === '391' });
+    }
     if (!ctx.last() && !input.preflight && !input.save_as && !(input.tools && input.tools.length) && !ctx.task.project) {
       const local = localTaskAnswer(input.prompt);
       if (local !== null) { ctx.save('Deterministic Apps Script arithmetic; no external AI'); return local; }

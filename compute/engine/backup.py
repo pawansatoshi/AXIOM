@@ -37,8 +37,19 @@ def pack(folder):
 
 
 def unpack(data, folder):
+    dest = Path(folder).resolve()
     with tarfile.open(fileobj=io.BytesIO(lzma.decompress(data))) as t:
-        t.extractall(folder, filter="data")  # refuses links and paths that leave the folder
+        if hasattr(tarfile, "data_filter"):
+            t.extractall(dest, filter="data")  # refuses links and paths that leave the folder
+        else:
+            members = t.getmembers()
+            for m in members:
+                if not (m.isfile() or m.isdir()):
+                    raise ValueError(f"refusing unsafe tar entry: {m.name!r}")
+                target = (dest / m.name).resolve()
+                if not target.is_relative_to(dest):
+                    raise ValueError(f"refusing tar entry outside destination: {m.name!r}")
+            t.extractall(dest, members=members)
 
 
 def pointer(name):
@@ -62,7 +73,9 @@ def save(name, folder):
     data = pack(folder)
     sha, last = hashlib.sha256(data).hexdigest(), pointer(name)
     if last and last["sha256"] == sha:
-        return f"unchanged since the backup of {last['at']}"
+        if fetch(last["task"], sha) != data:
+            raise SystemExit("Drive returned something else than was saved")
+        return f"unchanged and verified against the backup of {last['at']}"
     text = base64.b64encode(data).decode()
     if len(text) > LIMIT:
         raise SystemExit(f"the backup has {len(text)} bytes, more than the gateway accepts")
@@ -80,8 +93,8 @@ def save(name, folder):
                  state={"sha256": sha, "archive": text})
     if fetch(task, sha) != data:
         raise SystemExit("Drive returned something else than was saved")
-    gateway.tool("memory_save", repeat=True, key=f"{name}-drive-backup", value=json.dumps({"task": task, "sha256": sha, "at": at}))
     gateway.tool("task_finish", id=task, lease=lease, ok=True, result="saved and read back")
+    gateway.tool("memory_save", repeat=True, key=f"{name}-drive-backup", value=json.dumps({"task": task, "sha256": sha, "at": at}))
     return f"saved {len(data)} bytes to Drive and read them back, sha256 {sha}"
 
 

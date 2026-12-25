@@ -28,12 +28,16 @@ def write_json(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(value, f, indent=2, sort_keys=True)
-        f.write("\n")
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(value, f, indent=2, sort_keys=True)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            tmp.unlink()
 
 
 def read_json(path, default=None):
@@ -85,7 +89,7 @@ class Project:
     """One isolated project folder. Every write stays inside it."""
 
     def __init__(self, root, name):
-        if not name or name.startswith((".", "_")) or Path(name).name != name:
+        if not isinstance(name, str) or not name or name.startswith((".", "_")) or "/" in name or "\\" in name or ":" in name or Path(name).name != name:
             raise ValueError(f"bad project name {name!r}")
         self.name, self.dir = name, Path(root) / name
 

@@ -260,7 +260,9 @@ const PAGES = {
     const kind = select([['cli','CLI'],['mcp','MCP'],['api','API'],['local','Local AI']]);
     const target = input({ maxlength: 300, placeholder: 'Package name or endpoint (no secrets)' });
     const auth = select([['oauth','OAuth / login'],['key','API key'],['env','Environment variable'],['none','None']]);
+    const discovered = await api('/api/owner/free-models').catch((e) => ({ models: [], error: e.message }));
     return [h('h1', {}, 'Engine & Connector Manager'),
+      card(h('h2', {}, 'Live free model discovery'), h('p', { class: 'soft' }, 'Zero-priced OpenRouter catalog entries; availability and execution are not guaranteed. Public prompts only.'), discovered.error && h('p', { class: 'err' }, discovered.error), ...discovered.models.slice(0, 40).map((m) => fact(m.name || m.id, m.id)), !discovered.models.length && empty('No verified zero-priced catalog entries returned.'), act('Refresh models', refresh)),
       card(h('h2', {}, 'Existing AI providers'), ...providers.providers.map(p => fact(p.label, p.available ? 'Available' : 'Unavailable')), h('a', {href:'#providers'}, 'Manage provider credentials')),
       card(h('h2', {}, 'Engine catalog'), ...[
       ['OpenCode','opencode','none','Promotional free models'],
@@ -419,7 +421,34 @@ const PAGES = {
     const x = await tool('task_get', { id });
     if (x.team) await roleList();
     const live = LIVE.includes(x.status), last = x.checkpoints[x.checkpoints.length - 1], work = (last && last.state && last.state.work) || [];
+    const activity = h('div', { 'aria-live': 'polite' }, h('p', { class: 'soft' }, 'Checking live scheduler…'));
+    const started = Date.parse(x.created);
+    const updateActivity = async () => {
+      if (!activity.isConnected) return;
+      try {
+        const [fresh, s] = await Promise.all([tool('task_get', { id }), tool('status')]);
+        if (!activity.isConnected) return;
+        const age = Number.isFinite(started) ? Math.max(0, Math.floor((Date.now() - started) / 1000)) : 0;
+        const sched = s && s.scheduler;
+        activity.replaceChildren(
+          fact('Live status', fresh.status),
+          fact('Elapsed', Math.floor(age / 60) + 'm ' + (age % 60) + 's'),
+          sched ? fact('Last scheduler run', when(sched.last_run)) : null,
+          sched ? fact('Scheduler runtime', sched.runtime_today_min + ' / ' + sched.runtime_limit_min + ' min') : null,
+          fact('Last checked', new Date().toLocaleTimeString()),
+          h('p', { class: 'soft' }, fresh.status === 'queued' ? 'Waiting for scheduler; AI has not started.' : fresh.status === 'running' ? 'Worker is executing.' : 'Current state: ' + fresh.status),
+          ...(fresh.checkpoints || []).slice(-3).map((c) => h('p', { class: 'text' }, when(c.ts) + ' · ' + c.summary)),
+          fresh.error && h('p', { class: 'err' }, String(fresh.error.message || fresh.error)),
+        );
+        if (fresh.status !== x.status || fresh.updated !== x.updated) { refresh(); return; }
+      } catch (e) {
+        if (activity.isConnected) activity.replaceChildren(h('p', { class: 'err' }, 'Live check failed: ' + (e && e.message || e)));
+      }
+      if (activity.isConnected && live) setTimeout(updateActivity, 15000);
+    };
+    if (overview && overview.engine) setTimeout(updateActivity, 1000);
     return [back('tasks', t('Tasks')), h('h1', {}, x.title), badge(x.status),
+      overview && overview.engine ? card(h('h2', {}, 'Live activity'), activity) : null,
       card(fact(t('Created by'), x.created_by), fact(t('Updated'), when(x.updated)), fact(t('Attempts'), x.attempts + ' / ' + x.max_attempts), live && x.next_run && x.status !== 'running' && fact(t('Next run'), when(x.next_run)), x.worker && fact(t('Worker'), x.worker), x.ai_tokens > 0 && fact(t('AI tokens used'), x.ai_tokens.toLocaleString('en-IN'))),
       x.team && card(h('h2', {}, t('Team')), h('ol', { class: 'parts' }, x.team.map((p, i) => { const w = p.state === 'done' && work[i]; return h('li', { class: p.state }, h('div', { class: 'fact' }, h('b', {}, roles[p.role] ? roles[p.role].name : p.role), h('span', { class: 'badge ' + (p.state === 'done' ? 'done' : p.state === 'working' ? x.status : '') }, t(partState(x, p)))), p.steps > 0 && h('p', { class: 'fine' }, steps(p.steps) + (w && Object.keys(w.tools || {}).length ? ': ' + Object.entries(w.tools).map(([k, n]) => k + ' ' + n).join(', ') : '')), w && h('details', {}, h('summary', {}, t('Task and result')), h('p', { class: 'soft text' }, w.task), h('p', { class: 'text' }, w.result))); }))),
       x.error && h('p', { class: x.status === 'failed' ? 'err' : 'soft' }, x.error), x.result && card(h('h2', {}, t('Result')), h('p', { class: 'text' }, x.result)),
@@ -669,9 +698,11 @@ const PAGES = {
   async providers() {
     if (overview && overview.engine) {
       const r = await tool('provider_list');
-      return [back('more', t('More')), h('h1', {}, t('AI providers')), h('p', {}, t('Only free quota is used. When it runs out, work pauses and continues after the reset.')), ...r.providers.map((p) => {
+      const probe = async (p) => tool('task_create', { kind: 'ai_prompt', title: 'Live test: ' + p.label, input: { prompt: 'Public synthetic provider test', privacy: 'public', provider_test: p.id }, priority: 10, max_attempts: 1 });
+      return [back('more', t('More')), h('h1', {}, t('AI providers')), act('Test all available providers', async () => { for (const p of r.providers.filter((x) => x.available)) await probe(p); location.hash = 'tasks'; }), h('p', {}, t('Only free quota is used. When it runs out, work pauses and continues after the reset.')), ...r.providers.map((p) => {
         const key = input({ type: 'password', autocomplete: 'off' }), ok = h('input', { type: 'checkbox' });
         return card(h('h2', {}, p.label), h('p', {}, p.free_terms + ' ', h('a', { href: p.source, target: '_blank', rel: 'noopener' }, t('Source'))), h('p', {}, t(p.confidential ? 'Approved for confidential work' : 'Only for public questions') + '. ' + p.privacy + ' ', h('a', { href: p.privacy_terms, target: '_blank', rel: 'noopener' }, t('Source'))), fact(t('Today'), p.used_today.requests + ' / ' + p.daily_requests), p.last_error && h('p', { class: 'err' }, p.last_error),
+          p.available && act('Test connection', async () => { const job = await probe(p); location.hash = 'task/' + job.id; }, 'quiet'),
           p.connected ? act(p.enabled ? t('Turn off') : t('Turn on'), async () => { await tool('provider_set', { id: p.id, enabled: !p.enabled }); refresh(); }, 'quiet')
             : h('details', {}, h('summary', {}, t('Add a key')), field(t('API key'), key), h('label', { class: 'pick' }, ok, h('span', {}, t('This key belongs to an account without billing, so it can never cost money.'))), act(t('Save'), async () => {
               if (!ok.checked) throw new Error(t('Please confirm that no billing is linked.'));

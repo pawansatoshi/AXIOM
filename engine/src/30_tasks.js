@@ -175,7 +175,7 @@ function runTask(task, deadline) {
       log(actor, 'task_paused', task.id, 'quota', e.message);
       tell('⏸ ' + task.title + '\nFree quota is used up. It resumes at ' + iso(e.resumeAt) + '.', 'quota:' + task.id);
     } else {
-      const final = task.attempts >= task.max || ['zero_cost_policy', 'not_connected', 'forbidden', 'invalid_arguments', 'not_found', 'not_verified'].includes(e.code);
+      const final = task.attempts >= task.max || ['zero_cost_policy', 'not_connected', 'forbidden', 'invalid_arguments', 'not_found', 'not_verified', 'token_budget'].includes(e.code);
       const wait = Math.min(3600, 30 * Math.pow(2, task.attempts)) * 1000;
       settle(task.id, lease, { status: final ? 'failed' : 'queued', after: now() + wait, error: redact(clip(e.message || String(e), 800)) });
       log(actor, final ? 'task_failed' : 'task_retry', task.id, 'error', e.message);

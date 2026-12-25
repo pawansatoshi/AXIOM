@@ -138,7 +138,7 @@ class Team:
             shutil.rmtree(tmp, ignore_errors=True)
             shutil.rmtree(home, ignore_errors=True)
             (tmp / "x").mkdir(parents=True)
-            names = [f"part_{re.sub(r'\W', '_', n)}" for n in parts]
+            names = ["part_" + re.sub(r"\W", "_", n) for n in parts]
             for n, code in zip(names, parts.values()):
                 (tmp / "x" / f"{n}.py").write_text(code)
             (tmp / "x" / "solve.py").write_text(

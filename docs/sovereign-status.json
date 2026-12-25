@@ -1,10 +1,11 @@
 {
   "schema": "axiom-sovereign-status-v1",
-  "updated_at": "2026-12-25T06:42:00Z",
+  "updated_at": "2026-12-25T12:12:00Z",
   "repository": "https://github.com/pawansatoshi/AXIOM",
   "branch": "main",
   "production_url": "https://uaiw.pawansatoshi.workers.dev/",
-  "fetched_commit": "7367e8172cd089faccfad7ad7ae202984d4626ff",
+  "fetched_commit": "9e3dc067d5145f3098f91c87db34af3761edb449",
+  "completion_ledger": "docs/sovereign-completion.json",
   "phases": {
     "P0": {
       "name": "Dev Preview, Auth, Secrets & Isolation",
@@ -70,11 +71,17 @@
       "name": "Intent-First Routing, Zero Unrelated Citations & Direct Answers",
       "status": "tested",
       "notes": "Switched live web retrieval to strict intent-first allowlisting so creative writing, letters (EN/HI/Hinglish), emails, translations, coding generation, and ordinary conversation never call web search or attach citations. Tightened scoreEvidence() with short-word boundaries, coverage/title gates, MIN_SCORE 0.50 (0.42 temporal/weather), max 3 citations, v3 research cache key invalidation, direct copy-ready system prompts, and empty-title lesson exclusion."
+    },
+    "P7.6": {
+      "name": "Main #76 Sync, 14-PR Audit & Sovereign P0–P10 Reconciliation",
+      "status": "tested_in_preview",
+      "notes": "Synced main #76 (9e3dc067) so connected owners get unifiedChatPage while keeping legacyChat. Integrated missing reliability fixes from PR #44 (compileCron), #45 (ai:v2 cache isolation), #46 (24k/48k token_budget), #47 (atomic store/backup/jobs/quota + offline_backup.py), #58 (cli_runner.py), #60 (/api/owner/free-models), #61 (15s live task polling), #62 (provider_test before localTaskAnswer + UI buttons), and #75 (ensureTrigger on update); skipped duplicate/conflicting #27, #54, #65, #68. Fixed Python 3.11.2 compatibility in team.py and backup.py safe tar extraction. Reconciled docs/sovereign-completion.json honestly (Node 115/115, Python 64 pass / 0 fail / 2 optional ortools skips)."
     }
   },
   "external_blockers": [
     "GitHub main push/sync requires a GitHub token or .git repository access inside this container (none present — read-only public fetch succeeded).",
-    "Cloudflare Workers production deploy requires Cloudflare credentials outside this container.",
-    "Live Google OIDC sign-in requires GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the deployment environment (consolidated checklist rendered inside More → Public Edition)."
+    "Cloudflare Workers production deploy and Apps Script engine/src update require owner credentials outside this container.",
+    "Live Google OIDC sign-in requires GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the deployment environment (consolidated checklist rendered inside More → Public Edition).",
+    "Owner-controlled independent compute host, local AI CLI/model weights, mobile coding studio real edit/test sandbox, and authenticated live production failover remain partial/open in docs/sovereign-completion.json."
   ]
 }
