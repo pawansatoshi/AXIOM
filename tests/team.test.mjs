@@ -139,6 +139,10 @@ test('cron expressions name the right minutes', () => {
   assert.ok(m('8 1,5,9,13 * * *', at('2026-12-23T13:08')) && !m('8 1,5,9,13 * * *', at('2026-12-23T12:08')));
   assert.ok(m('0 0 * * 7', at('2026-12-27T00:00')) && m('0 0 * * 1-5', at('2026-12-28T00:00')) && !m('0 0 * * 1-5', at('2026-12-27T00:00')));
   assert.ok(m('0 0 1 * 1', at('2026-12-28T00:00')) && !m('0 0 1 * *', at('2026-12-28T00:00')) && !m('nonsense', at('2026-12-28T00:00')));
+  assert.ok(m('0 0 * * 5-7', at('2026-12-27T00:00')), 'Sunday matches ranges ending in 7');
+  for (const bad of ['1,,2 * * * *', '*/5/2 * * * *', '*/0 * * * *', '5-2 * * * *', '99 * * * *', '1,bad,2 * * * *', '0 0 * * 8']) {
+    assert.equal(m(bad, at('2026-12-28T00:00')), false, `malformed cron should be rejected: ${bad}`);
+  }
   assert.equal(cronDue(['23 */3 * * *'], at('2026-12-23T18:00'), at('2026-12-23T18:30')), at('2026-12-23T18:23'));
   assert.equal(cronDue(['23 */3 * * *'], at('2026-12-23T18:23'), at('2026-12-23T18:30')), null, 'never twice');
 });

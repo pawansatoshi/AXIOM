@@ -5,7 +5,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "check": "tsc --noEmit -p gateway",
-    "dev": "npm run build && node server.mjs",
+    "dev": "npm run build && PORT=3000 node server.mjs",
     "start": "node server.mjs",
     "test": "npm run build && npm run check && node --test \"tests/*.test.mjs\""
   },

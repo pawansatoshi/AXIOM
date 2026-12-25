@@ -3,20 +3,43 @@
 // files of the default branch. Those files reach that branch only through a pull request the owner agreed to, so
 // this can start nothing the owner has not already allowed to run on a schedule.
 const HOME_REPO = 'pawansatoshi/AXIOM';
+function parseCronField(field, min, max, isWeekday) {
+  if (!field) return null;
+  const parts = field.split(',');
+  const ranges = [];
+  for (let p = 0; p < parts.length; p++) {
+    const part = parts[p];
+    if (!part) return null;
+    const m = /^(?:\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(part);
+    if (!m) return null;
+    const step = m[3] === undefined ? 1 : Number(m[3]);
+    if (!Number.isInteger(step) || step < 1) return null;
+    const upper = isWeekday ? 7 : max;
+    const from = m[1] === undefined ? min : Number(m[1]);
+    const to = m[2] !== undefined ? Number(m[2]) : m[1] === undefined || m[3] !== undefined ? upper : from;
+    if (!Number.isInteger(from) || !Number.isInteger(to) || from < min || to > upper || from > to) return null;
+    ranges.push([from, to, step]);
+  }
+  return ranges;
+}
 /** True when a five-field cron expression names this minute (UTC). Understands *, lists, ranges and steps. */
 function cronMatches(cron, ms) {
+  if (typeof cron !== 'string') return false;
   const d = new Date(ms);
-  const at = [d.getUTCMinutes(), d.getUTCHours(), d.getUTCDate(), d.getUTCMonth() + 1, d.getUTCDay()], top = [59, 23, 31, 12, 6];
+  const at = [d.getUTCMinutes(), d.getUTCHours(), d.getUTCDate(), d.getUTCMonth() + 1, d.getUTCDay()];
+  const bounds = [[0, 59, false], [0, 23, false], [1, 31, false], [1, 12, false], [0, 7, true]];
   const fields = cron.trim().split(/\s+/);
   if (fields.length !== 5) return false;
-  const hit = fields.map((f, i) => f.split(',').some((part) => {
-    const m = /^(?:\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(part);
-    if (!m) return false;
-    const from = m[1] === undefined ? (i === 2 || i === 3 ? 1 : 0) : Number(m[1]);
-    const to = m[2] !== undefined ? Number(m[2]) : m[1] === undefined || m[3] ? top[i] : from;
-    const v = i === 4 && at[4] === 0 && from === 7 ? 7 : at[i];
-    return v >= from && v <= to && (v - from) % Number(m[3] || 1) === 0;
-  }));
+  const hit = [];
+  for (let i = 0; i < 5; i++) {
+    const b = bounds[i];
+    const ranges = parseCronField(fields[i], b[0], b[1], b[2]);
+    if (!ranges) return false;
+    hit.push(ranges.some((r) => {
+      const v = b[2] && at[4] === 0 && r[0] <= 7 && r[1] === 7 ? 7 : at[i];
+      return v >= r[0] && v <= r[1] && (v - r[0]) % r[2] === 0;
+    }));
+  }
   // Cron's own rule: with both a day of the month and a weekday, either is enough.
   const days = fields[2] !== '*' && fields[4] !== '*' ? hit[2] || hit[4] : hit[2] && hit[4];
   return hit[0] && hit[1] && hit[3] && days;
