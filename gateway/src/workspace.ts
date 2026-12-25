@@ -52,6 +52,7 @@ export async function ensureWorkspaceSchema(db: D1Database): Promise<void> {
     `CREATE INDEX IF NOT EXISTS ws_att_seg ON ws_attachment_segments(attachment_id, seq ASC)`,
     `CREATE TABLE IF NOT EXISTS ws_activity_log (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, event TEXT NOT NULL, stage TEXT NOT NULL DEFAULT '', provider TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)`,
     `CREATE INDEX IF NOT EXISTS ws_act_owner ON ws_activity_log(owner_id, created_at DESC)`,
+    `CREATE TABLE IF NOT EXISTS ws_provider_usage (owner_id TEXT NOT NULL, provider TEXT NOT NULL, day TEXT NOT NULL, requests INTEGER NOT NULL DEFAULT 0, tokens INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (owner_id, provider, day))`,
   ];
   for (const sql of statements) await db.prepare(sql).run();
   schemaReady = true;
@@ -98,22 +99,215 @@ function extractPdfLiteralText(bytes: Uint8Array): string {
   return out.join(" ").slice(0, 200_000);
 }
 
-// Per-provider circuit breaker respecting Retry-After & consecutive failure cooldowns.
-const providerBreaker = new Map<string, { fails: number; until: number; lastErr: string }>();
+// Per-provider health, latency, and circuit breaker respecting Retry-After & auth/quota cooldowns.
+interface ProviderHealthEntry {
+  fails: number;
+  until: number;
+  lastErr: string;
+  okCount: number;
+  failCount: number;
+  totalMs: number;
+  lastMs: number;
+  lastStatus: string;
+  lastCheckedAt: number;
+}
+const providerHealth = new Map<string, ProviderHealthEntry>();
 function breakerOpen(id: string): { open: boolean; until: number } {
-  const b = providerBreaker.get(id);
+  const b = providerHealth.get(id);
   if (!b) return { open: false, until: 0 };
   if (b.until > Date.now()) return { open: true, until: b.until };
   return { open: false, until: 0 };
 }
-function recordProviderSuccess(id: string) { providerBreaker.delete(id); }
-function recordProviderFailure(id: string, errMsg: string, retryAfterSec = 0) {
-  const prev = providerBreaker.get(id) || { fails: 0, until: 0, lastErr: "" };
-  const fails = prev.fails + 1;
+function recordProviderSuccess(id: string, elapsedMs = 0) {
+  const prev = providerHealth.get(id);
+  providerHealth.set(id, {
+    fails: 0,
+    until: 0,
+    lastErr: "",
+    okCount: (prev?.okCount || 0) + 1,
+    failCount: prev?.failCount || 0,
+    totalMs: (prev?.totalMs || 0) + Math.max(0, Math.round(elapsedMs)),
+    lastMs: Math.max(0, Math.round(elapsedMs)),
+    lastStatus: "ok",
+    lastCheckedAt: Date.now(),
+  });
+}
+function recordProviderFailure(id: string, errMsg: string, retryAfterSec = 0, forceCooldownSec = 0, elapsedMs = 0) {
+  const prev = providerHealth.get(id);
+  const fails = (prev?.fails || 0) + 1;
   const cooldownMs = retryAfterSec > 0
     ? Math.min(retryAfterSec * 1000, 15 * 60_000)
-    : fails >= 3 ? Math.min(30_000 * Math.pow(2, fails - 3), 10 * 60_000) : 0;
-  providerBreaker.set(id, { fails, until: cooldownMs ? Date.now() + cooldownMs : 0, lastErr: errMsg.slice(0, 80) });
+    : forceCooldownSec > 0
+      ? forceCooldownSec * 1000
+      : fails >= 2 ? Math.min(30_000 * Math.pow(2, fails - 2), 10 * 60_000) : 0;
+  providerHealth.set(id, {
+    fails,
+    until: cooldownMs ? Date.now() + cooldownMs : 0,
+    lastErr: redact(errMsg).slice(0, 100),
+    okCount: prev?.okCount || 0,
+    failCount: (prev?.failCount || 0) + 1,
+    totalMs: prev?.totalMs || 0,
+    lastMs: Math.max(0, Math.round(elapsedMs)),
+    lastStatus: retryAfterSec > 0 ? "rate_limited" : forceCooldownSec > 0 ? "unavailable" : "error",
+    lastCheckedAt: Date.now(),
+  });
+}
+export function getProviderHealthSnapshot(): Record<string, { ok_count: number; fail_count: number; avg_ms: number; last_ms: number; last_status: string; last_error: string; cooldown_until: string | null; last_checked_at: string | null }> {
+  const out: Record<string, any> = {};
+  for (const [id, h] of providerHealth.entries()) {
+    out[id] = {
+      ok_count: h.okCount,
+      fail_count: h.failCount,
+      avg_ms: h.okCount > 0 ? Math.round(h.totalMs / h.okCount) : 0,
+      last_ms: h.lastMs,
+      last_status: h.lastStatus,
+      last_error: h.lastErr,
+      cooldown_until: h.until > Date.now() ? new Date(h.until).toISOString() : null,
+      last_checked_at: h.lastCheckedAt ? new Date(h.lastCheckedAt).toISOString() : null,
+    };
+  }
+  return out;
+}
+export function resetProviderHealth(): void {
+  providerHealth.clear();
+}
+
+async function recordProviderUsageDb(db: D1Database | undefined, ownerId: string, provider: string, tokens: number): Promise<void> {
+  if (!db) return;
+  try {
+    const dayStr = new Date().toISOString().slice(0, 10);
+    await db.prepare(
+      "INSERT INTO ws_provider_usage (owner_id, provider, day, requests, tokens) VALUES (?,?,?,1,?) ON CONFLICT(owner_id, provider, day) DO UPDATE SET requests=requests+1, tokens=tokens+?",
+    ).bind(ownerId, provider, dayStr, Math.max(0, Math.round(tokens)), Math.max(0, Math.round(tokens))).run();
+  } catch { /* quota telemetry must never fail chat replies */ }
+}
+
+// ---- Owner-only server-side bridge to existing live AXIOM production MCP server ----
+const BRIDGE_MCP_MODERN = "2026-07-28";
+const BRIDGE_MCP_LEGACY = "2025-11-25";
+const BRIDGE_ALLOWED_TOOLS = new Set([
+  "ai_ask",
+  "provider_list",
+  "status",
+  "github_repos",
+  "github_tree",
+  "github_read",
+  "github_search",
+  "github_prs",
+  "github_runs",
+]);
+function encodeMcpNameHeader(name: string): string {
+  return /^[\x20-\x7e]+$/.test(name) && !name.startsWith("=?") ? name : `=?base64?${btoa(name)}?=`;
+}
+function isProdMcpConfigured(env: Env): boolean {
+  return Boolean(env.AXIOM_PROD_MCP_TOKEN && env.AXIOM_PROD_MCP_TOKEN.trim());
+}
+function getProdMcpEndpoint(env: Env): string {
+  const raw = (env.AXIOM_PROD_MCP_URL || "https://uaiw.pawansatoshi.workers.dev/mcp").trim();
+  const u = new URL(raw);
+  const host = u.hostname.toLowerCase();
+  const isLoop = host === "127.0.0.1" || host === "localhost" || host === "[::1]";
+  if (u.protocol !== "https:" && !(isLoop && env.ENVIRONMENT !== "production")) {
+    throw new Error("invalid_mcp_scheme");
+  }
+  return u.toString();
+}
+export async function callProdMcpTool(
+  env: Env,
+  ownerId: string,
+  name: string,
+  args: Record<string, any> = {},
+  opts: { signal?: AbortSignal; timeoutMs?: number; legacy?: boolean } = {},
+): Promise<{ ok: boolean; data?: any; error?: string; status?: number }> {
+  if (ownerId !== "owner") return { ok: false, error: "forbidden_tenant", status: 403 };
+  if (!BRIDGE_ALLOWED_TOOLS.has(name)) return { ok: false, error: "tool_not_allowed", status: 403 };
+  const token = (env.AXIOM_PROD_MCP_TOKEN || "").trim();
+  if (!token) return { ok: false, error: "not_configured", status: 424 };
+  let endpoint: string;
+  try { endpoint = getProdMcpEndpoint(env); } catch { return { ok: false, error: "invalid_endpoint", status: 400 }; }
+  const useLegacy = Boolean(opts.legacy);
+  const timeoutMs = Math.min(45_000, Math.max(2_000, opts.timeoutMs || 28_000));
+  const reqSignal = opts.signal
+    ? AbortSignal.any([opts.signal, AbortSignal.timeout(timeoutMs)])
+    : AbortSignal.timeout(timeoutMs);
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+    accept: "application/json",
+    authorization: `Bearer ${token}`,
+    "mcp-protocol-version": useLegacy ? BRIDGE_MCP_LEGACY : BRIDGE_MCP_MODERN,
+  };
+  let bodyParams: Record<string, any> = { name, arguments: args };
+  if (!useLegacy) {
+    headers["mcp-method"] = "tools/call";
+    headers["mcp-name"] = encodeMcpNameHeader(name);
+    bodyParams = {
+      ...bodyParams,
+      _meta: { "io.modelcontextprotocol/protocolVersion": BRIDGE_MCP_MODERN },
+    };
+  }
+  const cleanErr = (msg: string) => redact(String(msg || "mcp_error").split(token).join("[redacted]")).slice(0, 140);
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: bodyParams }),
+      redirect: "manual",
+      signal: reqSignal,
+    });
+    if (res.status >= 300 && res.status < 400) return { ok: false, error: "mcp_redirect_blocked", status: 502 };
+    const text = await res.text();
+    let parsed: any;
+    try { parsed = JSON.parse(text); } catch { return { ok: false, error: `HTTP ${res.status} non-JSON`, status: res.status || 502 }; }
+    if (!res.ok && parsed?.error?.code === -32022 && !useLegacy) {
+      return callProdMcpTool(env, ownerId, name, args, { ...opts, legacy: true });
+    }
+    if (!res.ok || parsed?.error) {
+      return { ok: false, error: cleanErr(parsed?.error?.message || `HTTP ${res.status}`), status: res.status || 502 };
+    }
+    const result = parsed?.result;
+    if (result?.isError) {
+      let errText = "tool_error";
+      try {
+        const inner = JSON.parse(result?.content?.[0]?.text || "{}");
+        errText = inner.message || inner.error || errText;
+      } catch { errText = result?.content?.[0]?.text || errText; }
+      return { ok: false, error: cleanErr(errText), status: 502 };
+    }
+    let data = result?.structuredContent;
+    if (data === undefined && typeof result?.content?.[0]?.text === "string") {
+      try { data = JSON.parse(result.content[0].text); } catch { data = { text: result.content[0].text }; }
+    }
+    return { ok: true, data };
+  } catch (err: any) {
+    if (opts.signal?.aborted) throw err;
+    return { ok: false, error: cleanErr(err?.message || "mcp_unreachable"), status: 502 };
+  }
+}
+
+async function fetchWithRetry(url: string, init: RequestInit, parentSignal?: AbortSignal, timeoutMs = 20_000): Promise<Response> {
+  const attempts = 2;
+  let lastErr: unknown;
+  for (let i = 0; i < attempts; i++) {
+    const reqSignal = parentSignal
+      ? AbortSignal.any([parentSignal, AbortSignal.timeout(timeoutMs)])
+      : AbortSignal.timeout(timeoutMs);
+    try {
+      const res = await fetch(url, { ...init, signal: reqSignal });
+      if ((res.status === 502 || res.status === 503 || res.status === 504) && i === 0 && !parentSignal?.aborted) {
+        await new Promise((r) => setTimeout(r, 250));
+        continue;
+      }
+      return res;
+    } catch (err) {
+      if (parentSignal?.aborted) throw err;
+      lastErr = err;
+      if (i === 0) {
+        await new Promise((r) => setTimeout(r, 250));
+        continue;
+      }
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error("network_error");
 }
 
 async function retrieveAttachmentContext(db: D1Database, ownerId: string, ids: string[], query: string): Promise<{ manifest: any[]; contextText: string; imageParts: { mime: string; data: string }[] }> {
@@ -198,9 +392,10 @@ export interface ProviderDef {
 export const PROVIDER_CATALOG: readonly ProviderDef[] = [
   { id: "local-deterministic", label: "AXIOM Local Engine (No AI)", privacy: "confidential", engineering_eligible: true, optional: false, cost: "free", daily_requests: null, priority: 0, capabilities: ["deterministic", "math", "science", "cron", "text"] },
   { id: "gemini", label: "Google Gemini API (Free Tier)", privacy: "public", engineering_eligible: true, optional: true, cost: "free", daily_requests: 250, priority: 1, capabilities: ["chat", "reasoning", "coding", "research"] },
-  { id: "cloudflare", label: "Cloudflare Workers AI (Optional Free)", privacy: "confidential", engineering_eligible: true, optional: true, cost: "free", daily_requests: 300, priority: 2, capabilities: ["chat", "reasoning", "coding"] },
-  { id: "groq", label: "Groq Free Tier", privacy: "public", engineering_eligible: true, optional: true, cost: "free", daily_requests: 1000, priority: 3, capabilities: ["chat", "coding"] },
-  { id: "openrouter", label: "OpenRouter Free Models", privacy: "public", engineering_eligible: true, optional: true, cost: "free", daily_requests: 200, priority: 4, capabilities: ["chat", "research"] },
+  { id: "groq", label: "Groq Free Tier", privacy: "public", engineering_eligible: true, optional: true, cost: "free", daily_requests: 1000, priority: 2, capabilities: ["chat", "coding", "reasoning", "research"] },
+  { id: "openrouter", label: "OpenRouter Free Models", privacy: "public", engineering_eligible: true, optional: true, cost: "free", daily_requests: 200, priority: 3, capabilities: ["chat", "coding", "reasoning", "research"] },
+  { id: "cloudflare", label: "Cloudflare Workers AI (Optional Free)", privacy: "confidential", engineering_eligible: true, optional: true, cost: "free", daily_requests: 300, priority: 4, capabilities: ["chat", "reasoning", "coding", "research"] },
+  { id: "axiom-engine", label: "AXIOM Live Engine (Gemini/Groq/OpenRouter)", privacy: "public", engineering_eligible: true, optional: true, cost: "free", daily_requests: null, priority: 5, capabilities: ["chat", "reasoning", "coding", "research"] },
 ];
 
 export function selectWorkspaceProvider(opts: {
@@ -321,20 +516,22 @@ export async function callFreeAiRouter(
   const configured: Record<string, boolean> = {
     "local-deterministic": true,
     gemini: Boolean(gemKey),
-    cloudflare: isOwner && Boolean(env.AI),
     groq: Boolean(groqKey),
     openrouter: Boolean(orKey),
+    cloudflare: isOwner && Boolean(env.AI),
+    "axiom-engine": isOwner && isProdMcpConfigured(env),
   };
 
+  const DIRECT_RULE = " Make reasonable assumptions and give a complete, ready-to-use answer immediately without asking unnecessary clarifying questions. Never cite unrelated sources or invent URLs.";
   const MODE_SYS: Record<string, string> = {
-    quick: "You are AXIOM, a general-purpose, accurate assistant. Respond naturally in the user's language, explain clearly, and never fabricate facts or URLs.",
-    research: "You are AXIOM Research Mode. Synthesize verified evidence, cite only URLs actually supplied in the evidence block, and state uncertainty plainly.",
-    coding: "You are AXIOM Engineering Mode. Provide complete, well-reasoned code in fenced blocks, explain edge cases, and note testing limits.",
-    team: "You are AXIOM Master Coordinator across 31 specialist roles. Structure the plan, risks, acceptance checks, and concrete deliverables.",
-    writing: "You are AXIOM Writing Mode. Deliver polished, copy-ready writing matching the requested tone, language, and length.",
-    education: "You are AXIOM Tutor Mode. Explain step by step with intuition and clear worked examples in the user's language.",
-    translate: "You are AXIOM Translation Mode. Preserve exact meaning, formatting, and nuance.",
-    dictionary: "You are AXIOM Dictionary Mode. Give meaning, pronunciation, part of speech, examples, and synonyms.",
+    quick: `You are AXIOM, a general-purpose, accurate assistant. Respond naturally in the user's language and explain clearly.${DIRECT_RULE}`,
+    research: "You are AXIOM Research Mode. Synthesize verified evidence, cite only directly relevant URLs actually supplied in the evidence block, ignore any unrelated snippets, and state uncertainty plainly.",
+    coding: `You are AXIOM Engineering Mode. Provide complete, well-reasoned code in fenced blocks, explain key edge cases concisely, and note testing limits.${DIRECT_RULE}`,
+    team: `You are AXIOM Master Coordinator across 31 specialist roles. Structure the plan, risks, acceptance checks, and concrete deliverables.${DIRECT_RULE}`,
+    writing: "You are AXIOM Writing Mode. Deliver polished, heartfelt, copy-ready writing immediately matching the requested tone, relationship, language, and format. If specific details (like names or dates) are omitted, write naturally using warm general phrasing or brief [Name] placeholders only if essential — never ask clarifying questions first and never include web sources or citations.",
+    education: `You are AXIOM Tutor Mode. Explain step by step with intuition and clear worked examples in the user's language.${DIRECT_RULE}`,
+    translate: "You are AXIOM Translation Mode. Deliver the translation directly while preserving exact meaning, formatting, and nuance. Never include unrelated web sources or citations.",
+    dictionary: `You are AXIOM Dictionary Mode. Give meaning, pronunciation, part of speech, examples, and synonyms.${DIRECT_RULE}`,
   };
   const langRule = opts.responseLang && opts.responseLang !== "en"
     ? `\nRespond in language code "${opts.responseLang}" unless the user explicitly asks for another language.`
@@ -376,19 +573,61 @@ export async function callFreeAiRouter(
     if (!configured[p.id]) { skipped.push({ id: p.id, reason: "not_configured" }); continue; }
     const br = breakerOpen(p.id);
     if (br.open) { skipped.push({ id: p.id, reason: `cooldown_until_${new Date(br.until).toISOString().slice(11, 19)}` }); continue; }
-    const reqSignal = opts.signal
-      ? AbortSignal.any([opts.signal, AbortSignal.timeout(20_000)])
-      : AbortSignal.timeout(20_000);
+    const startedAt = Date.now();
+    let emittedAny = false;
     try {
       if (p.id === "cloudflare") {
         const r = await runModel(env, { tier: "small", messages, max_tokens: 1500 });
-        recordProviderSuccess(p.id);
-        if (opts.onDelta && r.text) opts.onDelta(r.text);
-        return { text: r.text, provider: "cloudflare", model: r.model, tokens: (r.tokens_in || 0) + (r.tokens_out || 0), scope, skipped, live: true };
+        if (!r.text || !r.text.trim()) throw new Error("Empty response");
+        const toks = (r.tokens_in || 0) + (r.tokens_out || 0);
+        recordProviderSuccess(p.id, Date.now() - startedAt);
+        await recordProviderUsageDb(env.DB, ownerId, p.id, toks);
+        if (opts.onDelta && r.text) { emittedAny = true; opts.onDelta(r.text); }
+        return { text: r.text, provider: "cloudflare", model: r.model, tokens: toks, scope, skipped, live: true };
       }
+
+      if (p.id === "axiom-engine") {
+        const histBlock = (opts.history || []).slice(-6)
+          .map((m) => `${m.role === "assistant" ? "Assistant" : "User"}: ${m.content.slice(0, 2000)}`)
+          .join("\n\n");
+        const composed = [
+          sysText,
+          histBlock ? `Recent conversation context:\n${histBlock}` : "",
+          `User request:\n${opts.prompt.slice(0, 12_000)}${attBlock}`,
+        ].filter(Boolean).join("\n\n").slice(0, 58_000);
+        const tier = opts.mode === "coding" || opts.mode === "research" || opts.mode === "team" ? "large" : "small";
+        const mcpRes = await callProdMcpTool(
+          env,
+          ownerId,
+          "ai_ask",
+          {
+            prompt: composed,
+            tier,
+            privacy: privacy === "public" ? "public" : "confidential",
+          },
+          { signal: opts.signal, timeoutMs: 32_000 },
+        );
+        if (!mcpRes.ok) {
+          const errStr = mcpRes.error || "engine_error";
+          const isQuota = /quota|429|limit|exhausted/i.test(errStr);
+          const isAuth = /unauthorized|forbidden|401|403|not_connected/i.test(errStr);
+          recordProviderFailure(p.id, errStr, isQuota ? 60 : 0, isAuth ? 300 : 0, Date.now() - startedAt);
+          throw new Error(errStr);
+        }
+        const txt = String(mcpRes.data?.text || "").trim();
+        if (!txt) throw new Error("Empty response");
+        const upstreamProv = String(mcpRes.data?.provider || "auto");
+        const upstreamModel = String(mcpRes.data?.model || "engine");
+        const toks = Number(mcpRes.data?.tokens || 0);
+        recordProviderSuccess(p.id, Date.now() - startedAt);
+        await recordProviderUsageDb(env.DB, ownerId, p.id, toks);
+        if (opts.onDelta) { emittedAny = true; opts.onDelta(txt); }
+        return { text: txt, provider: `axiom-engine:${upstreamProv}`, model: upstreamModel, tokens: toks, scope, skipped, live: true };
+      }
+
       const key = keys[p.id]!;
       if (p.id === "gemini") {
-        const model = "gemini-2.0-flash";
+        const geminiModels = ["gemini-2.0-flash", "gemini-2.5-flash"];
         const geminiContents = messages.slice(1).map((m, idx, arr) => {
           const isLastUser = m.role === "user" && idx === arr.length - 1;
           const parts: any[] = [{ text: m.content }];
@@ -399,30 +638,98 @@ export async function callFreeAiRouter(
           }
           return { role: m.role === "assistant" ? "model" : "user", parts };
         });
-        const ep = opts.onDelta
-          ? `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(key)}`
-          : `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`;
-        const res = await fetch(ep, {
+        let lastGemErr = new Error("gemini_failed");
+        for (let mi = 0; mi < geminiModels.length; mi++) {
+          const model = geminiModels[mi]!;
+          const ep = opts.onDelta
+            ? `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(key)}`
+            : `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`;
+          const res = await fetchWithRetry(ep, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: sysText }] },
+              contents: geminiContents,
+              generationConfig: { maxOutputTokens: 1500 },
+            }),
+          }, opts.signal, 20_000);
+          if (!res.ok) {
+            const bodyTxt = await res.text().catch(() => "");
+            const ra = Number(res.headers.get("retry-after") || "0");
+            const isBadKey = res.status === 401 || res.status === 403 || (res.status === 400 && /API_KEY_INVALID|API key not valid/i.test(bodyTxt));
+            if (res.status === 404 && mi < geminiModels.length - 1) { lastGemErr = new Error(`HTTP 404 (${model})`); continue; }
+            recordProviderFailure(p.id, isBadKey ? "auth_invalid_key" : `HTTP ${res.status}`, res.status === 429 ? (ra || 60) : 0, isBadKey ? 300 : 0, Date.now() - startedAt);
+            throw new Error(isBadKey ? "auth_invalid_key" : `HTTP ${res.status}`);
+          }
+          if (opts.onDelta && res.body && (res.headers.get("content-type") || "").includes("text/event-stream")) {
+            const reader = res.body.getReader();
+            const dec = new TextDecoder();
+            let buf = "";
+            let full = "";
+            let toks = 0;
+            while (true) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              buf += dec.decode(value, { stream: true });
+              const lines = buf.split(/\r?\n/);
+              buf = lines.pop() || "";
+              for (const line of lines) {
+                if (!line.startsWith("data:")) continue;
+                const rawData = line.slice(5).trim();
+                if (!rawData || rawData === "[DONE]") continue;
+                try {
+                  const j: any = JSON.parse(rawData);
+                  const chunk = j?.candidates?.[0]?.content?.parts?.map((pt: any) => pt.text || "").join("") || "";
+                  if (chunk) { full += chunk; emittedAny = true; opts.onDelta(chunk); }
+                  if (j?.usageMetadata) toks = (j.usageMetadata.promptTokenCount || 0) + (j.usageMetadata.candidatesTokenCount || 0);
+                } catch { /* ignore partial SSE keepalives */ }
+              }
+            }
+            if (!full) throw new Error("Empty response");
+            recordProviderSuccess(p.id, Date.now() - startedAt);
+            await recordProviderUsageDb(env.DB, ownerId, p.id, toks);
+            return { text: full, provider: "gemini", model, tokens: toks, scope, skipped, live: true };
+          }
+          const rawBody = await res.text();
+          let j: any;
+          try { j = JSON.parse(rawBody); } catch { throw new Error("Invalid JSON response"); }
+          const txt = j?.candidates?.[0]?.content?.parts?.map((pt: any) => pt.text || "").join("") || "";
+          if (!txt) throw new Error("Empty response");
+          const toks = (j?.usageMetadata?.promptTokenCount || 0) + (j?.usageMetadata?.candidatesTokenCount || 0);
+          recordProviderSuccess(p.id, Date.now() - startedAt);
+          await recordProviderUsageDb(env.DB, ownerId, p.id, toks);
+          if (opts.onDelta) { emittedAny = true; opts.onDelta(txt); }
+          return { text: txt, provider: "gemini", model, tokens: toks, scope, skipped, live: true };
+        }
+        throw lastGemErr;
+      }
+
+      const isGroq = p.id === "groq";
+      const ep = isGroq ? "https://api.groq.com/openai/v1/chat/completions" : "https://openrouter.ai/api/v1/chat/completions";
+      const models = isGroq
+        ? ["llama-3.3-70b-versatile"]
+        : ["meta-llama/llama-3.3-70b-instruct:free", "google/gemma-3-27b-it:free"];
+      const useStream = Boolean(opts.onDelta);
+      let lastOaErr = new Error(`${p.id}_failed`);
+      for (let mi = 0; mi < models.length; mi++) {
+        const model = models[mi]!;
+        const res = await fetchWithRetry(ep, {
           method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: sysText }] },
-            contents: geminiContents,
-            generationConfig: { maxOutputTokens: 1500 },
-          }),
-          signal: reqSignal,
-        });
+          headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+          body: JSON.stringify({ model, messages, max_tokens: 1500, ...(useStream ? { stream: true } : {}) }),
+        }, opts.signal, 20_000);
         if (!res.ok) {
           const ra = Number(res.headers.get("retry-after") || "0");
-          recordProviderFailure(p.id, `HTTP ${res.status}`, res.status === 429 ? (ra || 60) : 0);
-          throw new Error(`HTTP ${res.status}`);
+          const isAuth = res.status === 401 || res.status === 403;
+          if ((res.status === 404 || res.status === 429) && mi < models.length - 1) { lastOaErr = new Error(`HTTP ${res.status}`); continue; }
+          recordProviderFailure(p.id, isAuth ? "auth_invalid_key" : `HTTP ${res.status}`, res.status === 429 ? (ra || 60) : 0, isAuth ? 300 : 0, Date.now() - startedAt);
+          throw new Error(isAuth ? "auth_invalid_key" : `HTTP ${res.status}`);
         }
-        if (opts.onDelta && res.body && (res.headers.get("content-type") || "").includes("text/event-stream")) {
+        if (useStream && res.body && (res.headers.get("content-type") || "").includes("text/event-stream")) {
           const reader = res.body.getReader();
           const dec = new TextDecoder();
           let buf = "";
           let full = "";
-          let toks = 0;
           while (true) {
             const { value, done } = await reader.read();
             if (done) break;
@@ -435,76 +742,37 @@ export async function callFreeAiRouter(
               if (!rawData || rawData === "[DONE]") continue;
               try {
                 const j: any = JSON.parse(rawData);
-                const chunk = j?.candidates?.[0]?.content?.parts?.map((pt: any) => pt.text || "").join("") || "";
-                if (chunk) { full += chunk; opts.onDelta(chunk); }
-                if (j?.usageMetadata) toks = (j.usageMetadata.promptTokenCount || 0) + (j.usageMetadata.candidatesTokenCount || 0);
-              } catch { /* ignore partial SSE keepalives */ }
+                const chunk = j?.choices?.[0]?.delta?.content || "";
+                if (chunk) { full += chunk; emittedAny = true; opts.onDelta!(chunk); }
+              } catch { /* ignore partial SSE chunk */ }
             }
           }
           if (!full) throw new Error("Empty response");
-          recordProviderSuccess(p.id);
-          return { text: full, provider: "gemini", model, tokens: toks, scope, skipped, live: true };
+          recordProviderSuccess(p.id, Date.now() - startedAt);
+          await recordProviderUsageDb(env.DB, ownerId, p.id, 0);
+          return { text: full, provider: p.id, model, tokens: 0, scope, skipped, live: true };
         }
-        const j: any = await res.json();
-        const txt = j?.candidates?.[0]?.content?.parts?.map((pt: any) => pt.text || "").join("") || "";
+        const rawBody = await res.text();
+        let j: any;
+        try { j = JSON.parse(rawBody); } catch { throw new Error("Invalid JSON response"); }
+        const txt = j?.choices?.[0]?.message?.content || "";
         if (!txt) throw new Error("Empty response");
-        recordProviderSuccess(p.id);
-        if (opts.onDelta) opts.onDelta(txt);
-        const toks = (j?.usageMetadata?.promptTokenCount || 0) + (j?.usageMetadata?.candidatesTokenCount || 0);
-        return { text: txt, provider: "gemini", model, tokens: toks, scope, skipped, live: true };
+        const toks = (j?.usage?.prompt_tokens || 0) + (j?.usage?.completion_tokens || 0);
+        recordProviderSuccess(p.id, Date.now() - startedAt);
+        await recordProviderUsageDb(env.DB, ownerId, p.id, toks);
+        if (opts.onDelta) { emittedAny = true; opts.onDelta(txt); }
+        return { text: txt, provider: p.id, model, tokens: toks, scope, skipped, live: true };
       }
-      const isGroq = p.id === "groq";
-      const ep = isGroq ? "https://api.groq.com/openai/v1/chat/completions" : "https://openrouter.ai/api/v1/chat/completions";
-      const model = isGroq ? "llama-3.3-70b-versatile" : "meta-llama/llama-3.3-70b-instruct:free";
-      const useStream = Boolean(opts.onDelta);
-      const res = await fetch(ep, {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
-        body: JSON.stringify({ model, messages, max_tokens: 1500, ...(useStream ? { stream: true } : {}) }),
-        signal: reqSignal,
-      });
-      if (!res.ok) {
-        const ra = Number(res.headers.get("retry-after") || "0");
-        recordProviderFailure(p.id, `HTTP ${res.status}`, res.status === 429 ? (ra || 60) : 0);
-        throw new Error(`HTTP ${res.status}`);
-      }
-      if (useStream && res.body && (res.headers.get("content-type") || "").includes("text/event-stream")) {
-        const reader = res.body.getReader();
-        const dec = new TextDecoder();
-        let buf = "";
-        let full = "";
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buf += dec.decode(value, { stream: true });
-          const lines = buf.split(/\r?\n/);
-          buf = lines.pop() || "";
-          for (const line of lines) {
-            if (!line.startsWith("data:")) continue;
-            const rawData = line.slice(5).trim();
-            if (!rawData || rawData === "[DONE]") continue;
-            try {
-              const j: any = JSON.parse(rawData);
-              const chunk = j?.choices?.[0]?.delta?.content || "";
-              if (chunk) { full += chunk; opts.onDelta!(chunk); }
-            } catch { /* ignore partial SSE chunk */ }
-          }
-        }
-        if (!full) throw new Error("Empty response");
-        recordProviderSuccess(p.id);
-        return { text: full, provider: p.id, model, tokens: 0, scope, skipped, live: true };
-      }
-      const j: any = await res.json();
-      const txt = j?.choices?.[0]?.message?.content || "";
-      if (!txt) throw new Error("Empty response");
-      recordProviderSuccess(p.id);
-      if (opts.onDelta) opts.onDelta(txt);
-      const toks = (j?.usage?.prompt_tokens || 0) + (j?.usage?.completion_tokens || 0);
-      return { text: txt, provider: p.id, model, tokens: toks, scope, skipped, live: true };
+      throw lastOaErr;
     } catch (err) {
       if (opts.signal?.aborted) throw err;
+      // Never silently switch providers after tokens have already been streamed to the client.
+      if (emittedAny) throw err;
       const msg = redact(err instanceof Error ? err.message : "provider_error").slice(0, 80);
-      recordProviderFailure(p.id, msg);
+      const prevH = providerHealth.get(p.id);
+      if (!prevH || prevH.lastCheckedAt < startedAt) {
+        recordProviderFailure(p.id, msg, 0, 0, Date.now() - startedAt);
+      }
       skipped.push({ id: p.id, reason: msg });
     }
   }
@@ -520,6 +788,145 @@ export async function callFreeAiRouter(
     skipped,
     live: false,
   };
+}
+
+async function tryHandleGitHubReadQuery(
+  env: Env,
+  db: D1Database,
+  ownerId: string,
+  text: string,
+  signal?: AbortSignal,
+): Promise<{ content: string; source: string; tool: string; repo?: string } | null> {
+  if (ownerId !== "owner" || !isProdMcpConfigured(env)) return null;
+  const q = String(text || "").trim();
+  if (!q) return null;
+  const low = q.toLowerCase();
+  const mentionsGithub = /\b(github|git\s*hub|pull\s*requests?|prs?\b|repos?(?:itories|itory)?|workflow\s*runs?|ci\s*status|actions\s*runs?)\b/i.test(q);
+  if (!mentionsGithub) return null;
+  // Ignore conceptual coding questions ("how does github actions work?", "what is a pull request?")
+  if (/^\s*(how\s+(do|does|to|can)|what\s+is|explain|why\s+do|difference\s+between|write\s+a\s+tutorial)/i.test(q) && !/\b(my|our|list|show|check|get|fetch|open|latest|recent|status)\b/i.test(q)) {
+    return null;
+  }
+  const repoMatch = q.match(/\b([A-Za-z0-9_.-]{1,39}\/[A-Za-z0-9_.-]{1,100})\b/);
+  const explicitRepo = repoMatch ? repoMatch[1]! : "";
+  const defaultRepo = "pawansatoshi/AXIOM";
+  const targetRepo = explicitRepo || (/\b(axiom|this\s+repo|my\s+repo|our\s+repo)\b/i.test(q) ? defaultRepo : defaultRepo);
+
+  // 1. Repository list
+  if (/\b(list|show|get|fetch|check|what\s+are)\b[\s\S]{0,40}\b(repos?|repositories)\b/i.test(q) || /\bmy\s+github\s+repos?\b/i.test(q)) {
+    const res = await callProdMcpTool(env, ownerId, "github_repos", {}, { signal, timeoutMs: 18_000 });
+    if (!res.ok) return null;
+    const rawList: any[] = Array.isArray(res.data?.repositories)
+      ? res.data.repositories
+      : Array.isArray(res.data?.repos)
+        ? res.data.repos
+        : Array.isArray(res.data)
+          ? res.data
+          : [];
+    if (!rawList.length) {
+      await logWsActivity(db, ownerId, "github_mcp", "ok", "github_repos", "0 repositories returned");
+      return { content: "No GitHub repositories were returned by your connected account.", source: "axiom-engine · github_repos", tool: "github_repos" };
+    }
+    const lines = rawList.slice(0, 20).map((r) => {
+      const name = r.full_name || r.name || "repo";
+      const vis = r.private ? "private" : "public";
+      const desc = r.description ? ` — ${String(r.description).slice(0, 90)}` : "";
+      const url = r.html_url || r.url || "";
+      return url ? `- [**${name}**](${url}) (${vis})${desc}` : `- **${name}** (${vis})${desc}`;
+    });
+    await logWsActivity(db, ownerId, "github_mcp", "ok", "github_repos", `Listed ${rawList.length} repositories`);
+    return {
+      content: `Here are your connected GitHub repositories (${rawList.length}):\n\n${lines.join("\n")}`,
+      source: "axiom-engine · github_repos",
+      tool: "github_repos",
+    };
+  }
+
+  // 2. Pull requests
+  if (/\b(pull\s*requests?|open\s+prs?|prs?\b)\b/i.test(q)) {
+    const numMatch = q.match(/\bpr\s*#?(\d+)\b/i);
+    const args: Record<string, any> = { repo: targetRepo };
+    if (numMatch) args.number = Number(numMatch[1]);
+    const res = await callProdMcpTool(env, ownerId, "github_prs", args, { signal, timeoutMs: 18_000 });
+    if (!res.ok) return null;
+    if (numMatch && res.data && !Array.isArray(res.data.pull_requests)) {
+      const pr = res.data.pull_request || res.data;
+      const title = pr.title || `PR #${numMatch[1]}`;
+      const state = pr.state || "unknown";
+      await logWsActivity(db, ownerId, "github_mcp", "ok", "github_prs", `${targetRepo}#${numMatch[1]}`);
+      return {
+        content: `**${targetRepo} #${numMatch[1]}: ${title}** (${state})${pr.html_url ? `\n${pr.html_url}` : ""}${pr.body ? `\n\n${String(pr.body).slice(0, 600)}` : ""}`,
+        source: "axiom-engine · github_prs",
+        tool: "github_prs",
+        repo: targetRepo,
+      };
+    }
+    const prs: any[] = Array.isArray(res.data?.pull_requests) ? res.data.pull_requests : Array.isArray(res.data?.prs) ? res.data.prs : Array.isArray(res.data) ? res.data : [];
+    await logWsActivity(db, ownerId, "github_mcp", "ok", "github_prs", `${targetRepo}: ${prs.length} PRs`);
+    if (!prs.length) {
+      return { content: `No open pull requests found in **${targetRepo}**.`, source: "axiom-engine · github_prs", tool: "github_prs", repo: targetRepo };
+    }
+    const lines = prs.slice(0, 15).map((pr) => `- **#${pr.number}** ${pr.title || "Untitled"} (${pr.state || "open"})${pr.user?.login ? ` by ${pr.user.login}` : ""}`);
+    return {
+      content: `Pull requests in **${targetRepo}** (${prs.length}):\n\n${lines.join("\n")}`,
+      source: "axiom-engine · github_prs",
+      tool: "github_prs",
+      repo: targetRepo,
+    };
+  }
+
+  // 3. CI / workflow runs
+  if (/\b(workflow\s*runs?|ci\s*status|github\s*actions|actions\s*runs?|build\s*status)\b/i.test(q)) {
+    const res = await callProdMcpTool(env, ownerId, "github_runs", { repo: targetRepo }, { signal, timeoutMs: 18_000 });
+    if (!res.ok) return null;
+    const runs: any[] = Array.isArray(res.data?.runs) ? res.data.runs : Array.isArray(res.data?.workflow_runs) ? res.data.workflow_runs : Array.isArray(res.data) ? res.data : [];
+    await logWsActivity(db, ownerId, "github_mcp", "ok", "github_runs", `${targetRepo}: ${runs.length} runs`);
+    if (!runs.length) {
+      return { content: `No recent workflow runs found for **${targetRepo}**.`, source: "axiom-engine · github_runs", tool: "github_runs", repo: targetRepo };
+    }
+    const lines = runs.slice(0, 12).map((r) => `- **${r.name || "Workflow"}** — ${r.conclusion || r.status || "unknown"}${r.head_branch ? ` (${r.head_branch})` : ""}`);
+    return {
+      content: `Recent workflow runs in **${targetRepo}**:\n\n${lines.join("\n")}`,
+      source: "axiom-engine · github_runs",
+      tool: "github_runs",
+      repo: targetRepo,
+    };
+  }
+
+  // 4. Repository tree when explicitly requested
+  if (explicitRepo && /\b(tree|files|structure|directory|contents)\b/i.test(low)) {
+    const res = await callProdMcpTool(env, ownerId, "github_tree", { repo: explicitRepo }, { signal, timeoutMs: 18_000 });
+    if (!res.ok) return null;
+    const entries: any[] = Array.isArray(res.data?.entries) ? res.data.entries : Array.isArray(res.data?.tree) ? res.data.tree : [];
+    await logWsActivity(db, ownerId, "github_mcp", "ok", "github_tree", `${explicitRepo}: ${entries.length} entries`);
+    if (!entries.length) return null;
+    const lines = entries.slice(0, 30).map((e) => `- \`${e.path || e.name || e}\``);
+    return {
+      content: `Top files in **${explicitRepo}**:\n\n${lines.join("\n")}`,
+      source: "axiom-engine · github_tree",
+      tool: "github_tree",
+      repo: explicitRepo,
+    };
+  }
+
+  // 5. Read specific file from an explicit repo
+  const fileMatch = q.match(/\bread\s+(?:file\s+)?([A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,10})\b/i);
+  if (fileMatch && (explicitRepo || /\bgithub\b/i.test(q))) {
+    const filePath = fileMatch[1]!.replace(/^\/+/, "");
+    const res = await callProdMcpTool(env, ownerId, "github_read", { repo: targetRepo, path: filePath }, { signal, timeoutMs: 18_000 });
+    if (!res.ok) return null;
+    const content = typeof res.data?.content === "string" ? res.data.content : typeof res.data?.text === "string" ? res.data.text : "";
+    if (!content) return null;
+    await logWsActivity(db, ownerId, "github_mcp", "ok", "github_read", `${targetRepo}:${filePath}`);
+    return {
+      content: `**${targetRepo}/${filePath}**:\n\n\`\`\`\n${content.slice(0, 4000)}\n\`\`\``,
+      source: "axiom-engine · github_read",
+      tool: "github_read",
+      repo: targetRepo,
+    };
+  }
+
+  return null;
 }
 
 export async function orchestrateWorkspaceTurn(
@@ -596,11 +1003,43 @@ export async function orchestrateWorkspaceTurn(
   }
 
   const isSafePublic = !containsSecret(text) && isEngineeringSafe(text) && !containsSecret(attInfo.contextText);
+
+  // Automatic owner-only read-only GitHub MCP routing through the authorized live AXIOM engine.
+  if (!wantLocalOnly && ownerId === "owner" && isSafePublic && reqPrivacy !== "confidential" && mode !== "writing" && mode !== "translate" && mode !== "dictionary") {
+    const gh = await tryHandleGitHubReadQuery(env, db, ownerId, text, opts.signal).catch(() => null);
+    if (gh) {
+      if (opts.onDelta) opts.onDelta(gh.content);
+      return {
+        content: gh.content,
+        kind: "github_mcp",
+        source: gh.source,
+        intel,
+        citations: [],
+        researchCached: false,
+        skippedProviders: [],
+        pipeline: {
+          stage: "live_evidence",
+          mode_selected: "coding",
+          roles_active: ["devops", "engineering", "verification"],
+          language: analysis.lang,
+          sources_queried: [gh.tool],
+          sources_hit: [gh.tool],
+          confidence: 1,
+          grounding_used: true,
+          cached: false,
+          lessons_used: 0,
+          attachments_used: attInfo.manifest.length,
+        },
+      };
+    }
+  }
+  const nonResearchMode = mode === "writing" || mode === "translate" || mode === "dictionary" || mode === "team";
   const shouldRetrieve =
     !wantLocalOnly &&
     reqPrivacy !== "confidential" &&
     isSafePublic &&
     !analysis.isCodeTransform &&
+    !nonResearchMode &&
     (requestedMode === "research" || autoPlan.needsLiveWeb) &&
     (attInfo.manifest.length === 0 || mode === "research");
 
@@ -613,12 +1052,18 @@ export async function orchestrateWorkspaceTurn(
     shouldRetrieve ? retrieveEvidence(db, text, { mode }).catch(() => null) : Promise.resolve(null),
   ]);
 
-  const citations = retrieval?.citations || [];
-  const groundingContext = retrieval?.grounding_context || "";
-  const researchCached = Boolean(retrieval?.cached);
+  const rawConfidence = retrieval?.confidence ?? 0;
+  const minCitationConf = analysis.isTemporal || analysis.isWeatherLike ? 0.42 : 0.5;
+  const hasVerifiedRelevant = Boolean(shouldRetrieve && retrieval && retrieval.ok && rawConfidence >= minCitationConf);
+  const attachCitations =
+    hasVerifiedRelevant &&
+    (mode === "research" || analysis.isTemporal || analysis.isAcademic || analysis.isWeatherLike || rawConfidence >= 0.62);
+  const citations = attachCitations ? (retrieval?.citations || []).slice(0, 3) : [];
+  const groundingContext = hasVerifiedRelevant ? (retrieval?.grounding_context || "") : "";
+  const researchCached = hasVerifiedRelevant ? Boolean(retrieval?.cached) : false;
   const sourcesQueried = retrieval?.sources_queried || [];
-  const sourcesHit = retrieval?.sources_hit || [];
-  const confidence = retrieval?.confidence ?? 0;
+  const sourcesHit = hasVerifiedRelevant ? (retrieval?.sources_hit || []) : [];
+  const confidence = hasVerifiedRelevant ? rawConfidence : 0;
 
   if (wantLocalOnly) {
     await logWsActivity(db, ownerId, "route", "router_notice", "local-deterministic", "Local-only preference; external providers skipped");
@@ -646,12 +1091,14 @@ export async function orchestrateWorkspaceTurn(
     };
   }
 
-  // Match verified mistake-journal lessons relevant to the current query terms (bounded).
+  // Match verified mistake-journal lessons relevant to the current query terms (bounded; skipped on writing/translate).
   const qLow = text.toLowerCase();
-  const matchedLessons = (lessons || []).filter((l) => {
-    const titleWords = l.title.toLowerCase().split(/\s+/).filter((w) => w.length >= 4);
-    return titleWords.length === 0 || titleWords.some((w) => qLow.includes(w));
-  }).slice(0, 3);
+  const matchedLessons = (mode === "writing" || mode === "translate")
+    ? []
+    : (lessons || []).filter((l) => {
+        const titleWords = l.title.toLowerCase().split(/\s+/).filter((w) => w.length >= 4);
+        return titleWords.length > 0 && titleWords.some((w) => qLow.includes(w));
+      }).slice(0, 3);
   const rawLessonsCtx = matchedLessons.map((l) => `- ${l.title}: root cause=${l.root_cause}; fix=${l.fix}`).join("\n");
   const rawMemCtx = (mems || []).map((m) => `${m.key}: ${m.value}`).join("\n");
   const safeMemCtx = reqPrivacy === "public" || !isEngineeringSafe(rawMemCtx) ? "" : rawMemCtx;
@@ -710,16 +1157,17 @@ export async function orchestrateWorkspaceTurn(
     };
   }
 
-  // Zero-key fallback: if live multi-source evidence crossed our relevance threshold, return it cleanly with citations.
-  if (retrieval && retrieval.ok && retrieval.answer && attInfo.manifest.length === 0) {
+  // Zero-key fallback: if live multi-source evidence crossed our strict relevance threshold, return it cleanly with citations.
+  if (hasVerifiedRelevant && retrieval && retrieval.answer && attInfo.manifest.length === 0) {
     const srcLabel = sourcesHit.length ? sourcesHit.join("+") : retrieval.intent;
+    const evCitations = (retrieval.citations || []).slice(0, 3);
     await logWsActivity(db, ownerId, "route", "live_evidence", srcLabel, `mode=${mode} lang=${retrieval.lang} conf=${confidence}`);
     return {
       content: retrieval.answer,
       kind: "live_research",
       source: `${researchCached ? "live-evidence · cached" : "live-evidence"} · ${srcLabel}`,
       intel,
-      citations,
+      citations: evCitations,
       researchCached,
       skippedProviders: ai.skipped || [],
       pipeline: {
@@ -738,7 +1186,7 @@ export async function orchestrateWorkspaceTurn(
     };
   }
 
-  // Clean, brief, honest fallback (no repeated command manuals or technical dumps in chat).
+  // Clean, brief, honest fallback (no repeated command manuals, no technical dumps, no stray citations).
   let notice = ai.text;
   if (attInfo.manifest.length) {
     const names = attInfo.manifest.map((a) => `**${a.name}**`).join(", ");
@@ -755,8 +1203,8 @@ export async function orchestrateWorkspaceTurn(
     kind: "router_notice",
     source: ai.provider,
     intel,
-    citations,
-    researchCached,
+    citations: [],
+    researchCached: false,
     skippedProviders: ai.skipped || [],
     pipeline: {
       stage: "router_notice",
@@ -764,10 +1212,10 @@ export async function orchestrateWorkspaceTurn(
       roles_active: activeRoles,
       language: analysis.lang,
       sources_queried: sourcesQueried,
-      sources_hit: sourcesHit,
-      confidence,
+      sources_hit: [],
+      confidence: 0,
       grounding_used: false,
-      cached: researchCached,
+      cached: false,
       lessons_used: 0,
       attachments_used: attInfo.manifest.length,
     },
@@ -1169,20 +1617,45 @@ export async function workspaceRoutes(req: Request, env: Env, p: string, url: UR
   if (p === "/api/workspace/providers" && method === "GET") {
     const isOwner = ownerId === "owner";
     const hints = await listTenantSecretHints(env, ownerId);
+    const engineConnected = isOwner && isProdMcpConfigured(env);
     const configured: Record<string, boolean> = {
       "local-deterministic": true,
       gemini: Boolean(hints.gemini || (isOwner && env.GEMINI_API_KEY)),
-      cloudflare: isOwner && Boolean(env.AI),
       groq: Boolean(hints.groq || (isOwner && env.GROQ_API_KEY)),
       openrouter: Boolean(hints.openrouter || (isOwner && env.OPENROUTER_API_KEY)),
+      cloudflare: isOwner && Boolean(env.AI),
+      "axiom-engine": engineConnected,
     };
+    const healthSnap = getProviderHealthSnapshot();
+    const today = new Date().toISOString().slice(0, 10);
+    const usageMap: Record<string, { requests: number; tokens: number }> = {};
+    try {
+      const { results: uRows } = await db
+        .prepare("SELECT provider, requests, tokens FROM ws_provider_usage WHERE owner_id=? AND day=?")
+        .bind(ownerId, today)
+        .all<{ provider: string; requests: number; tokens: number }>();
+      for (const r of uRows || []) {
+        usageMap[r.provider] = { requests: Number(r.requests || 0), tokens: Number(r.tokens || 0) };
+      }
+    } catch { /* table may not be initialized in older mocks */ }
+    let liveEngine: any = null;
+    if (engineConnected && url.searchParams.get("live") === "1") {
+      const lr = await callProdMcpTool(env, ownerId, "provider_list", {}, { timeoutMs: 8_000 });
+      liveEngine = lr.ok ? { ok: true, ...(lr.data || {}) } : { ok: false, error: lr.error || "unreachable" };
+    }
     return json({
+      auto_failover: true,
+      zero_config_default: true,
       cloudflare_optional: true,
       zero_cost_enforced: true,
+      live_engine_connected: engineConnected,
+      live_engine: liveEngine,
       providers: PROVIDER_CATALOG.map((pr) => ({
         ...pr,
         configured: Boolean(configured[pr.id]),
-        available: Boolean(configured[pr.id]),
+        available: Boolean(configured[pr.id]) && !breakerOpen(pr.id).open,
+        health: healthSnap[pr.id] || null,
+        used_today: usageMap[pr.id] || { requests: 0, tokens: 0 },
       })),
     });
   }
@@ -1200,9 +1673,10 @@ export async function workspaceRoutes(req: Request, env: Env, p: string, url: UR
       configured: {
         "local-deterministic": true,
         gemini: Boolean(hints.gemini || (isOwner && env.GEMINI_API_KEY)),
-        cloudflare: isOwner && Boolean(env.AI),
         groq: Boolean(hints.groq || (isOwner && env.GROQ_API_KEY)),
         openrouter: Boolean(hints.openrouter || (isOwner && env.OPENROUTER_API_KEY)),
+        cloudflare: isOwner && Boolean(env.AI),
+        "axiom-engine": isOwner && isProdMcpConfigured(env),
       },
     }));
   }

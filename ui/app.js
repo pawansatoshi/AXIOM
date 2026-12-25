@@ -950,6 +950,7 @@ async function unifiedChatPage() {
     ['groq', 'Groq (Free Tier)'],
     ['openrouter', 'OpenRouter (:free)'],
     ['cloudflare', 'Cloudflare AI (Optional)'],
+    ['axiom-engine', 'AXIOM Live Engine'],
   ], { onchange: (e) => { chosenProvider = e.target.value; } });
   const privSel = select([
     ['auto', 'Auto (Privacy-aware, default)'],
@@ -957,13 +958,40 @@ async function unifiedChatPage() {
     ['public', 'Public (non-sensitive only)'],
   ], { onchange: (e) => { privacyMode = e.target.value; } });
   const engCheck = h('input', { type: 'checkbox', onchange: (e) => { engSafe = e.target.checked; } });
+  const healthList = h('ul', { class: 'act-log' }, h('li', { class: 'fine' }, 'Loading provider health…'));
   const actList = h('ul', { class: 'act-log' }, h('li', { class: 'fine' }, 'Loading activity…'));
   const actDetails = h('details', { class: 'act-details' },
     h('summary', {}, 'Recent activity & failover log'),
+    h('p', { class: 'fine' }, 'Provider health (automatic failover order)'),
+    healthList,
+    h('p', { class: 'fine' }, 'Routing & failover events'),
     actList);
   const loadActivity = async () => {
     try {
-      const r = await wsApi('/api/workspace/activity?limit=25');
+      const [pr, r] = await Promise.all([
+        wsApi('/api/workspace/providers?live=1').catch(() => null),
+        wsApi('/api/workspace/activity?limit=25').catch(() => ({ entries: [] })),
+      ]);
+      if (pr && Array.isArray(pr.providers)) {
+        const rows = pr.providers.map((p) => {
+          const st = !p.configured ? 'not configured' : p.available ? 'ready' : 'cooldown';
+          const hl = p.health;
+          const meta = [st];
+          if (hl && hl.avg_ms) meta.push(hl.avg_ms + 'ms');
+          if (p.used_today && p.used_today.requests) meta.push(p.used_today.requests + ' req today');
+          if (hl && hl.last_status && hl.last_status !== 'ok') meta.push(hl.last_status);
+          return h('li', {}, h('b', {}, p.label || p.id), h('span', { class: 'fine' }, ' — ' + meta.join(' · ')));
+        });
+        if (pr.live_engine && pr.live_engine.ok && Array.isArray(pr.live_engine.providers)) {
+          const avail = pr.live_engine.providers.filter((x) => x.available).map((x) => x.id);
+          rows.push(h('li', {}, h('b', {}, 'Live engine upstream'), h('span', { class: 'fine' }, ' — ' + (avail.length ? avail.join(', ') : 'none available'))));
+        } else if (pr.live_engine_connected && pr.live_engine && pr.live_engine.error) {
+          rows.push(h('li', {}, h('b', {}, 'Live engine upstream'), h('span', { class: 'fine' }, ' — unavailable')));
+        }
+        healthList.replaceChildren(...rows);
+      } else {
+        healthList.replaceChildren(h('li', { class: 'fine' }, 'Provider health unavailable right now.'));
+      }
       const items = r.entries || [];
       if (!items.length) {
         actList.replaceChildren(h('li', { class: 'fine' }, 'No background routing events recorded yet.'));

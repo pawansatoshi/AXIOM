@@ -69,6 +69,8 @@ const bindings = {
   ...(process.env.GEMINI_API_KEY ? { GEMINI_API_KEY: process.env.GEMINI_API_KEY } : {}),
   ...(process.env.GROQ_API_KEY ? { GROQ_API_KEY: process.env.GROQ_API_KEY } : {}),
   ...(process.env.OPENROUTER_API_KEY ? { OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY } : {}),
+  ...(process.env.AXIOM_PROD_MCP_URL ? { AXIOM_PROD_MCP_URL: process.env.AXIOM_PROD_MCP_URL } : {}),
+  ...(process.env.AXIOM_PROD_MCP_TOKEN ? { AXIOM_PROD_MCP_TOKEN: process.env.AXIOM_PROD_MCP_TOKEN } : {}),
 };
 
 const mf = new Miniflare({
@@ -312,12 +314,8 @@ function sendJson(res, status, payload, extraHeaders = {}) {
 
 function sendWorkerResponse(res, workerRes, method, isHttps, transformHtml) {
   return (async () => {
-    let outBody =
-      method === 'HEAD' ? null : Buffer.from(await workerRes.arrayBuffer());
     const contentType = workerRes.headers.get('content-type') || '';
-    if (outBody && transformHtml && contentType.includes('text/html')) {
-      outBody = Buffer.from(transformHtml(outBody.toString('utf8')), 'utf8');
-    }
+    const isSse = method !== 'HEAD' && contentType.includes('text/event-stream') && workerRes.body;
 
     res.statusCode = workerRes.status;
     for (const [key, value] of workerRes.headers.entries()) {
@@ -343,6 +341,38 @@ function sendWorkerResponse(res, workerRes, method, isHttps, transformHtml) {
         'set-cookie',
         setCookies.map((c) => adaptSetCookie(c, isHttps)),
       );
+    }
+
+    // Pipe Server-Sent Events live without buffering the entire response in memory.
+    if (isSse) {
+      res.setHeader('cache-control', 'no-store');
+      res.setHeader('x-accel-buffering', 'no');
+      res.setHeader('connection', 'keep-alive');
+      if (typeof res.flushHeaders === 'function') res.flushHeaders();
+      const reader = workerRes.body.getReader();
+      let clientClosed = false;
+      res.on('close', () => {
+        clientClosed = true;
+        try { reader.cancel(); } catch {}
+      });
+      try {
+        while (!clientClosed) {
+          const { done, value } = await reader.read();
+          if (done || clientClosed) break;
+          if (value && value.byteLength > 0) res.write(Buffer.from(value));
+        }
+      } catch {
+        /* client disconnected or upstream aborted */
+      } finally {
+        if (!res.writableEnded) res.end();
+      }
+      return;
+    }
+
+    let outBody =
+      method === 'HEAD' ? null : Buffer.from(await workerRes.arrayBuffer());
+    if (outBody && transformHtml && contentType.includes('text/html')) {
+      outBody = Buffer.from(transformHtml(outBody.toString('utf8')), 'utf8');
     }
 
     if (outBody !== null) {

@@ -60,6 +60,16 @@
       "name": "Unified Mode-Less Chat, Streaming, Voice & Clean Answers",
       "status": "tested",
       "notes": "Removed manual mode buttons and reply diagnostics from the universal chat view. Added automatic capability/role planning (inferCapabilityPlan), SSE token streaming (/api/workspace/chats/:id/messages/stream) with Stop/abort support, browser-native voice input with SVG mic icon where supported, image attachment vision forwarding, word-boundary evidence snippet trimming, and background routing/failover logs (ws_activity_log / Settings). Verified 106/106 tests and 1440×900 / 360×800 browser checks (0 console errors, 0 overflow)."
+    },
+    "P7.4": {
+      "name": "Invisible Failover, Live AXIOM Engine Bridge & Real-Time SSE Streaming",
+      "status": "tested",
+      "notes": "Forwarded AXIOM_PROD_MCP_URL/AXIOM_PROD_MCP_TOKEN into Miniflare in server.mjs, switched sendWorkerResponse() to live SSE chunk piping, reordered PROVIDER_CATALOG to Gemini -> Groq -> OpenRouter -> Cloudflare -> AXIOM Live Engine (owner-only MCP ai_ask), added bounded retries, latency/health tracking, D1 quota usage (ws_provider_usage), owner-only read-only GitHub MCP routing (github_repos/prs/runs/tree/read), and optional Settings health panel."
+    },
+    "P7.5": {
+      "name": "Intent-First Routing, Zero Unrelated Citations & Direct Answers",
+      "status": "tested",
+      "notes": "Switched live web retrieval to strict intent-first allowlisting so creative writing, letters (EN/HI/Hinglish), emails, translations, coding generation, and ordinary conversation never call web search or attach citations. Tightened scoreEvidence() with short-word boundaries, coverage/title gates, MIN_SCORE 0.50 (0.42 temporal/weather), max 3 citations, v3 research cache key invalidation, direct copy-ready system prompts, and empty-title lesson exclusion."
     }
   },
   "external_blockers": [

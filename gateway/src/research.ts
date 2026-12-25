@@ -206,7 +206,8 @@ export function analyzeQuery(rawQuery: string, mode = "quick"): QueryAnalysis {
     /\b(?:library|framework|package|sdk|api|github|repo|repository|open[- ]source|npm|pypi|crate|compiler|runtime|database|protocol|rfc|cli|docker|kubernetes)\b/i.test(raw);
 
   const strippedPrefix = raw
-    .replace(/^(?:wiki|wikipedia|paper|papers|research|study|arxiv|define|explain|describe):\s*/i, "")
+    .replace(/^(?:wiki|wikipedia|paper|papers|research|study|arxiv|define|explain|describe|summarize|summarise|overview(?:\s+of)?):\s*/i, "")
+    .replace(/\b(?:peer[- ]reviewed|meta[- ]analysis|research|studies|study|papers|paper|articles|article|review|summarize|summarise|overview|latest|current|recent|breaking|today|yesterday|this\s+week|this\s+month)\b/gi, " ")
     .replace(/[?।!]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -268,64 +269,109 @@ export function inferCapabilityPlan(
   const q = String(rawQuery || "").trim();
   const hasImages = Boolean(opts.hasImages);
   const hasDocs = Boolean(opts.hasAttachments);
+  const analysis = analyzeQuery(q, "quick");
 
-  // Translation request (English & multilingual phrasing)
+  // 1. Translation request (English, Hinglish & multilingual phrasing)
   if (/^(?:translate|translation|anuvaad)\b/i.test(q) ||
-      /\b(?:translate\s+(?:this|the|into|to)|in\s+(?:hindi|english|spanish|french|german|tamil|bengali|japanese|arabic|marathi|gujarati|telugu|urdu)\s*:)\b/i.test(q) ||
+      /\b(?:translate\s+(?:this|the|into|to|from)|in\s+(?:hindi|english|spanish|french|german|tamil|bengali|japanese|arabic|marathi|gujarati|telugu|urdu|hinglish)\s*:)\b/i.test(q) ||
+      /\b(?:hindi|english|spanish|french|german|tamil|bengali|urdu|hinglish)\s+mein\s+(?:translate|anuvad|anuvaad|batao|likho)\b/i.test(q) ||
       /(?:अनुवाद\s+करो|अनुवाद\s+कीजिए|में\s+अनुवाद)/.test(q)) {
     return { mode: "translate", roles: ["translator", "editor"], needsLiveWeb: false, needsVision: hasImages, needsDocs: hasDocs };
   }
 
-  // Dictionary / vocabulary definition
-  if (/^(?:define|meaning\s+of|synonym|antonym|pronunciation\s+of)\b/i.test(q) ||
-      /(?:का\s+(?:अर्थ|मतलब)|पर्यायवाची|विलोम)/.test(q)) {
-    return { mode: "dictionary", roles: ["linguist", "editor"], needsLiveWeb: true, needsVision: hasImages, needsDocs: hasDocs };
-  }
-
-  // Drafting / letters / emails / essays / creative copy (avoid cluttering with unrelated web snippets)
-  const isDrafting = /\b(?:write|draft|compose|rewrite|proofread|polish)\s+(?:a|an|me|the|my|this)?\s*(?:[\p{L}-]+\s+){0,3}(?:letter|application|email|mail|essay|speech|resume|note|poem|story|message|notice|report|invitation|caption|post|proposal|bio|apology)\b/iu.test(q) ||
-    /(?:पत्र\s+लिख|प्रार्थना\s+पत्र|आवेदन\s+पत्र|ईमेल\s+लिख|निबंध\s+लिख|कहानी\s+लिख|कविता\s+लिख|संदेश\s+लिख)/.test(q);
+  // 2. Drafting / letters / emails / creative writing (English, Hindi, Hinglish & short noun phrases)
+  // Always handled directly with ZERO internet search or unrelated citations.
+  const creativeNouns = "(?:love\\s+letter|romantic\\s+letter|cover\\s+letter|resignation\\s+letter|leave\\s+application|letter|application|email|mail|essay|speech|resume|cv|love\\s+note|note|poem|poetry|shayari|ghazal|story|dialogue|script|toast|vows|invitation|caption|post|tweet|thread|proposal|bio|apology|message|greeting|wish|wishes|card|paragraph|headline|tagline|slogan|quote|quotes|song|lyrics|dedication|monologue|haiku|sonnet|patra|khat|chitthi|sandesh|kavita|kahani|nibandh)";
+  const verbDraftRe = new RegExp(`\\b(?:write|draft|compose|rewrite|proofread|polish|create|make|generate|prepare|rephrase|paraphrase|edit|craft|give\\s+me|send|suggest|pen|likho|likh\\s+do|likh\\s+kar|likh|banao|bana\\s+do|tayyar\\s+karo)\\b[\\s\\S]{0,45}\\b${creativeNouns}\\b`, "iu");
+  const nounLeadDraftRe = new RegExp(`^(?:a|an|ek|one|short|long|sweet|cute|romantic|love|heartfelt|emotional|deep|formal|informal|professional|polite|friendly|funny|warm|touching|sincere|persuasive|birthday|anniversary|farewell|thank[- ]you|leave|resignation|apology|cover|business|sales|simple|best)\\s+(?:[\\p{L}-]+\\s+){0,3}${creativeNouns}\\b`, "iu");
+  const genericCreativeRe = /\b(?:write|draft|compose|say|tell\s+me)\s+(?:me\s+)?something\s+(?:romantic|sweet|cute|loving|emotional|poetic|funny|inspiring|motivational|formal|polite|kind|heartfelt|professional)\b/i;
+  const hiDraftRe = /(?:पत्र|खत|ख़त|चिट्ठी|संदेश|ईमेल|निबंध|कहानी|कविता|शायरी|भाषण|प्रार्थना\s+पत्र|आवेदन\s+पत्र|बधाई|शुभकामना|रोमांटिक\s*(?:पत्र|लेटर|मैसेज|संदेश|कविता|शायरी)|प्यार\s*भरा\s*(?:पत्र|खत|संदेश|मैसेज))/;
+  const hiDraftVerb = /(?:लिखो|लिखिए|लिख\s+दो|लिख\s+कर\s+दो|बनाओ|बना\s+दो|तैयार\s+करो)/;
+  const hinglishDraftRe = /\b(?:ke\s+liye|k\s+liye|ko)\b[\s\S]{0,45}\b(?:romantic|love|pyar|pyaar|dil|formal|polite|birthday|anniversary|sorry|apology|leave|letter|mail|email|message|msg|poem|shayari|story|patra|khat|chitthi|sandesh|kavita|kahani)\b/i;
+  const isDrafting =
+    verbDraftRe.test(q) ||
+    nounLeadDraftRe.test(q) ||
+    genericCreativeRe.test(q) ||
+    (hiDraftRe.test(q) && (hiDraftVerb.test(q) || q.length <= 120)) ||
+    hinglishDraftRe.test(q);
   if (isDrafting) {
     return { mode: "writing", roles: ["writing", "editor", "quality"], needsLiveWeb: false, needsVision: hasImages, needsDocs: hasDocs };
   }
 
-  // Software engineering / code / debugging / architecture
+  // 3. Dictionary / vocabulary definition (handled cleanly without noisy encyclopedic citations)
+  if (/^(?:define|meaning\s+of|synonym|antonym|pronunciation\s+of)\b/i.test(q) ||
+      /(?:का\s+(?:अर्थ|मतलब)|पर्यायवाची|विलोम)/.test(q)) {
+    return { mode: "dictionary", roles: ["linguist", "editor"], needsLiveWeb: false, needsVision: hasImages, needsDocs: hasDocs };
+  }
+
+  // 4. Software engineering / code / debugging / architecture
   const isCoding = /\b(?:code|function|class|script|api|sql|query|regex|bug|debug|error|exception|stack\s*trace|refactor|compile|deploy|docker|kubernetes|typescript|javascript|python|rust|golang|react|html|css|database|postgresql|sqlite|redis|algorithm|complexity|git|ci\/cd)\b/i.test(q) ||
     /```/.test(q);
   if (isCoding) {
-    return { mode: "coding", roles: ["engineering", "debugger", "verification"], needsLiveWeb: !/^\s*(?:write|fix|debug|refactor)\b/i.test(q), needsVision: hasImages, needsDocs: hasDocs };
+    return {
+      mode: "coding",
+      roles: ["engineering", "debugger", "verification"],
+      needsLiveWeb: analysis.isTemporal,
+      needsVision: hasImages,
+      needsDocs: hasDocs,
+    };
   }
 
-  // Multi-step planning / team coordination / project strategy
+  // 5. Multi-step planning / team coordination / project strategy
   const isPlanning = /\b(?:roadmap|plan\s+a|project\s+plan|architecture|migration\s+plan|strategy|milestone|checklist|workflow|design\s+system|launch\s+plan|budget\s+plan)\b/i.test(q) ||
     /(?:योजना\s+बनाओ|रोडमैप|रणनीति)/.test(q);
   if (isPlanning) {
     return { mode: "team", roles: ["coordinator", "strategy", "optimization", "quality"], needsLiveWeb: false, needsVision: hasImages, needsDocs: hasDocs };
   }
 
-  // Tutoring / step-by-step learning
-  const isEducation = /\b(?:teach\s+me|step\s+by\s+step|explain\s+(?:like|simply|how)|homework|practice\s+problems|quiz\s+me|derive|prove|difference\s+between|how\s+does\s+.+\s+work)\b/i.test(q) ||
-    /(?:आसान\s+भाषा\s+में|उदाहरण\s+सहित|समझाइए|समझाओ|कैसे\s+काम\s+करता)/.test(q);
-  if (isEducation) {
-    return { mode: "education", roles: ["education", "research", "evidence_checker"], needsLiveWeb: true, needsVision: hasImages, needsDocs: hasDocs };
-  }
-
-  // Deep research / current affairs / academic papers
-  const analysis = analyzeQuery(q, "quick");
-  if (analysis.isAcademic || analysis.isTemporal) {
-    return { mode: "research", roles: ["research", "evidence_checker", "analyst"], needsLiveWeb: true, needsVision: hasImages, needsDocs: hasDocs };
-  }
-
-  // Casual greetings / short conversational turns shouldn't trigger web lookup
-  const isGreeting = /^(?:hi|hello|hey|namaste|good\s+(?:morning|afternoon|evening|night)|thanks|thank\s+you|bye|ok|okay|नमस्ते|हैलो|हाय|धन्यवाद|शुक्रिया|अलविदा)(?:[,!\s]+(?:how\s+are\s+you|friend|there|axiom|everyone|team|आप\s+कैसे\s+हैं))?[!.,?\s]*$/iu.test(q);
-  if (isGreeting) {
+  // 6. Ordinary conversation, greetings, jokes, brainstorming, advice, personal chat -> NO web search
+  // Check BEFORE temporal/research so "Hello, how are you doing today?" never triggers news search!
+  const isNewsOrWeatherExplicit = /\b(?:news|headlines|breaking|weather|forecast|temperature|score|election|stock|price|paper|study|journal|doi|arxiv|sources?|citations?)\b/i.test(q) ||
+    /(?:ताज़ा|ताजा|समाचार|खबर|ख़बर|न्यूज़|मौसम|तापमान|शोध|अध्ययन)/.test(q);
+  const isConversational = !isNewsOrWeatherExplicit && (
+    /^(?:hi|hello|hey|namaste|good\s+(?:morning|afternoon|evening|night)|thanks|thank\s+you|bye|ok|okay|nice|cool|great|wow|sorry|please|yes|no|sure|tell\s+me\s+a\s+joke|joke|how\s+are\s+you(?:\s+doing(?:\s+today)?)?|who\s+are\s+you|what\s+can\s+you\s+do|नमस्ते|हैलो|हाय|धन्यवाद|शुक्रिया|अलविदा|कैसे\s+हो|आप\s+कैसे\s+हैं)(?:[,!\s]+(?:how\s+are\s+you(?:\s+doing(?:\s+today)?)?|today|friend|there|axiom|everyone|team|आप\s+कैसे\s+हैं))?[!.,?\s]*$/iu.test(q) ||
+    /\b(?:i\s+feel|i\s+am\s+feeling|i\s+miss|i\s+love|my\s+(?:wife|husband|girlfriend|boyfriend|daughter|son|mom|dad|mother|father|friend|partner|crush|boss)|give\s+me\s+ideas|brainstorm|help\s+me\s+decide|what\s+should\s+i|how\s+should\s+i|advice|motivate\s+me|cheer\s+me\s+up|roast\s+me)\b/i.test(q)
+  );
+  if (isConversational) {
     return { mode: "quick", roles: ["coordinator"], needsLiveWeb: false, needsVision: hasImages, needsDocs: hasDocs };
   }
 
+  // 7. Explicit live research / current affairs / weather / academic / source-verification queries
+  const wantsSources = /\b(?:with\s+sources|cite\s+sources|citations?|according\s+to|fact[- ]check|verify\s+(?:this|that|if|whether)|latest\s+news|breaking\s+news|current\s+affairs)\b/i.test(q) ||
+    /(?:स्रोत\s+सहित|ताज़ा|ताजा|समाचार|खबर|ख़बर|न्यूज़)/.test(q);
+  if (analysis.isAcademic || analysis.isTemporal || analysis.isWeatherLike || wantsSources) {
+    return {
+      mode: "research",
+      roles: ["research", "evidence_checker", "analyst"],
+      needsLiveWeb: !hasImages,
+      needsVision: hasImages,
+      needsDocs: hasDocs,
+    };
+  }
+
+  // 8. Clear factual / educational knowledge questions (allow live grounding ONLY when structured like a knowledge query)
+  const isEducation = /\b(?:teach\s+me|step\s+by\s+step|explain\s+(?:like|simply|how)|homework|practice\s+problems|quiz\s+me|derive|prove|difference\s+between|how\s+does\s+.+\s+work)\b/i.test(q) ||
+    /(?:आसान\s+भाषा\s+में|उदाहरण\s+सहित|समझाइए|समझाओ|कैसे\s+काम\s+करता)/.test(q);
+  if (isEducation) {
+    return { mode: "education", roles: ["education", "evidence_checker"], needsLiveWeb: false, needsVision: hasImages, needsDocs: hasDocs };
+  }
+
+  const isFactualLookup = !hasDocs && !hasImages && !analysis.isCodeTransform && (
+    /^(?:who\s+(?:is|was|are|were|invented|discovered|founded|wrote)|what\s+(?:is|was|are|were)\s+(?:the\s+)?(?:capital|population|area|currency|gdp|ceo|president|prime\s+minister|height|length|distance|founder|creator|meaning|history|definition)|where\s+(?:is|was|are)|when\s+(?:did|was|is)|capital\s+of|population\s+of|history\s+of|biography\s+of|overview\s+of)\b/i.test(q) ||
+    /(?:की\s+राजधानी|का\s+इतिहास|की\s+जनसंख्या|कौन\s+(?:है|हैं|थे|था)|कहाँ\s+(?:है|स्थित)|कब\s+(?:हुआ|बना|शुरू))/.test(q) ||
+    /(?:என்றால்\s+என்ன|தலைநகரம்|எங்கே\s+உள்ளது|யார்)/.test(q) ||
+    /(?:কাকে\s+বলে|রাজধানী|কোথায়|কে\s+ছিলেন)/.test(q) ||
+    /^(?:wiki|wikipedia):\s*/i.test(q)
+  );
+  if (isFactualLookup) {
+    return { mode: "quick", roles: ["coordinator", "research"], needsLiveWeb: true, needsVision: hasImages, needsDocs: hasDocs };
+  }
+
+  // Default: NEVER perform unnecessary internet research for ambiguous/ordinary/creative prompts.
   return {
     mode: hasDocs ? "research" : "quick",
-    roles: hasImages ? ["coordinator", "vision"] : hasDocs ? ["research", "analyst"] : ["coordinator", "research"],
-    needsLiveWeb: !hasImages && !analysis.isCodeTransform && q.length >= 3,
+    roles: hasImages ? ["coordinator", "vision"] : hasDocs ? ["research", "analyst"] : ["coordinator"],
+    needsLiveWeb: false,
     needsVision: hasImages,
     needsDocs: hasDocs,
   };
@@ -383,17 +429,25 @@ export function scoreEvidence(item: Omit<EvidenceItem, "score">, analysis: Query
   const hayBody = `${hayTitle} ${item.snippet.toLowerCase().normalize("NFKC")}`;
   if (!analysis.terms.length) return 0;
 
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const termMatches = (hay: string, term: string): boolean => {
+    if (term.length <= 4 && /^[a-z0-9]+$/i.test(term)) {
+      return new RegExp(`(?:^|[^a-z0-9])${esc(term)}(?:$|[^a-z0-9])`, "i").test(hay);
+    }
+    return hay.includes(term);
+  };
+
   let matched = 0;
   let titleHits = 0;
   for (const term of analysis.terms) {
-    if (hayBody.includes(term)) {
+    if (termMatches(hayBody, term)) {
       matched++;
-      if (hayTitle.includes(term)) titleHits++;
-    } else if (term.length >= 5) {
+      if (termMatches(hayTitle, term)) titleHits++;
+    } else if (term.length >= 6) {
       const stem = term.slice(0, Math.min(term.length - 1, 6));
       if (hayBody.includes(stem)) {
-        matched += 0.65;
-        if (hayTitle.includes(stem)) titleHits += 0.5;
+        matched += 0.6;
+        if (hayTitle.includes(stem)) titleHits += 0.45;
       }
     }
   }
@@ -401,23 +455,24 @@ export function scoreEvidence(item: Omit<EvidenceItem, "score">, analysis: Query
   // Exact cleaned phrase boost & exact entity-title match boost
   const cleanLow = analysis.cleanQuery.toLowerCase().normalize("NFKC");
   const phraseBoost = cleanLow.length >= 4 && hayBody.includes(cleanLow) ? 0.25 : 0;
-  const exactTitleBoost = hayTitle.length >= 4 && analysis.terms.includes(hayTitle) ? 0.28 : 0;
+  const exactTitleBoost = hayTitle.length >= 4 && (hayTitle === cleanLow || analysis.terms.includes(hayTitle)) ? 0.28 : 0;
 
   // Source-specific structural adjustments (never domain hardcoding)
-  const coverage = matched / Math.max(1, analysis.terms.length);
-  const titleRatio = titleHits / Math.max(1, analysis.terms.length);
-  let score = coverage * 0.65 + titleRatio * 0.28 + phraseBoost + exactTitleBoost;
+  const termCount = analysis.terms.length;
+  const coverage = matched / Math.max(1, termCount);
+  const titleRatio = titleHits / Math.max(1, termCount);
+  let score = coverage * 0.62 + titleRatio * 0.32 + phraseBoost + exactTitleBoost;
 
   // Weather & explicit live feeds returned from direct geocoding/RSS match the request intent
-  if (item.source_id === "weather" && analysis.isWeatherLike) score = Math.max(score, 0.92);
-  if (item.source_id === "news" && analysis.isTemporal && matched >= 1) score += 0.2;
-  if (item.lang === analysis.lang) score += 0.05;
+  if (item.source_id === "weather" && analysis.isWeatherLike) return Math.min(1, Math.max(score, 0.92));
+  if (item.source_id === "news" && analysis.isTemporal && matched >= 1) score += 0.16;
+  if (item.lang === analysis.lang) score += 0.04;
 
-  // Require real term overlap for non-weather sources to eliminate unrelated noise
-  if (item.source_id !== "weather" && matched < Math.min(1, analysis.terms.length)) {
-    return 0;
-  }
-  if (item.source_id === "wikidata" && item.snippet.length < 8) score *= 0.65;
+  // Strict anti-noise gates to eliminate tangential/unrelated matches (e.g., stray word in a huge article)
+  if (matched < Math.min(1, termCount)) return 0;
+  if (item.source_id !== "news" && termCount >= 2 && coverage < 0.5) return 0;
+  if (item.source_id === "wikipedia" && titleHits === 0 && phraseBoost === 0 && coverage < 0.75) return 0;
+  if (item.source_id === "wikidata" && item.snippet.length < 8) score *= 0.6;
 
   return Math.min(1, Number(score.toFixed(3)));
 }
@@ -704,7 +759,8 @@ export async function retrieveEvidence(
     };
   }
 
-  const cacheKey = `v2:${mode}:${analysis.lang}:${sources.join(",")}:${analysis.cleanQuery.toLowerCase()}`;
+  // Bump cache key to v3 so any stale pre-fix entries are never served again.
+  const cacheKey = `v3:${mode}:${analysis.lang}:${sources.join(",")}:${analysis.cleanQuery.toLowerCase()}`;
   const ttlMs = analysis.isTemporal ? 10 * 60_000 : analysis.isWeatherLike ? 15 * 60_000 : 12 * 60 * 60_000;
 
   if (!opts.forceFresh) {
@@ -748,8 +804,8 @@ export async function retrieveEvidence(
     }
   }
 
-  // Score, deduplicate by canonical URL, and filter low-confidence noise.
-  const MIN_SCORE = analysis.isTemporal || analysis.isWeatherLike ? 0.25 : 0.32;
+  // Score, deduplicate by canonical URL, and filter low-confidence noise strictly.
+  const MIN_SCORE = analysis.isTemporal || analysis.isWeatherLike ? 0.42 : 0.5;
   const seenUrls = new Set<string>();
   const ranked: EvidenceItem[] = [];
   for (const item of rawItems) {
@@ -762,7 +818,7 @@ export async function retrieveEvidence(
   }
   ranked.sort((a, b) => b.score - a.score);
 
-  const topEvidence = ranked.slice(0, 6);
+  const topEvidence = ranked.slice(0, 3);
   const sourcesHit = Array.from(new Set(topEvidence.map((e) => e.source_id)));
   const confidence = topEvidence.length ? topEvidence[0]!.score : 0;
   const ok = topEvidence.length > 0;
