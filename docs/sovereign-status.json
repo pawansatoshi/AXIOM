@@ -50,6 +50,11 @@
       "name": "ChatGPT-Style Attachment UX & Removal Controls",
       "status": "tested",
       "notes": "Multi-file picker, image thumbnail previews (blob: CSP), filename/size/progress bar, accessible 44x44px × remove button (aborts upload, deletes partial server record, revokes blob URL), Retry on error, Clear all, and draft preservation."
+    },
+    "P7.2": {
+      "name": "General-Purpose Dynamic Intelligence & RAG Failover",
+      "status": "tested",
+      "notes": "Removed narrow keyword-only regex gating and benchmark-specific branches. Implemented Unicode script/language auto-detection, structural multi-source planning (Wikipedia across languages, Wikidata, OpenAlex, Crossref, Google News RSS, Open-Meteo, GitHub), relevance scoring with low-confidence noise rejection, unified orchestrateWorkspaceTurn() injecting live evidence and verified mistake-journal lessons into auto-failover AI providers, and 105/105 passing tests."
     }
   },
   "external_blockers": [

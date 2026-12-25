@@ -674,7 +674,7 @@ export function runLocalIntel(rawQuery) {
     ok: false,
     kind: 'requires_provider',
     source: 'local-deterministic',
-    answer: 'Open-ended questions require live retrieval or an authorized free AI provider. Supported deterministic commands: math (including Hindi/Unicode like "888 × 999 कितना है?"), "frac: 1/3 + 1/6", "solve: 2x + 4 = 10", "solve: 1x^2 - 5x + 6 = 0", "deriv: x^2 + 3x at x=2", "integral: x^2 from 0 to 3", "5C2", "5P2", "compound: 1000 10% 2", "stats: 2, 4, 6, 8", "molar mass: H2O", "ohm: V=12 R=4", "kinetic: m=2 v=5", "constant: c", "time: Asia/Kolkata", "400 ka 25%", "2 GB to MB", "37 C to F", "factor 360", "gcd(24, 36)", "cron: 23 */3 * * *", "word count: ...", "unicode bold: ...".',
+    answer: 'Open-ended questions require live retrieval or an authorized free AI provider. Supported deterministic tools: arithmetic (English, Hindi, or Unicode symbols), "frac: ...", "solve: ...", "deriv: ... at x=...", "integral: ... from a to b", combinatorics (nCr/nPr), compound interest, statistics, molar mass, Ohm/kinetic physics, constants, IANA timezones, percentages, unit/temperature conversions, factorization, gcd/lcm, cron validation, and text utilities.',
   };
 }
 

@@ -20,7 +20,7 @@ function h(tag, attrs, ...kids) {
 /** Render untrusted model text as DOM nodes, never HTML. */
 function responseMarkup(raw) {
   const out=h('div',{class:'response-markup'});
-  const inline=s=>s.split(/(\*\*[^*]+\*\*|\x60[^\x60]+\x60|\[[^\]]+\]\(https?:\/\/[^)\s]+\))/g).map(x=>{if(x.startsWith('**')&&x.endsWith('**'))return h('strong',{},x.slice(2,-2));if(x.startsWith('\x60')&&x.endsWith('\x60'))return h('code',{},x.slice(1,-1));const lk=/^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/.exec(x);if(lk)return h('a',{href:lk[2],target:'_blank',rel:'noopener noreferrer'},lk[1]);return x;});
+  const inline=s=>s.split(/(\*\*[^*]+\*\*|\*[^*\n]+\*|\x60[^\x60]+\x60|\[[^\]]+\]\(https?:\/\/[^)\s]+\))/g).map(x=>{if(x.startsWith('**')&&x.endsWith('**'))return h('strong',{},x.slice(2,-2));if(x.startsWith('*')&&x.endsWith('*')&&x.length>2)return h('em',{},x.slice(1,-1));if(x.startsWith('\x60')&&x.endsWith('\x60'))return h('code',{},x.slice(1,-1));const lk=/^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/.exec(x);if(lk)return h('a',{href:lk[2],target:'_blank',rel:'noopener noreferrer'},lk[1]);return x;});
   const parts=String(raw).split(/\x60\x60\x60/);
   parts.forEach((part,i)=>{
     if(i%2){const n=part.indexOf('\n'),lang=n<0?'':part.slice(0,n),code=n<0?part:part.slice(n+1);out.append(h('div',{class:'code-panel'},h('div',{class:'code-bar'},h('span',{},lang||'Code'),act('Copy code',async b=>{await navigator.clipboard.writeText(code);b.textContent='Copied';})),h('pre',{},h('code',{},code))));return;}
@@ -814,8 +814,12 @@ async function unifiedChatPage() {
     msgBox.replaceChildren(...msgs.map((m, idx) => {
       if (m.role === 'user') return h('div', { class: 'chat-bubble' }, m.content);
       const prevUser = [...msgs.slice(0, idx)].reverse().find((x) => x.role === 'user');
+      const pipe = m.pipeline;
+      const metaLabel = pipe && pipe.language && pipe.language !== 'en'
+        ? 'AXIOM · ' + m.source + ' · ' + pipe.language
+        : 'AXIOM · ' + m.source;
       return h('div', { class: 'chat-reply' },
-        h('p', { class: 'fine' }, 'AXIOM · ' + m.source),
+        h('p', { class: 'fine' }, metaLabel),
         responseMarkup(m.content),
         !(m.content || '').includes('\n\nSources:\n') && renderCitations(m.citations),
         h('div', { class: 'row' },
@@ -1128,7 +1132,7 @@ async function unifiedChatPage() {
     try {
       const r = await wsApi('/api/workspace/chats/' + activeWsChatId + '/messages', payload);
       if (r.user) msgs.push(r.user);
-      if (r.assistant) msgs.push(Object.assign({}, r.assistant, { citations: r.citations || [] }));
+      if (r.assistant) msgs.push(Object.assign({}, r.assistant, { citations: r.citations || [], pipeline: r.pipeline || null }));
       const cur = chats.find((c) => c.id === activeWsChatId);
       if (cur && cur.title === 'New chat') cur.title = clean.split('\n')[0].slice(0, 80);
       // Clear submitted attachments (revoke preview URLs) while leaving any failed items visible
@@ -1169,21 +1173,21 @@ async function unifiedChatPage() {
     }));
 
   const chips = [
-    '888 × 999 कितना है?',
-    'फ्रांस की राजधानी क्या है?',
-    'latest news India',
-    'weather in Delhi',
-    'frac: 1/3 + 1/6',
-    '5C2',
+    'Explore a science topic',
+    'Research recent developments',
+    'Compare two technologies',
+    'Solve an equation step by step',
+    'Check live weather anywhere',
+    'Plan a multi-step project',
   ];
 
-  chipRow.replaceChildren(...chips.map((c) => h('button', { type: 'button', class: 'quiet', onclick: () => submit(c) }, c)));
+  chipRow.replaceChildren(...chips.map((c) => h('button', { type: 'button', class: 'quiet', onclick: () => { qIn.value = c; qIn.focus(); } }, c)));
 
   const mcpBadge = useMemberWs
     ? h('span', { class: 'mcp-badge' }, 'Isolated Member Space')
     : (prodMcpStatus && prodMcpStatus.configured
         ? h('span', { class: 'mcp-badge' }, 'Live MCP · ' + prodMcpStatus.allowed_tool_count + ' read-only tools')
-        : h('span', { class: 'mcp-badge soft' }, 'Auto Free · Live Research'));
+        : h('span', { class: 'mcp-badge soft' }, 'Auto Free · Multilingual Research'));
 
   return [
     h('section', { class: 'chat-shell' },
