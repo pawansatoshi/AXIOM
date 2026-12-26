@@ -117,3 +117,7 @@ Maintain MASTER-MISSION.md, ROADMAP.md, ENGINEERING-CHECKPOINT.md, SECURITY.md a
 Final deliverable: working, reusable, secure, cost-controlled Universal AI Autonomous Workspace — not a demo, static dashboard or Claude-only MCP.
 
 START IMPLEMENTATION NOW.
+
+
+## Cross-project architecture decision (2026-12-27)
+Read [Shared Infrastructure Decision](docs/SHARED-INFRASTRUCTURE-DECISION.md) before implementing overlapping capabilities. AXIOM owns reusable orchestration, memory/backup, compute and skill infrastructure; PARL owns specialized mathematical discovery and retains standalone execution. Reuse optional versioned interfaces rather than duplicate general services or force runtime coupling. Protect private project data and preserve existing research schedules. Audit actual overlap first; no rewrite, deadline-disrupting migration, new expense or unauthorized deployment.
